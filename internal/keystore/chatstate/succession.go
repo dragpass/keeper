@@ -37,10 +37,9 @@
 //
 // A handover is valid for at most HandoverMaxSeconds between issued_at and
 // expires_at, and the old device refuses to sign one for a request that has
-// expired. Nobody checks expires_at against the clock afterwards: a member
-// that was offline for a week still has to be able to build or apply the
-// replacement. What a late use can do is only the succession the old leaf
-// approved, for that exact old leaf and that exact new leaf.
+// expired. Construction checks the current time. Application checks the
+// verified admission time for the exact Commit, so an offline member may
+// apply timely admitted history without permitting a fresh late replacement.
 
 package chatstate
 
