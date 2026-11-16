@@ -200,10 +200,17 @@ func commitOf(resp proto.BaseResponse) proto.MLSCommitResponseData {
 
 func (k *keeper) confirm(id, outcome, winnerB64 string) proto.MLSCommitConfirmResponseData {
 	k.t.Helper()
-	return k.must(proto.MLSCommitConfirm, proto.MLSCommitConfirmRequest{
+	req := proto.MLSCommitConfirmRequest{
 		Permit: k.permit(), OrgID: e2eOrg, ConversationID: e2eConv,
 		ClientCommitID: id, Outcome: outcome, WinnerCommitB64: winnerB64,
-	}).Data.(proto.MLSCommitConfirmResponseData)
+	}
+	if outcome == proto.MLSCommitOutcomeAccepted {
+		req.AcceptedAttestation = attested(k.id)
+	}
+	if outcome == proto.MLSCommitOutcomeSuperseded {
+		req.WinnerAttestation = attested(k.id)
+	}
+	return k.must(proto.MLSCommitConfirm, req).Data.(proto.MLSCommitConfirmResponseData)
 }
 
 func (k *keeper) buildUpdate(expected uint64) proto.MLSCommitResponseData {
@@ -217,7 +224,7 @@ func (k *keeper) buildUpdate(expected uint64) proto.MLSCommitResponseData {
 func (k *keeper) processRequest(seq, epoch uint64, commitB64 string) proto.MLSProcessRequest {
 	return proto.MLSProcessRequest{
 		Permit: k.permit(), OrgID: e2eOrg, ConversationID: e2eConv,
-		Seq: seq, Epoch: epoch, CommitB64: commitB64,
+		Seq: seq, Epoch: epoch, CommitB64: commitB64, CommitAttestation: attested(k.id),
 	}
 }
 
@@ -232,6 +239,7 @@ func attested(members ...string) *proto.MLSCommitAttestation {
 	sorted := append([]string(nil), members...)
 	slices.Sort(sorted)
 	return &proto.MLSCommitAttestation{
+		Admission:        &proto.MLSCommitAdmission{AdmittedAt: time.Now().Unix(), ServerKeyVersion: 1, Signature: base64.StdEncoding.EncodeToString([]byte("test admission"))},
 		MemberAccountIDs: sorted,
 		ServerKeyVersion: 1,
 		Signature:        base64.StdEncoding.EncodeToString([]byte("signed by the test server")),

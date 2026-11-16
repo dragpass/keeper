@@ -135,6 +135,8 @@ type RemovalEvidence interface {
 
 // CommitAuthority is the signed evidence a Commit carries.
 type CommitAuthority struct {
+	// VerifiedAdmissionAt is authenticated for these exact Commit bytes.
+	VerifiedAdmissionAt int64
 	// Evidence verifies the statements the Commit carries. Nil verifies none.
 	Evidence RemovalEvidence
 }

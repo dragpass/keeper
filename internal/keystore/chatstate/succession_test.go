@@ -137,6 +137,7 @@ func TestJudgeSuccession_OnlyTheOldLeafsApprovalHandsOverTheSeat(t *testing.T) {
 	refused("no handover", base)
 	with := base
 	with.Handovers = []LeafHandover{signed(oldPub, oldPriv, newPub)}
+	with.HandoverTime = with.Handovers[0].IssuedAt
 	if err := JudgeSuccession(with); err != nil {
 		t.Fatalf("an approved succession = %v", err)
 	}
@@ -248,6 +249,38 @@ func TestJudgeSuccession_InARoomOnlyTheOwnerOrAnAdminSeatsARecoveredIdentity(t *
 			if err != nil && !errors.Is(err, ErrCommitUnauthorized) {
 				t.Errorf("%s: %v; want ErrCommitUnauthorized", tc.name, err)
 			}
+		}
+	}
+}
+
+func TestJudgeSuccessionRejectsHandoverWithoutTimelyAdmission(t *testing.T) {
+	oldPub, oldPriv := leafKey(t)
+	newPub, _ := leafKey(t)
+	h := signed(oldPub, oldPriv, newPub)
+	c := SuccessionChange{CommitterAccountID: succOther,
+		Removed:   []SuccessionLeaf{succLeaf(succAccount, succOldDev, oldPub, "k1")},
+		Added:     []SuccessionLeaf{succLeaf(succAccount, succNewDev, newPub, "k1")},
+		Handovers: []LeafHandover{h},
+	}
+	if err := JudgeSuccession(c); !errors.Is(err, ErrCommitUnauthorized) {
+		t.Fatalf("handover without verified admission was accepted: %v", err)
+	}
+}
+
+func TestJudgeSuccessionAdmissionWindow(t *testing.T) {
+	oldPub, oldPriv := leafKey(t)
+	newPub, _ := leafKey(t)
+	h := signed(oldPub, oldPriv, newPub)
+	c := SuccessionChange{CommitterAccountID: succOther,
+		Removed: []SuccessionLeaf{succLeaf(succAccount, succOldDev, oldPub, "k1")},
+		Added:   []SuccessionLeaf{succLeaf(succAccount, succNewDev, newPub, "k1")}, Handovers: []LeafHandover{h}}
+	for _, tc := range []struct {
+		at    int64
+		allow bool
+	}{{0, false}, {h.IssuedAt - 1, false}, {h.IssuedAt, true}, {h.ExpiresAt - 1, true}, {h.ExpiresAt, false}, {h.ExpiresAt + 1, false}} {
+		c.HandoverTime = tc.at
+		if err := JudgeSuccession(c); (err == nil) != tc.allow {
+			t.Fatalf("time %d allowed=%v: %v", tc.at, tc.allow, err)
 		}
 	}
 }

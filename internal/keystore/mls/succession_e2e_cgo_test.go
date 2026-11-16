@@ -126,8 +126,11 @@ func (s succession) craft(t *testing.T, ad []byte) []byte {
 // carolReceives applies the Commit as the other tests in this package do,
 // without the handshake log's epoch bookkeeping, which is not under test.
 func (s succession) carolReceives(commit []byte) (chatstate.ReceiveResult, error) {
-	return s.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit},
-		mls.NewCipher(s.carolS, s.carol.verifier()))
+	// This MLS-layer fixture supplies an already verified admission time.
+	// Cryptographic verification belongs to the handler tests.
+	cipher := mls.NewCipher(s.carolS, s.carol.verifier())
+	cipher.SetVerifiedAdmissionTime(time.Now().Unix())
+	return s.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit}, cipher)
 }
 
 func encode(t *testing.T, hs ...chatstate.LeafHandover) []byte {
@@ -207,4 +210,50 @@ func TestSuccession_AReceiverAppliesAnApprovedTakeover(t *testing.T) {
 
 func ed25519Sign(secret []byte, message string) []byte {
 	return ed25519.Sign(ed25519.PrivateKey(secret), []byte(message))
+}
+
+func TestSuccession_AdmissionWindowWithActualMLS(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		offset  int64
+		missing bool
+		allowed bool
+	}{
+		{"timely", 0, false, true}, {"before issue", -1, false, false}, {"deadline", 600, false, false}, {"missing", 0, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSuccession(t)
+			h := s.signedHandover(t, s.decl)
+			commit := s.craft(t, encode(t, h))
+			at := h.IssuedAt + tc.offset
+			if tc.name == "deadline" {
+				at = h.ExpiresAt
+			}
+			if tc.missing {
+				at = 0
+			}
+			own := mls.NewCipher(s.g.aliceS, s.g.alice.verifier())
+			own.SetVerifiedAdmissionTime(at)
+			epoch, err := s.g.aliceS.Epoch()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = own.ValidatePendingCommit(commit, epoch+1); (err == nil) != tc.allowed {
+				t.Fatalf("own pending: %v", err)
+			}
+			peer := mls.NewCipher(s.carolS, s.carol.verifier())
+			peer.SetVerifiedAdmissionTime(at)
+			peer.SetClock(func() time.Time { return time.Unix(h.ExpiresAt+86400, 0) })
+			_, err = s.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit}, peer)
+			if (err == nil) != tc.allowed {
+				t.Fatalf("peer: %v", err)
+			}
+			if !tc.allowed {
+				after, e := s.carolS.Epoch()
+				if e != nil || after != epoch {
+					t.Fatal("refusal moved peer epoch")
+				}
+			}
+		})
+	}
 }

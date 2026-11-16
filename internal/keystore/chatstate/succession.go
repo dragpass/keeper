@@ -233,6 +233,9 @@ func (l SuccessionLeaf) Fingerprint() string { return leafKeyFingerprint(l.Signa
 // which leaves of the tree before it it removes, what it adds, and the
 // handovers it carries.
 type SuccessionChange struct {
+	// HandoverTime is the local build time, or independently verified server
+	// admission time for received history. Zero never authorizes a handover.
+	HandoverTime       int64
 	CommitterAccountID string
 	Removed            []SuccessionLeaf
 	Added              []SuccessionLeaf
@@ -270,7 +273,7 @@ func JudgeSuccession(c SuccessionChange) error {
 		}) {
 			continue // a re-seat of the same leaf key
 		}
-		if approvedByOldLeaf(c.Handovers, removedOfAccount, added) {
+		if approvedByOldLeaf(c.Handovers, removedOfAccount, added, c.HandoverTime) {
 			continue // H
 		}
 		if recoveredIdentity(removedOfAccount, added) && c.CommitterAccountID != added.AccountID &&
@@ -291,8 +294,11 @@ func maySeatRecovered(roles *Roles, committer string) bool {
 	return roles.Kind != RolesKindRoom || roles.RoleOf(committer) != ""
 }
 
-func approvedByOldLeaf(handovers []LeafHandover, removed []SuccessionLeaf, added SuccessionLeaf) bool {
+func approvedByOldLeaf(handovers []LeafHandover, removed []SuccessionLeaf, added SuccessionLeaf, at int64) bool {
 	for _, h := range handovers {
+		if !h.ValidAt(at) {
+			continue
+		}
 		if h.AccountID != added.AccountID || h.NewDeviceID != added.DeviceID || h.NewFingerprint != added.Fingerprint() {
 			continue
 		}
@@ -318,4 +324,9 @@ func recoveredIdentity(removed []SuccessionLeaf, added SuccessionLeaf) bool {
 		}
 	}
 	return true
+}
+
+// ValidAt applies the exclusive deadline to a trusted admission or build time.
+func (h LeafHandover) ValidAt(at int64) bool {
+	return at > 0 && h.IssuedAt <= at && at < h.ExpiresAt
 }

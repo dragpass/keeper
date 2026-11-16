@@ -35,6 +35,15 @@ func verifyCommitAttestation(
 	if err := d.ServerKeyVerifier.Verify(canonical, a.Signature, a.ServerKeyVersion); err != nil {
 		return false
 	}
+	if receipt := a.Admission; receipt != nil {
+		if receipt.Validate("admission") != nil || receipt.AdmittedAt > d.Now().Unix() {
+			return false
+		}
+		canonical := proto.MLSCommitAdmissionCanonical(conversationID, epoch, hex.EncodeToString(sum[:]), *receipt)
+		if d.ServerKeyVerifier.Verify(canonical, receipt.Signature, receipt.ServerKeyVersion) != nil {
+			return false
+		}
+	}
 	return true
 }
 

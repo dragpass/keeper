@@ -1474,9 +1474,9 @@ bound one, and the handler signs only with the leaf the request names. So a
 leaf replaced on this device within the same sign-in, between prepare and
 execute, signs nothing with a held decision. A different sign-in, a sign-out
 or a device reset is refused by the binding re-read as for every account
-action. Peers still do not check a handover's `expires_at` against the clock
-(see the succession rule); this binding does not change that. A decision
-target is at most 320 bytes.
+action. Peers check a handover against the signed Commit admission time
+(see the succession rule), rather than the time an offline member catches up.
+A decision target is at most 320 bytes.
 
 ### MLS chat (chat v2 MLS actions)
 
@@ -1707,16 +1707,48 @@ under the **same** key (a rejoin) is a re-seat and is not judged here; a
 `rejoin` whose KeyPackage carries another key than the account's leaf in the
 tree is refused at build with `CHAT_MLS_COMMIT_UNAUTHORIZED`, since every
 receiver would refuse it. **Time.** `issued_at <= expires_at <= issued_at +
-600`; the old device refuses to sign once the request expired. Nobody checks
-`expires_at` against the clock afterwards: a member offline for a week still
-has to build or apply the replacement, and what a late use can do is only the
-succession the old leaf approved, for that exact old leaf and new leaf. **What
+600`; the old device refuses to sign once the request expired. Building a new
+replacement requires `issued_at <= now < expires_at`. Receiving a replacement
+or confirming a local pending replacement requires
+`issued_at <= admitted_at < expires_at`, where `admitted_at` comes from a
+verified, separate server admission receipt. This permits an offline member to
+apply a timely admitted Commit after expiry, but does not permit a new expired
+replacement. Missing or invalid evidence preserves pending state and refuses
+application. No expiry extension or automatic recovery is performed. **What
 this closes**: a device that obtained the account key without the old device
 (a password login) can declare a leaf, but no honest member builds its
 replace and no honest receiver applies one. **What it cannot close**: whoever
 holds the old device approves; a stolen unlocked old device approves too. The
 device-lost path is account recovery, which is a new identity and never a
 succession (Q2).
+
+**Signed Commit admission.** The API includes an optional `admission` object
+in a handshake row's `commit_attestation`: `{ admitted_at, server_key_version,
+signature }`. The existing roster signature is unchanged. The separate
+RSA-PSS signature covers:
+
+```
+dragpass.chat.commit.admission|1|<conversation_id>|<epoch>|<sha256hex>|<admitted_at>|<server_key_version>
+```
+
+The digest is over the exact decoded Commit bytes. Admission time is Unix
+seconds sampled from the database inside the Commit transaction and persisted
+on the row; fetching or replaying that row does not change it. The API checks
+declared pending handovers against that same time before accepting the Commit.
+Keeper verifies the receipt's signature, key version, conversation, epoch and
+digest and refuses a receipt from its future. It still requires the old leaf's
+signature and membership authority; a server timestamp grants neither. A
+malicious server's deliberate backdating is outside this receipt's guarantee.
+
+For own acceptance, App obtains the stored row and sends its attestation as
+`accepted_attestation` on `mls_commit_confirm`. Keeper verifies it against its
+sealed pending bytes under the conversation lock before promotion. Superseding
+Commits use `winner_attestation`; received rows use `commit_attestation`.
+App preserves pending state when a successful POST's receipt lookup fails.
+Both peers advertise `handover_admission.v1`, and App requires it from the API
+and Keeper before opening chat. This compatibility signal is not a substitute
+for the per-operation checks. Non-handover Commits do not require admission
+evidence, but any supplied receipt must verify.
 
 **Strict policy in chat (0.0.55, design Q8 (a) + (ii)).** The device-local
 `require_verified_peers` toggle (`peer_key_policy_set`, set only from the
