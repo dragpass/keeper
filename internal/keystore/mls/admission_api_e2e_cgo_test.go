@@ -25,9 +25,9 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/secure"
 )
 
-// Cross-repository component evidence: the API GET signs a seeded real Commit,
-// the real Keeper handler verifies signatures and applies the MLS admission rule.
-// This does not exercise API POST admission or the dispatcher caller gate.
+// Cross-repository component evidence: stored-history cases seed a Commit,
+// while posted-history submits it through the API before fetching its receipt.
+// The Keeper handler verifies and applies it; the dispatcher gate is not tested.
 func TestSuccession_APISignedAdmission(t *testing.T) {
 	api := os.Getenv("DRAGPASS_ADMISSION_API_REPO")
 	if api == "" {
@@ -36,7 +36,8 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		deadline bool
-	}{{"timely history", false}, {"deadline history", true}} {
+		posted   bool
+	}{{"timely history", false, false}, {"deadline history", true, false}, {"posted history", false, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newSuccession(t)
 			h := s.signedHandover(t, s.decl)
@@ -51,7 +52,7 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 			}
 			dir := t.TempDir()
 			input, output := filepath.Join(dir, "input.json"), filepath.Join(dir, "output.json")
-			raw, err := json.Marshal(map[string]any{"conversation_id": conv, "epoch": before + 1, "commit": commit, "admitted_at": at, "members": []string{accountA, accountB, accountC}})
+			raw, err := json.Marshal(map[string]any{"conversation_id": conv, "epoch": before + 1, "commit": commit, "admitted_at": at, "members": []string{accountA, accountB, accountC}, "handover": h.Wire()})
 			if err != nil {
 				t.Fatal("cannot encode public fixture")
 			}
@@ -60,7 +61,11 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "go", "test", "./pkg/api/v1", "-run", "^TestExportCommitAdmissionWireFixture$", "-count=1")
+			exportTest := "^TestExportCommitAdmissionWireFixture$"
+			if tc.posted {
+				exportTest = "^TestExportPostedCommitAdmissionWireFixture$"
+			}
+			cmd := exec.CommandContext(ctx, "go", "test", "./pkg/api/v1", "-run", exportTest, "-count=1")
 			cmd.Dir = api
 			cmd.Env = append(os.Environ(), "DRAGPASS_ADMISSION_MLS_ROW_IN="+input, "DRAGPASS_ADMISSION_WIRE_OUT="+output)
 			// API fixture logs can contain synthetic authentication data. Never print them.
@@ -75,6 +80,7 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 				ConversationID string `json:"conversation_id"`
 				PublicKey      string `json:"public_key"`
 				Row            struct {
+					Seq         uint64                      `json:"seq"`
 					Epoch       uint64                      `json:"epoch"`
 					Commit      string                      `json:"commit_b64"`
 					Attestation *proto.MLSCommitAttestation `json:"commit_attestation"`
@@ -84,7 +90,7 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 				t.Fatal("invalid API response")
 			}
 			a := wire.Row.Attestation
-			if wire.ConversationID != conv || wire.Row.Epoch != before+1 || wire.Row.Commit != base64.StdEncoding.EncodeToString(commit) || a == nil || a.Admission == nil || a.Admission.AdmittedAt != at {
+			if wire.ConversationID != conv || wire.Row.Epoch != before+1 || wire.Row.Commit != base64.StdEncoding.EncodeToString(commit) || a == nil || a.Admission == nil || (!tc.posted && a.Admission.AdmittedAt != at) || (tc.posted && (a.Admission.AdmittedAt < h.IssuedAt || a.Admission.AdmittedAt >= h.ExpiresAt)) {
 				t.Fatal("API response binding mismatch")
 			}
 			key, err := crypto.ParsePublicKey(wire.PublicKey)
@@ -140,7 +146,7 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 			d := s.carol.deps
 			d.Clock = func() time.Time { return time.Unix(now, 0) }
 			d.ServerKeyVerifier = admissionInteropKeys{a.ServerKeyVersion: key, 90001: &s.carol.priv.PublicKey}
-			request := proto.MLSProcessRequest{Permit: permit, OrgID: permit.OrgID, ConversationID: conv, Seq: 10, Epoch: before + 1, CommitB64: wire.Row.Commit, CommitAttestation: a}
+			request := proto.MLSProcessRequest{Permit: permit, OrgID: permit.OrgID, ConversationID: conv, Seq: wire.Row.Seq, Epoch: before + 1, CommitB64: wire.Row.Commit, CommitAttestation: a}
 			for _, mutation := range []string{"signature", "admission time"} {
 				t.Run(mutation, func(t *testing.T) {
 					candidate := request
