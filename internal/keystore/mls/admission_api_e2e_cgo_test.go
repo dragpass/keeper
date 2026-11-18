@@ -3,7 +3,9 @@
 package mls_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -15,15 +17,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/errs"
+	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/mls"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/secure"
 )
 
 // Cross-repository component evidence: the API GET signs a seeded real Commit,
-// signatures are checked, then the real MLS receiver applies the admission rule.
-// This does not exercise API POST admission or the Keeper RPC authorization gate.
+// the real Keeper handler verifies signatures and applies the MLS admission rule.
+// This does not exercise API POST admission or the dispatcher caller gate.
 func TestSuccession_APISignedAdmission(t *testing.T) {
 	api := os.Getenv("DRAGPASS_ADMISSION_API_REPO")
 	if api == "" {
@@ -97,14 +101,89 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 					t.Fatal("API signature invalid")
 				}
 			}
-			cipher := mls.NewCipher(s.carolS, s.carol.verifier())
-			cipher.SetClock(func() time.Time { return time.Unix(h.ExpiresAt+86400, 0) })
-			cipher.SetVerifiedAdmissionTime(a.Admission.AdmittedAt)
-			// The fixture does not seed the API handshake cursor; sequencing is tested separately.
-			_, err = s.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit}, cipher)
+			// Record the joined epoch as HandleMLSJoin does; SaveGroupState alone
+			// deliberately does not set handshake ordering metadata.
+			blob, e := s.carolS.Flush()
+			if e != nil {
+				t.Fatal(e)
+			}
+			roster, e := s.carolS.Roster()
+			if e != nil {
+				t.Fatal(e)
+			}
+			var ownLeaf uint32
+			found := false
+			for _, leaf := range roster {
+				account, _, _ := mls.ParseCredentialIdentity(leaf.Identity)
+				if account == accountC {
+					ownLeaf = leaf.Index
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("receiver leaf absent")
+			}
+			_, e = s.carolStore.SaveJoinedGroupState(conv, noWatermark, blob, before, ownLeaf, nil)
+			secure.Zeroize(blob)
+			if e != nil {
+				t.Fatal(e)
+			}
+			now := h.ExpiresAt + 86400
+			// A separate local permit key exercises the handler permit gate.
+			// The admission remains signed only by the API fixture's key.
+			permit := proto.ChatStatePermit{AccountID: accountC, OrgID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", ConversationID: conv, PendingRemovalAccountIDs: []string{}, PendingLeafReplacements: []proto.ChatStateLeafReplacement{}, PendingDeviceRevocations: []proto.MLSDeviceRef{}, IssuedAt: now, ExpiresAt: now + proto.ChatStatePermitTTLSeconds, ServerKeyVersion: 90001}
+			sig, e := crypto.SignData(s.carol.priv, proto.ChatStatePermitCanonical(permit))
+			if e != nil {
+				t.Fatal(e)
+			}
+			permit.Signature = base64.StdEncoding.EncodeToString(sig)
+			d := s.carol.deps
+			d.Clock = func() time.Time { return time.Unix(now, 0) }
+			d.ServerKeyVerifier = admissionInteropKeys{a.ServerKeyVersion: key, 90001: &s.carol.priv.PublicKey}
+			request := proto.MLSProcessRequest{Permit: permit, OrgID: permit.OrgID, ConversationID: conv, Seq: 10, Epoch: before + 1, CommitB64: wire.Row.Commit, CommitAttestation: a}
+			for _, mutation := range []string{"signature", "admission time"} {
+				t.Run(mutation, func(t *testing.T) {
+					candidate := request
+					attestation := *a
+					receipt := *a.Admission
+					if mutation == "signature" {
+						receipt.Signature = "AA=="
+					} else {
+						receipt.AdmittedAt++
+					}
+					attestation.Admission = &receipt
+					candidate.CommitAttestation = &attestation
+					beforeBlob, e := s.carolStore.LoadGroupState(conv, noWatermark)
+					if e != nil {
+						t.Fatal(e)
+					}
+					defer secure.Zeroize(beforeBlob)
+					raw, e := json.Marshal(candidate)
+					if e != nil {
+						t.Fatal(e)
+					}
+					refused := handlers.HandleMLSProcess(d, raw)
+					if refused.Success || refused.ErrorCode != string(errs.ErrCodeChatStateNotAuthorized) {
+						t.Fatal("tampered API receipt not refused by handler authorization")
+					}
+					afterBlob, e := s.carolStore.LoadGroupState(conv, noWatermark)
+					if e != nil {
+						t.Fatal(e)
+					}
+					defer secure.Zeroize(afterBlob)
+					if !bytes.Equal(beforeBlob, afterBlob) {
+						t.Fatal("tampered receipt changed stored MLS state")
+					}
+				})
+			}
+			payload, e := json.Marshal(request)
+			if e != nil {
+				t.Fatal(e)
+			}
+			response := handlers.HandleMLSProcess(d, payload)
+
 			if tc.deadline {
-				var blocked *chatstate.SyncBlockedError
-				if !errors.As(err, &blocked) || blocked.Block.Cause != chatstate.SyncBlockUnauthorizedCommit {
+				if response.Success || response.ErrorCode != string(errs.ErrCodeChatMLSRowRefused) {
 					t.Fatal("deadline did not fail at succession authorization")
 				}
 				_, e := mls.Restore(s.carolStore, conv, noWatermark, s.carolS)
@@ -116,8 +195,11 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 					t.Fatal("refusal changed persisted epoch")
 				}
 			} else {
-				if err != nil {
-					t.Fatal(err)
+				if !response.Success {
+					t.Fatalf("handler refused timely history: %s", response.ErrorCode)
+				}
+				if _, e := mls.Restore(s.carolStore, conv, noWatermark, s.carolS); e != nil {
+					t.Fatal(e)
 				}
 				after, e := s.carolS.Epoch()
 				if e != nil || after != before+1 {
@@ -141,4 +223,19 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Unknown versions fail closed; no permissive fixture verifier reaches Process.
+type admissionInteropKeys map[uint]*rsa.PublicKey
+
+func (keys admissionInteropKeys) Verify(data, signature string, version uint) error {
+	key := keys[version]
+	if key == nil {
+		return errors.New("unknown fixture server key")
+	}
+	sig, err := base64.StdEncoding.DecodeString(signature)
+	if err != nil {
+		return err
+	}
+	return crypto.VerifySignature(key, data, sig)
 }
