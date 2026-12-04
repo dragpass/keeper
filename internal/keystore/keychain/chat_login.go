@@ -1,8 +1,6 @@
 package keychain
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -27,6 +25,9 @@ type ChatLoginState struct {
 	PendingGeneration   string `json:"pending_generation"`
 	PendingPredecessor  string `json:"pending_predecessor"`
 	PreparationSequence uint64 `json:"preparation_sequence"`
+	// ClaimCleanup lists earlier generations whose claim slots are not yet
+	// deleted (chat_claim_index.go).
+	ClaimCleanup []string `json:"claim_cleanup,omitempty"`
 }
 
 func ReadChatLogin(store SecretStore) (ChatLoginState, error) {
@@ -127,6 +128,7 @@ func CommitChatLogin(store SecretStore, id, accountID, alias string) (ChatLoginS
 		if err := saveAccountBinding(store, next); err != nil {
 			return err
 		}
+		state.ClaimCleanup = queueChatClaimCleanup(state.ClaimCleanup, state.Generation)
 		state.Generation, state.IntentID, state.AccountID = generation, id, accountID
 		state.Committing, state.CommitAccountID = false, ""
 		state.PendingID, state.PendingGeneration, state.PendingPredecessor = "", "", ""
@@ -134,6 +136,7 @@ func CommitChatLogin(store SecretStore, id, accountID, alias string) (ChatLoginS
 			return err
 		}
 		result, changed = state, true
+		cleanupChatClaims(store, state)
 		return nil
 	})
 	return result, changed, err
@@ -162,12 +165,10 @@ func ConsumeChatClaim(store SecretStore, generation, holder string, sequence uin
 		}
 		// Separate bounded-size slots preserve replay fences for every holder,
 		// including tabs closed before another no-Web-Locks tab opens.
-		identity, err := json.Marshal([]string{"dragpass.chat-claim.v1", generation, holder})
+		slot, err := chatClaimSlot(generation, holder)
 		if err != nil {
 			return err
 		}
-		digest := sha256.Sum256(identity)
-		slot := "chat_claim_v1_" + hex.EncodeToString(digest[:])
 		raw, err := store.Get(config.Service, slot)
 		previous := uint64(0)
 		if err == nil {
@@ -180,6 +181,13 @@ func ConsumeChatClaim(store SecretStore, generation, holder string, sequence uin
 		}
 		if sequence <= previous {
 			return ErrChatLoginStale
+		}
+		if previous == 0 {
+			// Index before the first write, so the slot is never unreachable
+			// by the cleanup of a later commit.
+			if err := indexChatClaimHolder(store, generation, holder); err != nil {
+				return err
+			}
 		}
 		return store.Set(config.Service, slot, strconv.FormatUint(sequence, 10))
 	})

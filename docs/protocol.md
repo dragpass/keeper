@@ -3412,9 +3412,18 @@ room-name operations and gated actions. Claims additionally carry a positive
 safe-integer `sequence`, allocated per generation and holder before dispatch
 under the owning Web Lock. Keeper persists a high-water value in a separate
 hashed generation/holder slot under the binding lock: equal or lower claims
-are refused, including after release, TTL expiry or process restart. Slots
-are not evicted; their metadata accumulates until separate lifecycle cleanup
-is designed. No arbitrary lifetime limit on tab holders is imposed.
+are refused, including after release, TTL expiry or process restart. No
+arbitrary lifetime limit on tab holders is imposed. Before a holder's first
+slot is written, Keeper records the holder in a per-generation index under
+the same lock; a claim whose index cannot be read or is malformed is
+refused. After a commit to a new generation is durable, Keeper deletes the
+earlier generation's indexed slots and then its index. A deletion failure
+never fails the commit: the generation stays queued in the chat login state
+and is retried at the next commit, with at most 8 generations queued (the
+oldest is dropped beyond that). A slot left behind this way is unreachable,
+because a claim for any generation other than the current one is refused
+before a slot is read. Slots written by a Keeper without the index are not
+listed anywhere and stay behind, equally unreachable.
 
 A confirmed commit revokes the previous local runtime. It does **not**
 invalidate permits already issued, cancel API requests already sent, or
