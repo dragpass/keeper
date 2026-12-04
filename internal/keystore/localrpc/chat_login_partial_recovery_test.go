@@ -2,6 +2,7 @@ package localrpc
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/dragpass/keeper/config"
@@ -64,7 +65,7 @@ func TestFreshLoginOverAnInterruptedCommitNeitherRebasesNorDiscardsIt(t *testing
 	if skipped.Success {
 		t.Fatal("a fresh login committed over an interrupted commit")
 	}
-	if after, err := keychain.ReadChatLogin(store); err != nil || after != journal {
+	if after, err := keychain.ReadChatLogin(store); err != nil || !reflect.DeepEqual(after, journal) {
 		t.Fatal("a fresh login changed the interrupted journal")
 	}
 	for _, generation := range []string{old, journal.PendingGeneration} {
