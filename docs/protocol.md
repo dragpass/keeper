@@ -2335,6 +2335,29 @@ log was read could land after the discard; the device then holds no secrets
 for that epoch and the next sync stops on the Commit it cannot apply, failing
 closed rather than applying anything.
 
+**Definitive refusal codes.** The list below is the complete set of codes
+accepted as a reason to discard a pending Commit. A code outside it, a missing
+code, or an answer without a code (a lost answer, a timeout, a 5xx, a 429, a
+403 or 404 that carries no code) is never a reason to discard: the Commit stays
+pending. Changing the list is a protocol change made in both components
+together.
+
+- Keeper (`proto.MLSCommitDiscardRefusedDefinitiveCodes`, pinned by
+  `TestMLSCommitDiscardRefused_AllowedCodesArePinned`): `CHAT_ACCESS_DENIED`,
+  `CHAT_MLS_MEMBER_SET_STALE`, `CHAT_MLS_REMOVAL_PENDING`,
+  `CHAT_ROOM_MEMBER_LIMIT`, `CHAT_ROOM_OWNER_LEAVING`,
+  `CHAT_ROOM_ROLE_REQUIRED`, `CHAT_SELF_REMOVE_REFUSED`. Any other
+  `refusal_code` is refused with `CHAT_STATE_INVALID_INPUT` and nothing is
+  written. `CHAT_MLS_EPOCH_STALE` and `CHAT_MLS_REMOVAL_IN_PROGRESS`
+  (`proto.MLSCommitNeverDiscardCodes`) are refused before the list is read,
+  even if one were added to it.
+- App (`DEFINITIVE_COMMIT_REFUSALS` in the dragpass repository,
+  `packages/chat-core/lib/mls/mls-commit-refusal.ts`, pinned by its test): the
+  same seven codes. The App asks for a discard only after the handshake log
+  shows no row at `expected_epoch + 1`, and for `CHAT_MLS_REMOVAL_PENDING` only
+  once the pending removal is known not to be this device's own Remove
+  operation; the Keeper cannot check either condition.
+
 **Switching back after a takeover (0.0.53).** A takeover undone, Bob → Bob2 →
 Bob, leaves the old device a record that blocks the new group. The replace
 Commit removed Bob's leaf, and mls-rs leaves a removed member's group at the

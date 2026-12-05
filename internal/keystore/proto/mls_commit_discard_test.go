@@ -76,3 +76,17 @@ func TestMLSCommitDiscardRefused_NeverForAnAnswerThatKeepsTheCommit(t *testing.T
 		}
 	}
 }
+
+// A code outside the definitive list is never a discard reason: an empty
+// code, an answer that leaves the outcome open, and a code from another
+// action are all refused on refusal_code.
+func TestMLSCommitDiscardRefused_CodeOutsideTheListIsRefused(t *testing.T) {
+	for _, code := range []string{
+		"", "CHAT_MLS_COMMIT_CONTENDED", "CHAT_OUTCOME_UNKNOWN", "CHAT_FAILED",
+		"CHAT_MLS_REMOVAL_APPLYING", "CHAT_MLS_LEAF_PENDING_CHANGED", "chat_access_denied",
+	} {
+		if field := refusedField(t, discardRequest(code).Validate()); field != "refusal_code" {
+			t.Fatalf("%q refused on %q", code, field)
+		}
+	}
+}
