@@ -145,3 +145,14 @@ func (r ArchiveAppLoginEndRequest) Validate() error {
 	}
 	return identity.Validate()
 }
+
+// ChatLoginEndRequest names the chat login generation a normal App logout
+// ends (lv75). Keeper ends only that generation of that account.
+type ChatLoginEndRequest struct {
+	AccountID  string `json:"account_id"`
+	Generation string `json:"generation"`
+}
+
+func (r ChatLoginEndRequest) Validate() error {
+	return ArchiveLoginIdentity{AccountID: r.AccountID, Generation: r.Generation}.Validate()
+}

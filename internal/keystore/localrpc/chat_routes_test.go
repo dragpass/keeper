@@ -101,6 +101,7 @@ var pinnedAppRoutes = []string{
 	"/v1/account/binding",
 	"/v1/account/binding/signout",
 	"/v1/account/chat-session/commit",
+	"/v1/account/chat-session/end",
 	"/v1/account/chat-session/prepare",
 	"/v1/account/chat-session/status",
 	"/v1/account/login/end",

@@ -25,6 +25,10 @@ type ChatLoginState struct {
 	PendingGeneration   string `json:"pending_generation"`
 	PendingPredecessor  string `json:"pending_predecessor"`
 	PreparationSequence uint64 `json:"preparation_sequence"`
+	// Ended says the App logged out of Generation (lv75). Admission and
+	// claims refuse it until the next commit installs another generation;
+	// Generation stays the predecessor that sign-in prepares on.
+	Ended bool `json:"ended,omitempty"`
 	// ClaimCleanup lists earlier generations whose claim slots are not yet
 	// deleted (chat_claim_index.go).
 	ClaimCleanup []string `json:"claim_cleanup,omitempty"`
@@ -130,7 +134,7 @@ func CommitChatLogin(store SecretStore, id, accountID, alias string) (ChatLoginS
 		}
 		state.ClaimCleanup = queueChatClaimCleanup(state.ClaimCleanup, state.Generation)
 		state.Generation, state.IntentID, state.AccountID = generation, id, accountID
-		state.Committing, state.CommitAccountID = false, ""
+		state.Committing, state.CommitAccountID, state.Ended = false, "", false
 		state.PendingID, state.PendingGeneration, state.PendingPredecessor = "", "", ""
 		if err := saveChatLogin(store, state); err != nil {
 			return err
@@ -142,6 +146,34 @@ func CommitChatLogin(store SecretStore, id, accountID, alias string) (ChatLoginS
 	return result, changed, err
 }
 
+// EndChatLogin marks the current generation ended when it is accountID's
+// generation (lv75). Any other generation, an older one included, is left
+// alone and reports ended false: the end of an earlier login never touches a
+// later sign-in. An interrupted commit is refused (ErrChatLoginStale) so the
+// caller retries once it settled. The account binding is not written.
+func EndChatLogin(store SecretStore, accountID, generation string) (bool, error) {
+	ended := false
+	err := withPersonalKeyBundleLock(store, func() error {
+		state, err := ReadChatLogin(store)
+		if err != nil {
+			return err
+		}
+		if state.Committing {
+			return ErrChatLoginStale
+		}
+		if state.Generation == "" || state.Generation != generation || state.AccountID != accountID || state.Ended {
+			return nil
+		}
+		state.Ended = true
+		if err := saveChatLogin(store, state); err != nil {
+			return err
+		}
+		ended = true
+		return nil
+	})
+	return ended, err
+}
+
 // ConsumeChatClaim persists a high-water mark; equal delivery is refused and
 // can never rebind a grant to another local RPC session. The generation scopes
 // the counter. Old local sessions cannot survive a process restart either.
@@ -151,7 +183,7 @@ func ConsumeChatClaim(store SecretStore, generation, holder string, sequence uin
 		if err != nil {
 			return err
 		}
-		if state.Committing {
+		if state.Committing || state.Ended {
 			return ErrChatLoginStale
 		}
 		if state.Generation == "" {

@@ -42,6 +42,7 @@ func identityActions() map[string]action {
 		proto.ActionDeviceAccountStatus:   wrap(handlers.HandleDeviceAccountStatus),
 		proto.ActionDeviceSignout:         wrap(handlers.HandleDeviceSignout),
 		proto.ActionArchiveAppLoginEnd:    wrap(handlers.HandleArchiveAppLoginEnd).appOnlyAction(),
+		proto.ActionChatLoginEnd:          wrap(handlers.HandleChatLoginEnd).chatFree().appOnlyAction(),
 		proto.ActionAccountBindingSignout: wrap(handlers.HandleAccountBindingSignout).appOnlyAction(),
 
 		proto.ActionSaveSessionCode: wrap(handlers.HandleSaveSessionCode).appOnlyAction(),

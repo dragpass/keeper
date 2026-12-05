@@ -10,6 +10,10 @@ var deviceIdentityRoutes = map[string]appRoute{
 	"/v1/account/chat-session/status":  {input: func() any { return &struct{}{} }, run: runChatLoginStatus},
 	"/v1/account/chat-session/prepare": {input: func() any { return &chatLoginPrepare{} }, run: runChatLoginPrepare},
 	"/v1/account/chat-session/commit":  {input: func() any { return &chatLoginCommit{} }, run: runChatLoginCommit},
+	"/v1/account/chat-session/end": {
+		action: proto.ActionChatLoginEnd,
+		input:  func() any { return &proto.ChatLoginEndRequest{} },
+	},
 	"/v1/device/id": {
 		action: proto.ActionDeviceIDEnsure,
 		input:  func() any { return &proto.DeviceIDEnsureRequest{} },

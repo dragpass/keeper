@@ -54,3 +54,31 @@ func TestChatClaimHighWaterSurvivesLostWriteAnswer(t *testing.T) {
 		}
 	}
 }
+
+// lv75: an ended generation takes no claim, even one the admission check
+// above it did not see; only the named account's current generation ends.
+func TestEndedChatLoginTakesNoClaim(t *testing.T) {
+	store := NewMemorySecretStore()
+	const account = "11111111-1111-4111-8111-111111111111"
+	const generation = "AAAAAAAAAAAAAAAAAAAAAA"
+	if err := saveChatLogin(store, ChatLoginState{Generation: generation, AccountID: account}); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range [][2]string{{account, "BBBBBBBBBBBBBBBBBBBBBA"}, {"22222222-2222-4222-8222-222222222222", generation}} {
+		if ended, err := EndChatLogin(store, other[0], other[1]); err != nil || ended {
+			t.Fatal("an end for another login ended this one")
+		}
+	}
+	if err := ConsumeChatClaim(store, generation, "holder", 1); err != nil {
+		t.Fatal("claim before the end refused")
+	}
+	if ended, err := EndChatLogin(store, account, generation); err != nil || !ended {
+		t.Fatal("end of the current login not recorded")
+	}
+	if err := ConsumeChatClaim(store, generation, "holder", 2); !errors.Is(err, ErrChatLoginStale) {
+		t.Fatal("claim after the end admitted")
+	}
+	if ended, err := EndChatLogin(store, account, generation); err != nil || ended {
+		t.Fatal("duplicate end wrote again")
+	}
+}
