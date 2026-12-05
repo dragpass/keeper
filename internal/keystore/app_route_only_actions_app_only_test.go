@@ -18,6 +18,7 @@ var appRouteOnlyActions = []string{
 	// identity
 	proto.ActionAccountBindingSet,
 	proto.ActionArchiveAppLoginEnd,
+	proto.ActionChatLoginEnd,
 	proto.ActionAccountBindingSignout,
 	proto.ActionRotateUserKeypairPrepare,
 	proto.ActionRotateUserKeypairPromote,
