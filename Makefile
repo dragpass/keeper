@@ -196,10 +196,12 @@ build-e2e-localtarget: $(HOST_MLS_LIB)
 # strings survive a stripped binary (-s -w), unlike symbols. Besides the E2E
 # mode they cover the dev App origin opt-in and the root key override; a
 # release build refuses those variables by prefix, so their full names never
-# reach it.
+# reach it. The chat login commit fault (keychain/chat_login_commit_fault_e2e.go)
+# is found by its variable name.
 E2E_ONLY_STRINGS := KEEPER_E2E_KEYRING_FILE KEEPER_E2E_OS_CLIPBOARD clipboard_get_last_hash \
 	DRAGPASS_KEEPER_DEV_APP_ORIGIN KEEPER_ROOT_PUBLIC_KEY_BASE64 \
-	KEEPER_E2E_LOCAL_TARGET_PORTS KEEPER_E2E_LOCAL_TARGET_CA_FILE
+	KEEPER_E2E_LOCAL_TARGET_PORTS KEEPER_E2E_LOCAL_TARGET_CA_FILE \
+	KEEPER_E2E_CHAT_LOGIN_COMMIT_FAULT_FILE
 
 check-release-no-e2e:
 	@test -n "$(BIN)" || { echo "usage: make check-release-no-e2e BIN=<binary>" >&2; exit 2; }
