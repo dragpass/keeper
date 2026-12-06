@@ -129,6 +129,7 @@ and return only encrypted or public material, never RK24 text.
 |`device_account_status`|_empty_|`{ device_id?, account_id?, alias?, generation, account_key_fingerprint?, device_master_present, signed_out, conditional_chat_purge, chat_state_generation? }`|(0.0.58) Read-only. `device_id` is absent until `device_id_ensure` ran; `account_id` / `alias` until the App wrote a binding. `generation` moves on every binding change, `device_signout`, `account_binding_signout` and `renew` included, so polling it sees any change. `account_key_fingerprint` is lowercase hex SHA-256 of the active account public key PEM (the formula of `account_key_fingerprint` elsewhere). `device_master_present` is true only when both the device-wrapped personal DEK and the device key that opens it are stored. Returns no key material. A malformed binding or device id is `storage_failure`.|
 |`device_signout`|_empty_|`{ device_master_removed, closed_group_sessions, generation }`|(0.0.58) The Keeper half of "sign out on this device". Deletes the device master (`personal_device_wrapped_dek`) and marks the binding `signed_out` (creating a record that is only signed out when there is none) in one hold of the keychain process lock, then closes every group session handle this process holds. The account key, the device key, the request-signing key, the MLS leaf and the pins stay, so the App's next password sign-in restores the device master without a recovery key; `reset_device_identity` is the full wipe. Idempotent. Not gated by the chat runtime lease: it erases no chat state.|
 |`account_binding_signout`|_empty_|`{ changed, generation }`|(0.0.58) App only (a Native Messaging frame is refused). The Keeper half of "log out of all devices" on the device that ran it. Marks only the binding `signed_out` with the next `generation` (creating a record that is only signed out when there is none), under the keychain process lock. Unlike `device_signout` it keeps the device master and closes no group session handle; the account key, the device key, the request-signing key, the MLS leaf, the pins and every DEK stay. The Extension does not sign itself in while the binding says `signed_out`, and the App's next sign-in (`account_binding_set` with `renew: true`) clears it. A binding already signed out is left as it is (`changed: false`). A malformed binding is `storage_failure` and is not replaced. Returns no key material. Not gated by the chat runtime lease.|
+|`chat_login_end`|`account_id` (lowercase UUID), `generation` (16-byte Base64URL)|`{ settled: true }`|App only (a Native Messaging frame is refused), on `/v1/account/chat-session/end`. The Keeper half of a normal App logout (lv75). Under the keychain process lock, when `generation` is the current chat login generation and `account_id` its account, the chat login state records that generation ended. From then on chat admission and lease claims under it are refused `chat_session_binding_required`, a lease granted before included, until the next sign-in commits a new generation, which clears the mark. Status keeps reporting the ended generation, and the next sign-in prepares on it as its predecessor. An end naming another account or generation, an older one included, writes nothing and still answers `settled: true`, so a late or repeated end never touches a later sign-in. While a chat login is committing it is refused `chat_session_superseded` and writes nothing; a storage failure is `storage_failure`. Either way the App retries with the same account and generation. The account binding, and with it the Extension's sign-in, is not written. It ends no permit the server already issued: a permit is refused here only because every action that takes one needs chat admission.|
 |`rotate_device_key`|`device_wrapped_dek_b64?`|`{ device_wrapped_dek_b64 }`|One-shot rotation. Request carries the **current** wrap; response carries the **new** wrap. raw 32B DEK never leaves Keeper memory. (0.0.58) Empty `device_wrapped_dek_b64` rotates the wrap in the `personal_device_wrapped_dek` slot: no slot → `not_found`, an unreadable slot → `storage_failure`. Either way the new wrap is written to the slot with the new device key.|
 
 #### Device key actions: raw key no longer crosses IPC
@@ -172,7 +173,7 @@ general API requests.
 |`request_key_status`|_empty_|`{ has_active, publickey?, fingerprint? }`|Whether an active key exists + the public key. Before enroll, has_active=false.|
 |`sign_request`|`canonical_request`|`{ signature, publickey, fingerprint }`|Sign the canonical request string (metadata only, no plaintext payload) with the active key. (0.0.58) Only a `dp-req-v1` canonical of exactly ten LF-separated fields is signed, whatever the device id slot holds, so no other signing domain (`dp-app-refresh-v1` below) can be obtained through this action; anything else is `validation_error` with no signature. Once the `device_id` slot holds an id (`device_id_ensure`), the last field (the device id) must also equal it, so no caller gets a request signed as another device. A stored id that is not a lowercase UUID is `storage_failure`. With no stored id, any device field is signed as before. `/v1/request-signature` runs this action and gets the same check.|
 |`sign_app_session_refresh`|`origin`, `timestamp`, `nonce`, `body_sha256`, `app_binding`, `device_id`|`{ signature, publickey, fingerprint }`|(0.0.58) App only (a Native Messaging frame is refused). Sign the App's cookie session refresh (`POST /api/v1/auth/app-session`) with the active request key. Keeper builds the `dp-app-refresh-v1` canonical below from the fields itself; it never signs caller-supplied bytes. Every field is validated (see the canonical) and an invalid one is `validation_error`. The device id rule is `sign_request`'s: once the `device_id` slot holds an id, `device_id` must equal it (`validation_error` otherwise, `storage_failure` for a malformed stored id). No active key is `not_found`. The Local RPC route `/v1/app-session-refresh-signature` runs it with `origin` set to the paired session's origin; a Native Messaging frame would name its own origin, so it is refused.|
-|`rotate_request_key_prepare`|`challenge_token`|`{ new_public_key, old_signature, new_signature, old_key_id }`|Generate a new Ed25519 keypair → store in the pending slot, sign challenge with both OLD and NEW priv. ACTIVE untouched.|
+|`rotate_request_key_prepare`|`challenge_token`|`{ new_public_key, old_signature, new_signature, old_key_id }`|Require a canonical lowercase UUIDv4 challenge before generating a new pending Ed25519 keypair. Sign the challenge with the active and pending keys.|
 |`rotate_request_key_promote`|_empty_|`{ promoted, active_public_key, fingerprint }`|Promote pending → active, discard OLD. Called immediately after the server rotation complete 200 response.|
 |`rotate_request_key_abort`|_empty_|`{ aborted }`|Force-discard the pending slot. Idempotent (aborted=false if neither exists).|
 
@@ -246,7 +247,7 @@ recovery / request signing. The private key never leaves its slot.
 
 |Action|Request fields|Response fields|Description|
 |---|---|---|---|
-|`archive_key_generate`|`org_id?` (0.0.60, lowercase UUID, App only)|`{ publickey, fingerprint, scope? }`|Generate an RSA archive keypair if no active key exists. If one already exists, idempotently return only its metadata. `publickey` is a PEM string; `fingerprint` is `hex(sha256(publickey PEM))`. Without `org_id` this is the device-wide slot (`org_archive_private_key`), as before, and `scope` is absent; the Extension calls it this way over Native Messaging. (0.0.60) With `org_id` it reads and writes only the org's own slots (`org_archive_*:<org_id>`) and answers `scope: "org"`. The call holds the archive slot mutex (shared with split, finalize and rotation); the key pair is generated outside the keychain process lock, and the state re-check and the writes run inside it, so two calls for one org never interleave, in one process or across processes, and another process never waits on the lock for an RSA generation. States: public and private present, the existing key is returned unchanged, never replaced; a staged rotation for the org, `archive_key_rotation_pending`; a private key without its public key, `archive_key_slot_incomplete`; a public key without its private key (a quorum split finalized), `archive_key_private_absent`; none, a new pair is written, and a failed public write removes the private half again. Each refusal writes nothing. Another org's slot and the device-wide slot are never read or written. A Native Messaging frame that carries `org_id` is refused with `chat_app_caller_required` before the handler; a Keeper before 0.0.60 ignored `org_id` on Native Messaging (device-wide key) and refused it on the App route (unknown field, HTTP 400). The App creates and enables org archive keys with `org_id`, so a new org starts on its own key, the only kind `archive_key_split` accepts.|
+|`archive_key_generate`|`org_id?` (0.0.60, lowercase UUID, App only)|`{ publickey, fingerprint, scope? }`|Generate an RSA archive keypair if no active key exists. If one already exists, idempotently return only its metadata. `publickey` is a PEM string; `fingerprint` is `hex(sha256(publickey PEM))`. Without `org_id` this is the device-wide slot (`org_archive_private_key`), as before, and `scope` is absent; the Extension calls it this way over Native Messaging. (0.0.60) With `org_id` it reads and writes only the org's own slots (`org_archive_*:<org_id>`) and answers `scope: "org"`. The call holds the archive slot mutex (shared with split, finalize and rotation); the key pair is generated outside the keychain process lock, and the state re-check and the writes run inside it, so two calls for one org never interleave, in one process or across processes, and another process never waits on the lock for an RSA generation. States: public and private present, the existing key is returned unchanged, never replaced; a staged rotation for the org, `archive_key_rotation_pending`; a reconfiguration journal or staged reconfiguration key for the org (lv90), `archive_reconfiguration_pending`; a private key without its public key, `archive_key_slot_incomplete`; a public key without its private key (a quorum split finalized), `archive_key_private_absent`; none, a new pair is written, and a failed public write removes the private half again. Each refusal writes nothing. Another org's slot and the device-wide slot are never read or written. A Native Messaging frame that carries `org_id` is refused with `chat_app_caller_required` before the handler; a Keeper before 0.0.60 ignored `org_id` on Native Messaging (device-wide key) and refused it on the App route (unknown field, HTTP 400). The App creates and enables org archive keys with `org_id`, so a new org starts on its own key, the only kind `archive_key_split` accepts.|
 |`archive_key_status`|`org_id?` (0.0.58, lowercase UUID)|`{ has_active, publickey?, fingerprint?, scope?, staging_fingerprint? }`|App only (a Native Messaging frame is refused). Whether an active archive key exists + the public key. Before enable, has_active=false. (0.0.58) With `org_id` it reports the org's own slot when there is one, else the device-wide slot; `scope` says which (`"org"` / `"device"`). `staging_fingerprint` is the stage a commit would promote (the org's own, else the device-wide one), absent when there is none. An older Keeper ignores `org_id` and never sends `scope`.|
 |`archive_unwrap_and_rewrap`|`org_id`, `grant_context`, `wrapped_for_archive_b64`, `recipient_public_key`, `owner_account_id`, exactly one target selector (`recipient_account_id`, `archive_recipient_account_id`, or `to_staged_archive_key: true`), `decision`, `rotation_statements?`, `enrollment_evidence?`|`{ encrypted_for_other_b64 }`|App only (a Native Messaging frame is refused). Break-glass re-grant composite. The request must first be recorded by `group_rewrap_prepare` with `archive` and `source_kind: stored_archive`; the target selector fixes the operation: `recipient_account_id` is `archive_member_regrant` (a member's registered key), `archive_recipient_account_id` is `archive_handoff` (the new owner's registered account archive key), and `to_staged_archive_key` is `archive_rotation` (this Keeper's staged archive key, which must still be the staged key when the action runs). A server-signed decision for that exact prepared request, operation, source grant, grant context, recipient fingerprint, live account binding, device and login is verified and consumed once before any peer pin, archive-key read or unwrap. A missing, invalid, expired, replayed or mismatched decision returns `not_found` with no output and no keychain change; a decision for one operation never authorizes another. The decision expiry and the challenge deadline are checked again before output. After authorization, a member recipient is judged by the peer key pin exactly as on `dek_rewrap_for_member`, before the archive key is touched; when KT is configured, a first pin also requires a witnessed account-key enrollment matching the account and recipient key. A refusal returns no wrap. Unwrap an OLD Group DEK wrapped to the archive public key (`org_owner_archive` grant) with the archive private key → RSA-OAEP re-wrap to a target member's public key. raw Group DEK lives only in Keeper memory (memguard); the response carries only the new wrap. Unwrap tries the org slot first and falls back to the **account archive slot** on decrypt failure — after an ownership handoff, grants are wrapped to the new owner's account directory key. Both slots empty → `not_found`. Same raw-free pattern as `dek_rewrap_for_member`. (0.0.58) Optional `org_id` puts the org's own archive slot before the device-wide one, so grants re-wrapped by an org-scoped rotation still open.|
 |`archive_key_rotate_begin`|`org_id?` (0.0.58)|`{ publickey, fingerprint, scope? }`|App only (a Native Messaging frame is refused). Same-device rotation, step 1. Generate a NEW archive keypair into the **staging** slot (`org_archive_private_key_staging`) and return its public key + fingerprint. The **active** slot is left untouched, so `archive_unwrap_and_rewrap` keeps unwrapping with the OLD active key until commit — the caller re-wraps every existing grant to this new `publickey` first. `archive_key_generate` is idempotent and can't do this on the same device. Any abandoned staging is wiped and replaced. No active key present → `validation_error` (first-time enable is `archive_key_generate`, not a rotation). (0.0.58) With `org_id` the stage is the org's own (`org_archive_private_key_staging:<org_id>`), only that stage is wiped, and the active key it needs is the org's own or else the device-wide one; `scope` is `"org"`. The device-wide stage is never touched by an org-scoped begin: it may belong to another org's rotation whose outcome is unknown.|
@@ -291,18 +292,267 @@ dependency).
 
 |Action|Request fields|Response fields|Description|
 |---|---|---|---|
-|`archive_split_prepare`|`request` (the exact `archive_key_split` request without `decision`), `token_id`, `session_issued_at_nanos` (decimal string)|`{ challenge, request_digest }`|App only. Records a process-local, one-use challenge for ten seconds bound to the current account binding generation, device, login token, organization, operation and split request digest. `request.account_id` must equal the bound account. Reads no private key. Any refusal is `archive_split_authority_required`.|
-|`archive_key_split`|`operation_id`, `account_id`, `org_id`, `threshold_n`, `recipient_public_keys[]`, `recipient_account_ids[]` (same order, distinct), `config_digest`, `decision`|`{ key_fingerprint, shares: [{ share_index, wrapped_key, ciphertext, recipient_fingerprint, proof_public_key }] }`|App only. Requires the prepared challenge and a server-signed `archive_split` decision for this exact request. The decision, challenge, live binding, device, and the org's current archive public key (PEM and SPKI fingerprints) are checked before any archive private-key or journal access. The key must be in the org-scoped slot (`org_archive_*:<org_id>`); an org still on the device-wide fallback slot is refused, because that key may serve other orgs on the device and finalization would delete it for all of them. The org rotates to its own key first; every refusal is `archive_split_authority_required` with nothing read, written or returned. On success Keeper splits the key, wraps each share to its recipient, derives each share's proof public key, and writes the journal `archive_quorum_split_pending:<private slot>` with the operation, request digest, key fingerprint, decision binding (org, requester, config digest, SPKI fingerprint, split request digest) and result. The original private key is kept. A retry of the same operation and request under a fresh decision returns the journaled result; a different request, binding or key returns `not_found`, as does a retry once finalization started. Output is withheld if the decision expires during the call.|
-|`archive_split_status`|`org_id`|`{ state, operation_id? }`|App only. `state` is `none`, `prepared`, `deleting` or `cleanup_pending` for the org's active archive slot. Reads public slots and the journal only; returns no shares, keys or receipts.|
-|`archive_split_finalize`|`org_id`, `receipt` (finalization receipt)|`{ state: "finalized", operation_id }`|App only. Acts only on the org-scoped slot; a device-wide fallback slot is refused with `not_found` and nothing is deleted. Deletes the original archive private key only when the signed receipt names the journaled operation, organization, config digest, archive key SPKI fingerprint and shares digest, and the org's current public key is still the journaled one. Otherwise `not_found` and nothing changes, so a receipt for an older operation or a key rotated since the split never deletes the newer key. The journal is marked `deleting`, the private slot is deleted, then the journal. A failed deletion keeps the journal and returns `archive_split_cleanup_pending`; a retry with the same receipt repeats the deletion. The split journal mutex is held from the journal read through deletion, so concurrent calls delete once. The public slot is kept. After completion there is no journal and a repeated call is `not_found`; `archive_split_status` then reports `none`.|
-|`archive_split_abandon`|`org_id`, `receipt` (closure receipt)|`{ state: "none", operation_id }`|App only. Acts only on the org-scoped slot (`not_found` for a device-wide fallback slot, nothing deleted). Drops a `prepared` journal when the signed closure receipt (`cancelled`, `expired` or `invalidated`) names its operation, organization and archive key SPKI fingerprint. The archive private key is kept. A journal whose deletion started is never abandoned (`not_found`).|
+|`archive_split_prepare`|`request` (the exact `archive_key_split` request before adding either signed decision field), `token_id`, `session_issued_at_nanos` (decimal string)|`{ challenge, request_digest }`|App only. Records a process-local, one-use challenge for ten seconds bound to the current account binding generation, device, login token, organization, operation and split request digest. `request.account_id` must equal the bound account. Reads no private key. Any refusal is `archive_split_authority_required`.|
+|`archive_key_split`|`operation_id`, `account_id`, `org_id`, `threshold_n`, `recipient_public_keys[]` (at most 32), `recipient_account_ids[]` (same order, distinct), `config_digest`, optional `kind`, either `decision` (activation) or `reconfiguration_decision` (reconfiguration)|`{ key_fingerprint, shares: [{ share_index, wrapped_key, ciphertext, recipient_fingerprint, proof_public_key }] }`|App only. Requires the prepared challenge and a server-signed `archive_split` decision for this exact request. For activation (omitted `kind` or `kind=activation`), Keeper checks the PEM and SPKI fingerprints in the v1 `decision` against the organization's active public key. Activation requires the organization's own key slot. An organization using the device-wide fallback must rotate to its own key first, since other organizations may depend on that fallback. For `kind=reconfiguration`, Keeper matches the v2 `reconfiguration_decision` to the prepared request and the registered staged target, and splits only the staged key. A decision for the wrong kind or both decision fields together returns `archive_split_authority_required`. See [Archive split authorization](#archive-split-authorization-share-open-proof-and-finalization) for the signed fields. On success Keeper splits the key, wraps each share to its recipient, derives each share's proof public key, and records the split journal described under "Split journal storage": a manifest with the operation, request digest, key fingerprint, decision binding (org, requester, config digest, SPKI fingerprint, split request digest) and shares digest, and the result in size-bounded parts. The original private key is kept. A retry of the same operation and request under a fresh decision returns the journaled result; a different request, binding or key returns `not_found`, as does a retry once finalization started, a record whose parts do not match its manifest, and a record in the single-item form of unreleased development builds. A failed journal write returns `storage_failure`. Output is withheld if the decision expires during the call.|
+|`archive_split_status`|`org_id`, optional `kind`|`{ state, operation_id?, kind?, fingerprint?, login_generation? }`|App only. `state` is `none`, `prepared`, `deleting` or `cleanup_pending` for the org's active archive slot; an interrupted split write (a manifest in state `writing`) is `none`. Reads public slots and the journal manifest only, under the keychain process lock. With `kind=reconfiguration`, only the locally bound owner on the originating device can read the operation ID and PEM fingerprint plus the current `login_generation` of an owned stage (`key_staged` or `cleanup_pending`). A lookup that finds neither a journal nor a public key returns `none`. Reconfiguration refusals: no usable account binding or device ID, `archive_session_login_unavailable`; a staged public key without a stage journal, `archive_key_slot_incomplete`; a stage journal of another account, device or organization, a closed one, or one whose staged public key does not match it, `not_found`; a keychain read failure or an unavailable archive slot lock, `storage_failure`.|
+|`archive_split_finalize`|`org_id`, `receipt` (finalization receipt)|`{ state: "finalized", operation_id }`|App only. Acts only on the org-scoped slot; a device-wide fallback slot is refused with `not_found` and nothing is deleted. Deletes the original archive private key only when the signed receipt names the journaled operation, organization, config digest, archive key SPKI fingerprint and shares digest, and the org's current public key is still the journaled one. Otherwise `not_found` and nothing changes, so a receipt for an older operation or a key rotated since the split never deletes the newer key. The journal manifest is marked `deleting`, the private slot is deleted, then the journal parts and manifest. A failed deletion keeps what was not deleted, marks the manifest `cleanup_pending` and returns `archive_split_cleanup_pending`; a retry with the same receipt repeats the deletion. The split journal mutex and the keychain process lock are held from the journal read through deletion, so concurrent calls delete once. The public slot is kept. After completion there is no journal and a repeated call is `not_found`; `archive_split_status` then reports `none`. For a reconfiguration, the v2 finalization receipt binds kind, operation, organization, source and target SPKI fingerprints, source configuration, new configuration, committed shares, committed grants, finalization time and signer version. Keeper matches the staged split journal and its local active public key, refuses an active private key, promotes only the staged public key and removes the temporary keypair and journals. A durable finalization record lets the same receipt resume incomplete publication or cleanup. A completed replay leaves later operations untouched. When this device holds no active public key for the org (the legacy configuration was activated on another device), the staged public key is published without a local source comparison; the source is then bound only by the signed split decision recorded in the split journal and the signed receipt. Only the org-scoped active private slot is checked for a remaining private key.|
+|`archive_split_abandon`|`org_id` and either `receipt` or the confirmed unregistered closure described below|`{ state: "none", operation_id }`|App only. Acts only on the org-scoped slot (`not_found` for a device-wide fallback slot, nothing deleted). For activation, drops a `prepared` journal, or one whose split write was interrupted, when the signed closure receipt (`cancelled`, `expired` or `invalidated`) names its operation, organization and archive key SPKI fingerprint. The archive private key is kept. A journal deletion that does not complete returns `storage_failure`; the same receipt resumes it. A journal whose deletion started is never abandoned (`not_found`). For reconfiguration the v2 closure signature binds the operation, organization, status, target SPKI and source configuration digest. Keeper compares the staged public key and stage journal, and the signed split binding when a prepared split journal exists. It removes only this target and its journals. A partial deletion returns `archive_split_cleanup_pending`; the same closure resumes cleanup, and staging is refused until cleanup finishes. A per-operation record of the public closure facts persists after cleanup so a late stage cannot recreate the closed operation. Another operation can stage normally.|
 |`archive_share_proof_prepare`|`request` (the exact `archive_share_open_proof` request without `decision`), `token_id`, `session_issued_at_nanos` (decimal string)|`{ challenge, request_digest }`|App only. Records a one-use ten-second challenge bound to binding generation, device, login token, organization, operation, share index and proof request digest, in a store separate from split and share-rewrap challenges. Reads no private key.|
 |`archive_share_open_proof`|`account_id`, `org_id`, `operation_id`, `config_digest`, `share_index`, `wrapped_key`, `ciphertext`, `proof_public_key`, `decision`|`{ signature }`|App only. Verifies the prepared challenge and the signed share-open proof decision, the live binding and device before reading the account archive private key; any mismatch is `not_found` with no key read. Then opens the share, requires its embedded index to equal `share_index`, re-derives the share proof key, and refuses with `crypto_failure` when it differs from `proof_public_key`. Signs the proof statement with the derived key and returns only the Base64 Ed25519 signature. The share, seed and private key are zeroized and never leave Keeper. Output is withheld if the decision expires during the call.|
-|`archive_share_prepare`|`request` (exact share execution fields), `token_id`, `session_issued_at_nanos` (decimal string)|`{ challenge, request_digest }`|Paired App only. Records a process-local, one-use challenge for ten seconds, scoped to the current account binding generation, device and login token. Reads no archive private key and returns no rewrapped share.|
-|`archive_share_rewrap`|`account_id`, `org_id`, `recovery_session_id`, `wrapped_key`, `ciphertext`, `session_public_key`, `decision`|`{ wrapped_key, ciphertext }`|Paired App only. Requires the prepared exact request and a server-signed archive-share decision before reading the account archive private key. Missing, expired, replayed or mismatched authority returns no output. The account receiving slot is used, never the org archive slot. Expiry is checked again after cryptography before output.|
-|`archive_session_begin`|_empty_|`{ session_public_key, fingerprint }`|App only (a Native Messaging frame is refused). Coordinator generates an ephemeral recovery-session keypair in its own slot (`org_archive_session_private_key`) and returns the public key. Supersedes any prior session key.|
-|`archive_session_end`|_empty_|`{ ended }`|App only (a Native Messaging frame is refused). Destroy the recovery-session keypair. Idempotent (`ended=false` when none was open).|
-|`archive_quorum_combine_and_rewrap`|`recovery_session_id`, `rewrapped_shares[]` (each `{ wrapped_key, ciphertext }` to the session key), `wrapped_old_dek_b64`, `grant_context`, `recipients[]` (`{ account_id?, public_key, rotation_statements? }`, as on `dek_unwrap_and_rewrap_for_many`), `owner_account_id`, `decision`|`{ grants: [{ recipient_fingerprint, encrypted_group_dek_b64 }] }`|App only (a Native Messaging frame is refused). The request must first be recorded by `group_rewrap_prepare` with `combine` (`operation: quorum_combine`, `source_kind: archive_quorum`). A server-signed decision for that exact prepared request, including the recovery session id, the exact share envelopes, the source grant, the grant context, the ordered recipient fingerprints, the live account binding, device and login, is verified and consumed once before any peer pin, session-key read or share combination. A missing, invalid, expired, replayed or mismatched decision returns `not_found` with no output and no keychain change; a member, share or direct regrant decision never authorizes a combine. The decision expiry and the challenge deadline are checked again before output. After authorization, every recipient naming an account is judged by its pin before anything is reassembled; one `changed` refuses the whole call. Coordinator unwraps the re-wrapped shares with the session private key, Shamir-reconstructs the archive private key, RSA-OAEP-unwraps the OLD Group DEK, and re-wraps it to each target member. All reconstructed key material (shares, private key, raw DEK) lives only in memguard and is wiped before returning. Below-threshold or tampered shares reconstruct a non-parsable key → `crypto_failure` (no silent wrong-DEK leak). Missing session slot → `not_found`.|
+|`archive_share_prepare`|`request` (exact share execution fields), `token_id`, `session_issued_at_nanos` (decimal string)|`{ challenge, request_digest, previous_tree_size?, requester_pin_fingerprint? }`|Paired App only. The prepare response includes the local tree size (zero before the first checkpoint). Records a process-local, one-use challenge for ten seconds, scoped to the current account binding generation, device and login token. Reads no archive private key and returns no rewrapped share.|
+|`archive_share_rewrap`|`account_id`, `org_id`, `recovery_session_id`, `wrapped_key`, `ciphertext`, `session_public_key`, `decision`, and either `recovery_target` or the pair (`split_operation_id`, `source_target`)|`{ wrapped_key, ciphertext }`|Paired App only. Requires the prepared exact request and a server-signed archive-share decision before reading the account archive private key. Missing, expired, replayed or mismatched authority returns no output. The account receiving slot is used, never the org archive slot. Expiry is checked again after cryptography before output.|
+|`archive_session_begin`|`app_login`, `org_id` (required, lowercase UUID), `begin_id?` (lowercase UUID)|`{ session_public_key, fingerprint, expires_at, begun_at, replayed }`|App only. Starts or replays a session under the owner and expiry rules in "Recovery-session key expiry". A conflicting live begin is refused with `archive_session_active`.|
+|`archive_session_set_expiry`|`app_login`, `org_id` (required), `fingerprint`, `expires_at` (RFC 3339)|`{ expires_at }`|App only (a Native Messaging frame is refused). Applies the server session's `expires_at` to that organization's slot when its public key has `fingerprint`. The slot's expiry only moves earlier; the answer is the effective expiry. The fingerprint is compared before anything else: a fingerprint that is not that organization's session (another session of the same organization, any session of another organization, or no slot) → `not_found`, and nothing changes, even when the slot has expired or is untrusted. With the session's own fingerprint, reading the slot is a use: an expired slot → `archive_session_expired` (deleted), a slot without a trusted expiry or record → `archive_session_expiry_unknown` (kept); an `expires_at` already passed deletes the slot and answers `archive_session_expired`. When that delete does not complete it answers `storage_failure` instead (see "Recovery-session key expiry", Deletion). `fingerprint` must be 64 lowercase hex characters (`validation_error` otherwise, nothing read). Never reads the device-wide slot.|
+|`archive_session_end`|`app_login`, `org_id` (required), `fingerprint` (required, 64 lowercase hex)|`{ ended, slot_without_expiry_kept? }`|App only (a Native Messaging frame is refused). Destroys the organization's recovery-session keypair and its index entry when the slot's key has `fingerprint` (the slot's fingerprint as `archive_session_status` reports it), live or expired. Idempotent: `ended=false` when the slot is empty or holds another key, so a late end of an earlier key never removes a newer session. When the slot's key has `fingerprint` but its expiry or record Keeper cannot trust, the slot is kept and answered with `slot_without_expiry_kept: true`; only `archive_session_discard` removes it. A delete that does not complete answers `storage_failure` (see "Recovery-session key expiry", Deletion). A request without `fingerprint`, or with one that is not lowercase hex, is `validation_error` and changes nothing: there is no form that ends whatever the slot holds. Never touches another organization's slot or the device-wide slot of earlier Keepers.|
+|`archive_session_discard`|`app_login`, `org_id` (required), exactly one of `fingerprint` and `stored_digest` (64 lowercase hex), `confirm_discard` (must be `true`)|`{ discarded }`|App only. After confirmation, Keeper deletes a present slot only for its verified owner and matching fingerprint. A changed fingerprint or a digest-only request for an owned slot returns `archive_session_changed`. Unknown ownership returns `archive_session_owner_unknown` without slot data. An absent slot returns `discarded: false` for an authorized caller.|
+|`archive_session_status`|`app_login`, `org_id` (required), `fingerprint?` (64 lowercase hex)|`{ state, fingerprint?, expires_at?, begun_at?, fingerprint_matches?, legacy_slot_present }`|App only. Reads the slot without writing, including when expired. Only the verified owner receives key metadata. This action does not emit `stored_digest`. See "Recovery-session key expiry".|
+|`archive_session_legacy_discard`|`app_login`, `confirm_discard` (must be `true`)|`{ discarded }`|App only. When either half exists, returns `archive_session_legacy_slot_present` without data or mutation. Legacy formats carry no owner identity. An empty slot returns `discarded: false`.|
+|`archive_reconfiguration_supplement_prepare`|`app_login`, `org_id`, `operation_id`, `config_digest`, `previous_session_id`, `previous_session_key_spki_fingerprint`, `previous_session_round`|`{ session_public_key, session_key_spki_fingerprint }`|Paired App only. The live source key and the previous round must match the journal. An identical retry returns its separately held candidate. Candidate preparation preserves the live key. The candidate is held as described under "Supplement candidate storage". A failed candidate write or delete returns `storage_failure`. An unreadable candidate is kept and prepare returns `not_found`.|
+|`archive_reconfiguration_supplement_damage_status`|Same fields as supplement prepare.|`{ state, stored_digest? }`|Paired App only. Reads the local account binding and operation before inspecting a candidate. A damaged candidate yields `discardable` and a snapshot digest only if Keeper can attribute it to this owner, device, operation and source round. An unattributed damaged record yields `preserved` without a digest. A readable candidate yields `healthy`. An unavailable operation or candidate is refused.|
+|`archive_reconfiguration_supplement_discard`|Same fields as supplement prepare, plus `stored_digest` and `confirm: true`.|`{ state: "discarded" }`|Paired App only. Under the process lock Keeper checks the login, stage, source key, candidate ownership and inspected snapshot again, then deletes only the damaged candidate. A changed or repaired candidate invalidates confirmation. A failed delete returns `storage_failure`.|
+|`archive_reconfiguration_supplement_promote`|`app_login`, `acceptance_receipt`|`{ session_id, session_round, session_key_spki_fingerprint }`|Paired App only. Verify the server signature, current owner, operation, previous round and both local key fingerprints. Persist the accepted next round under the process lock. A partial write can resume with the same receipt. The candidate lifetime and server deadline both bound use. The promoted record carries no `begin_id`, so a resend of `archive_session_begin` with the original begin ID returns `archive_session_active` rather than a key other than the one that begin returned. A failed candidate delete after promotion returns `storage_failure`; the same receipt then completes it.|
+|`archive_reconfiguration_session_key_proof`|`app_login`, `org_id`, `operation_id`, `session_id`, `config_digest`, `session_key_spki_fingerprint`|`{ keeper_key_signature }`|Paired App only. Verifies the operation journal and live session slot. Derives SPKI from its private key and checks the public half and expected fingerprint. Signs the length-prefixed domain `dragpass.archive.reconfiguration.session-key\|1` with the current device request key over account, device, org, operation, server session, config digest, and derived SPKI. The same live key can repeat its proof for the same session. Server disclosure additionally requires independent trust in the signing key.|
+|`archive_reconfiguration_source_key_proof`|`app_login`, `org_id`, `operation_id`, `session_id`, `config_digest`, `session_key_spki_fingerprint`|`{ keeper_key_signature }`|Paired App only. Signs the length-prefixed domain `dragpass.archive.reconfiguration.source-key\|1` over the local account, device, organization, operation, server session, configuration digest, decimal journal round and derived session SPKI fingerprint. Round zero requires a live slot begun for this operation. A supplementary round requires the promoted key and recorded acceptance receipt digest. The rotation material endpoint verifies its own distinct domain.|
+|`archive_recovery_session_key_proof`|Optional `session_id` (canonical UUID), `app_login`, `org_id`, `group_id`, `dek_version` (integer, at least 1), `session_key_spki_fingerprint` (64 lowercase hex, `sha256` of the session public key SPKI DER)|`{ keeper_key_signature }`|Paired App only (a Native Messaging frame is refused). Produces the proof the server requires to open an ordinary quorum recovery session. The App login must be the current account binding (`archive_session_login_unavailable` otherwise), and the slot must belong to that login: a slot of another account → `archive_session_other_owner`, a slot whose owner Keeper cannot establish → `archive_session_owner_unknown`, a slot of an earlier login of the same account → `archive_session_login_unavailable`; each keeps the slot. Reads only the session slot of `org_id`; another organization's slot and the device-wide slot of earlier Keepers never are. Missing slot → `not_found`; an expired slot → `archive_session_expired` (deleted; `storage_failure` when that delete does not complete); one without a trusted expiry or record → `archive_session_expiry_unknown` (kept). Derives SPKI from the slot's private key and requires it to match the slot's public half and `session_key_spki_fingerprint`; a mismatch is `not_found`. Signs the length-prefixed domain `dragpass.archive.recovery.session-key\|1` with the current device request key over the account of the App login's binding, this Keeper's stored device ID (the keychain `config.DeviceID` item), org, group, decimal DEK version, and derived SPKI, then reads the slot again under the same lock before output. With a session ID the signature uses version 2 of the domain and inserts the ID immediately after the org. A verifier requiring session binding must verify version 2 against the server-issued ID. The response carries only the standard Base64 Ed25519 signature. Server disclosure additionally requires independent trust in the signing key.|
+|`archive_quorum_rotation_prepare`|`app_login`, `request`, `token_id`, decimal string `session_issued_at_nanos`|`{ challenge, request_digest, target_key_spki_fingerprint }`|Paired App only. Reads the split journal and its staged public key. Binds a fresh one-use challenge to the initiating login, device, operation, session, source grant ciphertexts and share envelopes. A request whose commitment cannot be computed returns `validation_error`. Every other refusal returns `not_found` with no challenge recorded: an invalid `token_id` or `session_issued_at_nanos`, no current account binding or device ID, or a stage or split journal that is not this owner's open reconfiguration for the operation, organization, configuration digest and staged key. An unavailable archive slot lock returns `storage_failure`.|
+|`archive_quorum_combine_to_staged`|`app_login`, `request`, `decision`|`{ grants: [{ grant_id, wrapped_old_group_dek, recipient_key_fingerprint }] }`|Paired App only. Checks the server rotation decision and consumes its challenge before reading the recovery session private key. The target comes from the local staged slot. Checks the source archive key fingerprint after reconstruction and preserves the source grant policy when rewrapping. Authority refusals return `not_found` with no output: an invalid, expired, unverified or mismatched decision, a missing or already consumed challenge, a changed stage or split journal, a reconstruction that does not match the source archive key, or a grant that does not rewrap. Opening the session slot and reading it again before output answer with the session codes of `archive_quorum_combine_and_rewrap`: the owner codes (`archive_session_login_unavailable`, `archive_session_other_owner`, `archive_session_owner_unknown`), `not_found` for a missing or replaced slot, `archive_session_expired` (deleted; `storage_failure` when that delete does not complete) and `archive_session_expiry_unknown` (kept). An unavailable archive slot lock or a failed slot read returns `storage_failure`.|
+|`archive_reconfigure_stage`|`org_id`, `operation_id` (lowercase UUIDs), `app_login` (initiating account ID and login generation, captured before opening the server operation)|`{ publickey, fingerprint }`|App only (a Native Messaging frame is refused). Stages a new org archive key for a legacy quorum reconfiguration (lv90) in the org's reconfiguration slot (`org_archive_private_key_reconfiguration:<org_id>` / `org_archive_public_key_reconfiguration:<org_id>`) and returns only the public key and `hex(sha256(publickey PEM))`. Needs no active archive key. Never reads or writes the active key, a rotation stage or another org's slots. Writes the org's reconfiguration journal (`archive_quorum_reconfiguration_pending:<org_id>`: `kind: "reconfiguration"`, `operation_id`, `org_id`, `owner_account_id`, `owner_device_id`, `target_key_fingerprint`; no secret) before the key, then the key, private half first, then the journal naming the key. States: a journal of another operation, of another kind, or one that does not parse, `archive_reconfiguration_pending`; key material with no journal, `archive_key_slot_incomplete`; this operation with its staged key present, that key is returned unchanged (a retry); an interrupted initial write with no recorded fingerprint may be retried. A completed journal with a missing key half or changed fingerprint returns `archive_key_slot_incomplete`. Each refusal writes nothing. Holds the archive slot mutex for the whole call; the key pair is generated outside the keychain process lock, and the journal re-check and the writes run inside it. Only the v2 split for this operation reads the staged private key. `archive_unwrap_and_rewrap`, the rotation actions, `archive_share_rewrap` and `archive_quorum_combine_and_rewrap` never consult it, so a grant wrapped to the staged key opens nowhere before finalization.|
+|`archive_quorum_combine_and_rewrap`|`app_login`, `recovery_session_id`, `rewrapped_shares[]` (each `{ wrapped_key, ciphertext }` to the session key), `wrapped_old_dek_b64`, `grant_context`, `recipients[]` (`{ account_id?, public_key, rotation_statements? }`, as on `dek_unwrap_and_rewrap_for_many`), `owner_account_id`, `decision`|`{ grants: [{ recipient_fingerprint, encrypted_group_dek_b64 }] }`|App only (a Native Messaging frame is refused). The request must first be recorded by `group_rewrap_prepare` with `combine` (`operation: quorum_combine`, `source_kind: archive_quorum`). A server-signed decision for that exact prepared request, including the recovery session id, the exact share envelopes, the source grant, the grant context, the ordered recipient fingerprints, the live account binding, device and login, is verified and consumed once before any peer pin, session-key read or share combination. A missing, invalid, expired, replayed or mismatched decision returns `not_found` with no output and no keychain change; a member, share or direct regrant decision never authorizes a combine. The decision expiry and the challenge deadline are checked again before output. After authorization, every recipient naming an account is judged by its pin before anything is reassembled; one `changed` refuses the whole call. Coordinator unwraps the re-wrapped shares with the session private key, Shamir-reconstructs the archive private key, RSA-OAEP-unwraps the OLD Group DEK, and re-wraps it to each target member. Key material handling, as the code does it: the session private key PEM and the reconstructed archive key PEM are held in memguard locked buffers, but each is parsed through a Go string copy of the PEM, and neither that copy nor the parsed RSA key value is zeroed; the unwrapped shares, their share values and the raw Group DEK are zeroed before returning. None of it is logged or appears in a response, which carries only the new per-recipient wraps. Below-threshold or tampered shares reconstruct a non-parsable key → `crypto_failure` (no silent wrong-DEK leak). Only the session slot of `grant_context.org_id` (the organization the signed decision binds) is read; another organization's session and the device-wide slot of earlier Keepers never are. Missing session slot → `not_found`; an expired session slot → `archive_session_expired` (deleted; `storage_failure` when that delete does not complete), one without a trusted expiry or record → `archive_session_expiry_unknown` (kept). Right before output the combine takes the keychain process lock and reads the slot again: the grants leave only when it holds the same owner and the same private key (the same digest of the private key PEM; the expiry header is not part of it), still trusted and not expired now. Otherwise nothing is output: a changed account binding or slot owner → the owner codes (`archive_session_login_unavailable`, `archive_session_other_owner`, `archive_session_owner_unknown`), the slot untouched; no slot or another key in it (ended, discarded, set to a passed time, or replaced by a new begin while the combine ran) → `not_found`, the slot untouched; the same key expired → `archive_session_expired` (deleted; `storage_failure` when the delete does not complete); the same key no longer trusted → `archive_session_expiry_unknown` (kept); the lock unavailable → `storage_failure`.|
+
+The rotation routes accept the same `request` with `org_id`, `operation_id`,
+`session_id`, `config_digest`, `shares` and `grants`. Each share carries
+`account_id`, `share_index`, `wrapped_key` and `ciphertext`, ordered by
+increasing share index. Each grant carries `grant_id`, `group_id`, `dek_version`,
+`wrapped_old_group_dek` and `grant_policy`. Grant order follows the grant IDs
+sent for server authorization. A batch may contain zero to 97 grants.
+The signed decision uses `dragpass.archive.quorum.rotation.decision|1`.
+Keeper reads session and staged state again under one lock immediately before
+returning ciphertext, including the current initiating login, session expiry,
+challenge deadline and signed decision expiry.
+
+### Supplement candidate storage
+
+A supplementary round's candidate session key uses the session slot's
+two-item layout under the name `<org_id>:supplement`, so every item stays
+within the smallest keychain value size of the vendored go-keyring
+(2560 bytes on Windows; a raw value over 3057 bytes fails on macOS after
+Base64 encoding):
+
+- `org_archive_session_private_key:<org_id>:supplement` holds a v3 session
+  record (owner, times, fingerprint, no begin ID) and the candidate private
+  key PEM.
+- `org_archive_session_public_key:<org_id>:supplement` holds a version 1
+  JSON header: the prepare request (org, operation, config digest, previous
+  session ID and SPKI fingerprint), the round, SHA-256 digests of the prior
+  session's private PEM and public PEM, the originating device and the
+  candidate public key with its SPKI fingerprint.
+- The session index names `<org_id>:supplement` so the startup sweep reaches
+  the candidate.
+
+Every read, write and delete runs under the keychain process lock. Prepare
+writes the index entry, the header, then the private item; deletion removes
+the private item, then the header, then the index entry. An interruption
+therefore leaves either the complete candidate or a header without a private
+item, which holds no secret: the next prepare overwrites it and the sweep
+removes it. In prepare and promote, a failed delete of the private item or
+the header stops and answers `storage_failure`; nothing that was not deleted
+is reported as deleted. Two exceptions are not reported. A failed removal of
+the index entry is ignored once both items are gone; the entry names an
+organization only, and the next sweep drops an entry whose candidate holds
+no private item. The startup and periodic sweep has no caller to answer: a
+failed delete there (of a candidate, a lone header or an expired partial
+promotion) leaves what was not deleted in place, writes no log line and is
+retried at the next sweep.
+
+Promotion writes the candidate's private record to the org's session slot,
+then its public half, then the journal, then deletes the candidate. If it is
+interrupted between the two halves, the same receipt resumes it. The sweep
+deletes such a partial promotion only when it has expired, its public half
+is the prior one named by the candidate header and its private bytes and
+record equal the candidate's. A begin that replaced the source session after
+prepare is never overwritten.
+
+A missing, malformed or mismatched candidate header blocks prepare and
+promotion. The sweep keeps unreadable candidates. When preparing a new
+candidate Keeper first records a commitment to its entire private record,
+operation, source round and original live key in the stage journal. The
+damage status action checks that commitment and the Keeper-local owner before
+returning a digest of the inspected candidate. The digest covers both
+keychain items and distinguishes a missing header from an empty header.
+The discard action repeats these checks under the same cross-process lock
+used for promotion. An older journal without the commitment, an unknown
+owner, a replaced live key or a partially promoted key cannot authorize
+discard. An App can request another round after a confirmed discard.
+
+Key material handling, as the code does it: the candidate private key PEM is
+held in a memguard locked buffer, parsed from those bytes (the decoded DER is
+zeroed) and written from them. The keychain returns the stored record, and
+the RSA generator returns the new key, as Go strings that cannot be wiped,
+and each keychain write passes the record as a Go string. These copies stay
+in process memory until garbage collection. The session key proof and the
+rotation read the session key the same way as `archive_quorum_combine_and_rewrap`.
+
+
+### Split journal storage
+
+`archive_key_split` keeps its result so that a retry of the same operation
+returns the same shares. A result carries every wrapped share, about 2.9 KB
+per recipient with RSA-2048 keys (91 KB for 32 recipients, the most a split
+request accepts and the server's participant limit), so it cannot be one
+keychain item: the vendored go-keyring refuses a value over 2560 bytes on
+Windows and a raw value over 3057 bytes on macOS. The journal of a slot is a
+manifest item and the JSON encoding of the result cut into parts:
+
+- `archive_quorum_split_pending:<private slot>` holds the manifest
+  (`"v": 2`): operation ID, split request digest, key PEM fingerprint,
+  decision binding, state, share count, shares digest (the value a
+  finalization receipt carries), the SHA-256 hex of the whole result
+  encoding and the part count. It holds no share and measures about 830
+  bytes (activation) or 1140 bytes (reconfiguration) at any recipient count.
+- `archive_quorum_split_pending:<private slot>:part:<i>`, for `i` from 0 to
+  the part count minus one, holds
+  `dragpass.archive.split.part|1|<operation ID>|<result digest>|<i>|<count>|<data>`,
+  where `data` is at most 2048 bytes of the result encoding. A part measures
+  at most about 2190 bytes. The part count depends on the recipient count
+  and the key lengths; 32 recipients with RSA-2048 recipient and archive
+  keys measured 45 parts.
+
+The result is ciphertext to its recipients plus public proof keys and
+fingerprints; neither item holds a private key, share plaintext or seed.
+Only a split retry reads the parts. Status, finalization, closure, the
+rotation actions and the reconfiguration readers read the manifest.
+
+The manifest state is `writing` while parts are written, empty (prepared)
+once all are written, and `deleting` or `cleanup_pending` once finalization
+started. The split, status, finalization and closure actions run under the
+archive slot mutex and the keychain process lock; the grant rotation and
+supplement actions, which read the manifest only, run under the keychain
+process lock alone. Each lock is held from the first read to the last write
+or delete of the call.
+
+Writing. A split writes the manifest in state `writing`, then the parts in
+index order, then the manifest as prepared, and returns the result only
+after that last write. A failed write answers `storage_failure` and leaves a
+`writing` record or nothing. Because a `writing` record was never returned:
+the next split of the slot, for any operation, deletes it before preparing
+(`storage_failure` when that delete does not complete); `archive_split_status`
+reports `none`; an activation closure for its operation removes it; a
+reconfiguration closure or confirmed unregistered closure removes it with
+the staged target and does not treat it as evidence of registration;
+finalization and the rotation actions refuse it.
+
+Retry. A prepared manifest must name the same operation, request digest and
+binding, the current key and the requested recipient count. Each part `i`
+must exist and its header must name the manifest's operation, result digest,
+`i` and part count, with 1 to 2048 data bytes. No part may exist at the
+index equal to the part count. The joined data must hash to the result
+digest and decode to a result whose key fingerprint, share count and shares
+digest equal the manifest's. Any mismatch, including a part of another
+operation and a missing, extra, reordered or edited part, answers
+`not_found` and writes and deletes nothing; a keychain read error answers
+`storage_failure`.
+
+Deleting. Keeper first looks for parts at and past the recorded count, then
+deletes the parts from the highest index down, then the manifest. A delete
+that does not complete stops the sequence; what was not deleted stays and
+nothing is reported as deleted that was not. While the manifest exists the
+remaining parts are a prefix, and no part outlives its manifest.
+Finalization records `deleting`, deletes the archive private key, then the
+journal; an incomplete delete records `cleanup_pending` and answers
+`archive_split_cleanup_pending`, and the same receipt resumes. An activation
+closure answers `storage_failure` for an incomplete delete; a split retry
+then refuses the record once any part is gone, and the same receipt resumes.
+A reconfiguration deletes the journal as part of the staged cleanup after
+recording the signed facts in the stage journal; an incomplete delete
+answers `archive_split_cleanup_pending`.
+
+Inconsistent records are never repaired, replaced or deleted by a split.
+A prepared record whose parts do not match its manifest is ended by the
+operation's signed closure or finalization, which read only the manifest. A
+manifest that does not parse is refused by every activation action (status
+answers `storage_failure`), by the grant rotation and supplement actions,
+by a confirmed unregistered closure, and by a reconfiguration closure or
+finalization that has not yet recorded its signed facts in the stage
+journal. Once a
+reconfiguration closure or finalization has recorded them, resuming it with
+the same receipt removes the unparsable manifest and every part found from
+index 0 upward with the staged target. No action removes an unparsable
+activation manifest in this version.
+
+Development builds before this layout stored the whole result in the
+manifest item itself, without `"v"`. That item exceeds the macOS and Windows
+limits, so only a Linux Secret Service keyring or an E2E mock can hold it.
+Keeper reads it as a legacy record: a split never returns or replaces it
+(`not_found`); status reports its state; a matching signed closure removes
+it and keeps the key; a matching signed finalization deletes the key and the
+record, writing its state change back in the same single-item form. Nothing
+converts it.
+
+Not verified: the items were written, read back and deleted through the
+real go-keyring backend on macOS only (an opt-in test under a throwaway
+service name). The Windows Credential Manager and Linux Secret Service
+backends, and lock contention between separate Keeper processes, are not
+exercised. On macOS go-keyring runs `/usr/bin/security` once per item: the
+46 items of a 32-recipient record took about 2.0 s to write, 0.9 s to read
+and 1.1 s to delete on the test machine. The split holds the keychain
+process lock for that time, and another Keeper process waits for it at most
+five seconds. A split accepts at most 32 recipients (`validation_error`
+above that): a 255-recipient record took about 17 s to write on the same
+machine, longer than that wait and than the ten-second split decision.
+
+### Device-wide recovery-session slot before lv90
+
+Keepers before lv90 kept one recovery-session keypair per device in
+`org_archive_session_private_key` / `org_archive_session_public_key`. What the
+code and history show (keeper `257927c`, 0.0.7, through `751c638`; App
+`app/src/shared/group-dek/app-archive-quorum.ts`; ariadne
+`internal/services/org/archive_quorum_session.go`):
+
+- **Writer and content.** Only `archive_session_begin` wrote it: a fresh
+  RSA-2048 pair on every call, overwriting the previous one. It is an
+  ephemeral session key, never the org archive key, an account key or any
+  other long-lived key. Its private half never left the slot.
+- **Lifetime.** The App calls `archive_session_begin` when the owner opens a
+  quorum recovery session and sends the public half to the server, which
+  stores it on the session row (`session_public_key`). The server allows one
+  open session per organization, and a session expires 30 minutes after it
+  opens. The App calls `archive_session_end` after a successful re-grant,
+  after a cancel and when the server refuses the open. Nothing ends it on
+  expiry, a closed tab or a crash, so a leftover pair is possible.
+- **What is sealed to it.** Each approving admin's `archive_share_rewrap`
+  hybrid-wraps that admin's archive share to the session public key. The
+  server stores these envelopes as `rewrapped_share` on the approval rows.
+  The approval rows of a closed session stay until the org's quorum
+  configuration is deleted. The private half is the only thing that opens
+  them, and `archive_quorum_combine_and_rewrap` reconstructs the org archive
+  key from N of them.
+- **What deleting it loses.** If the leftover pair belongs to a recovery
+  session that is still open on the server (opened under the earlier Keeper,
+  less than 30 minutes ago), its approvals can no longer be combined. The
+  owner cancels that session and opens a new one, and the approvers approve
+  again. A leftover of an expired, cancelled or completed session loses
+  nothing a client can still use. Keeping the private half means this device,
+  together with the stored `rewrapped_share` envelopes of that session, can
+  still reconstruct that org's archive key. The slot does not record which
+  org that is.
+- **Current behavior.** No action reads the slot as a session key or moves
+  it into an organization slot; `archive_quorum_combine_and_rewrap` reads
+  only `org_archive_session_private_key:<org_id>`. While either half exists,
+  `archive_session_begin` for any organization returns
+  `archive_session_legacy_slot_present` and changes nothing.
+  `archive_session_end`, `archive_session_set_expiry`,
+  `archive_session_discard`, `archive_session_status` (which only reports
+  that it is present), the combine and the startup and periodic sweeps
+  never touch it, and it is never in the session index. This
+  holds whatever the slot holds: a bare key from a released Keeper, or a
+  record with an expiry header from a development build of lv100 F1 that
+  wrote the device-wide name, even one whose expiry has passed. Nothing
+  deletes it automatically.
+- **Owner unknown.** A confirmed `archive_session_legacy_discard` request
+  leaves the slot intact and returns `archive_session_legacy_slot_present`.
+  An empty slot returns `discarded: false`. While the slot exists, begin
+  remains blocked for every organization.
+
 
 ### Server key distribution (Phase 13b)
 
@@ -577,6 +827,16 @@ be any same-user process that starts Keeper on stdio:
   `org_archive: true` (at most one, no chain or enrollment evidence).
   Anything else is `validation_error` with no output, and the grant is not
   unwrapped.
+
+The archive re-grants name every target's account, the coordinator's own
+included. In `archive_quorum_combine_and_rewrap` and the member target of
+`archive_unwrap_and_rewrap`, a recipient whose account id equals
+`owner_account_id` and whose key is this Keeper's active account key
+(compared as parsed keys) is this Keeper itself: it is not pinned, needs no
+Key Transparency proof, and strict mode does not refuse it. The owner binding
+is still checked. Any other key under the owner account, including the key
+staged by an account key rotation, is judged by the pin and log proof like
+any named peer.
 
 A `keeper_killseam` build (the kill harness, never released) serves every
 App-only action to Native Messaging.
@@ -1204,7 +1464,7 @@ the mirror reason: a redelivery must advance the state once, not twice.
 |Action|Request fields|Response fields|Description|
 |---|---|---|---|
 |`chat_state_read_outbox`|`permit`, `org_id`, `conversation_id`, `client_message_id`|`{ epoch, chain_index, iv_b64, ciphertext_b64, leaf_index, content_type? }`|Returns the bytes a retransmission must send. Everything it returns is public material the transport already carries; the permit is required because the set of conversations this device holds state for is not. (0.0.55) An `mls_encrypt` entry also reports `leaf_index` and `content_type`, so `(epoch, leaf_index, content_type, chain_index)` is the whole position `POST /:id/messages` declares: an app whose process died after `mls_encrypt` wrote its entry and before it posted, and which keeps no plaintext, reposts the same bytes from here. It answers before the pending-Commit and latch checks, like a retransmission through `mls_encrypt`.|
-|`chat_state_purge`|`owner_account_id`, `expected_generation`|`{ removed_conversations, purged }`; a failure after the erase steps ran carries `{ removed_conversations, purged: false, erase_incomplete: true }`|Erases one account's chat state only when `expected_generation` (the `chat_state_generation` from `account_binding_set` or `device_account_status`) is still that account's current chat state generation; otherwise it erases nothing and answers `purged: false`. A request without `expected_generation` is refused (`CHAT_STATE_INVALID_INPUT`) and erases nothing, so a late or misdirected logout cannot erase a newer sign-in's state. The chat runtime epoch moves (`chat_runtime_revoked`, reason `purged`) after a purge that erased (`purged: true`) and after a purge whose erase steps ran but one failed: that answer is a failure (`CHAT_STATE_STORAGE_FAILURE`) carrying `erase_incomplete: true` and `purged: false`, because part of the state may already be gone. A purge that erased nothing leaves the current runtime alone. It erases: the sealed files, the anchors, and the seal key. Logout calls it, because a logout knows whose state is going away; a device reset does not name an account, so `reset_device_identity` erases every owner's state in-process rather than through this action. Unlike `peer_key_pin`, which survives a logout so a human's out-of-band check is not thrown away, chat state must not: what is left behind is an entrance for a rewound chain later. The seal key goes **last**, and its removal is what makes the erasure final: a state file restored from a backup afterwards cannot be opened under the key that replaces it, so a purge cannot be used to clear a latched rekey requirement and then bring the rewound file back. **The one action here with no permit**: it only deletes, any local process can already delete these files with the filesystem, and requiring a server round trip would make erasure fail exactly when the user is logging out of a server they cannot reach. **It removes the KeyPackage pool** (0.0.45): the pool is sealed under the seal key this purge deletes, so it could not be opened afterwards anyway, and keeping the private keys of an account's outstanding KeyPackages on a device that has logged out of that account is the kind of leftover a logout exists to remove. The cost: KeyPackages already uploaded for this device become unjoinable, so after the next login the extension should replace its server-side pool rather than top it up. **It leaves the MLS leaf signature key alone** (0.0.43): that key is this device's identity, like the account keypair a logout also keeps, not conversation state; it signs and decrypts nothing on its own once the group state it would sign for is gone, and keeping it spares a re-login a rotation. `reset_device_identity` removes it.|
+|`chat_state_purge`|`owner_account_id`, `expected_generation`|`{ removed_conversations, purged }`; a failure after the erase steps ran carries `{ removed_conversations, purged: false, erase_incomplete: true }`|Erases one account's chat state only when `expected_generation` (the `chat_state_generation` from `account_binding_set` or `device_account_status`) is still that account's current chat state generation; otherwise it erases nothing and answers `purged: false`. A request without `expected_generation` is refused (`CHAT_STATE_INVALID_INPUT`) and erases nothing, so a late or misdirected logout cannot erase a newer sign-in's state. The chat runtime epoch moves (`chat_runtime_revoked`, reason `purged`) after a purge that erased (`purged: true`) and after a purge whose erase steps ran but one failed: that answer is a failure (`CHAT_STATE_STORAGE_FAILURE`) carrying `erase_incomplete: true` and `purged: false`, because part of the state may already be gone. A purge that erased nothing leaves the current runtime alone. It erases: the sealed files, the anchors, and the seal key. Logout calls it, because a logout knows whose state is going away: the App's logout over its paired route, and over Native Messaging only device-wide sign-out ("sign out on this device"), never the Extension's own sign-out; a device reset does not name an account, so `reset_device_identity` erases every owner's state in-process rather than through this action. Unlike `peer_key_pin`, which survives a logout so a human's out-of-band check is not thrown away, chat state must not: what is left behind is an entrance for a rewound chain later. The seal key goes **last**, and its removal is what makes the erasure final: a state file restored from a backup afterwards cannot be opened under the key that replaces it, so a purge cannot be used to clear a latched rekey requirement and then bring the rewound file back. **The one action here with no permit**: it only deletes, any local process can already delete these files with the filesystem, and requiring a server round trip would make erasure fail exactly when the user is logging out of a server they cannot reach. **It removes the KeyPackage pool** (0.0.45): the pool is sealed under the seal key this purge deletes, so it could not be opened afterwards anyway, and keeping the private keys of an account's outstanding KeyPackages on a device that has logged out of that account is the kind of leftover a logout exists to remove. The cost: KeyPackages already uploaded for this device become unjoinable, so after the next login the extension should replace its server-side pool rather than top it up. **It leaves the MLS leaf signature key alone** (0.0.43): that key is this device's identity, like the account keypair a logout also keeps, not conversation state; it signs and decrypts nothing on its own once the group state it would sign for is gone, and keeping it spares a re-login a rotation. `reset_device_identity` removes it.|
 
 ### Conditional account chat purge (unreleased)
 
@@ -1417,10 +1677,9 @@ that exact call: `mls_leaf_declare`, `mls_leaf_promote`,
 (`dispatch.AccountOnlineDecisionActions`, pinned against the API issuer's
 authority set). On their own `/v1/chat/<action>` route, and from any other
 caller, they are refused before the handler with
-`chat_online_decision_required`. A Native Messaging frame never runs them in a
-release build. The one exception is compile time: a `keeper_e2e` build keeps
-serving `org_member_removal_sign` to the Extension's E2E member fixture over
-Native Messaging. `mls_leaf_abort` and `mls_leaf_status` need no decision: the
+`chat_online_decision_required`. A Native Messaging frame never runs them, in
+any build: a `keeper_e2e` build has no exception for them either.
+`mls_leaf_abort` and `mls_leaf_status` need no decision: the
 API defines no authority for them; abort only drops a pending leaf and status
 only reads. Being outside the decision does not exempt them from the local
 binding: both answer only for the caller's current, signed-in account binding,
@@ -1945,7 +2204,7 @@ batch with `CHAT_MLS_FAILED`, so nothing after it in the room ever showed.
 |`mls_conversation_status`|`permit`, `org_id`, `conversation_id`|`{ epoch, has_group_state, commit_pending, pending_client_commit_id, pending_app_context_b64?, pending_name_epoch?, pending_name_iv_b64?, pending_name_ciphertext_b64?, removal_latch_account_ids, leaf_replacement_latch: [{ account_id, new_signature_key_fp }], device_revoke_latch: [{ account_id, device_id }], authority, roles: [{ account_id, role }], needs_rekey, sync_blocked, rekey_cause?, rekey_epoch?, rekey_committer_account_id?, rekey_committer_device_id?, removed_from_group, member_trust?, require_verified_peers, unverified_account_ids }`|(0.0.55) App only (a Native Messaging frame is refused). `rekey_cause` is present only with `needs_rekey: true` and says which check latched it: `rollback_detected` (the state file is behind the keyring anchor: a restored or copied file), `state_missing` (the file is gone while the anchor says it was used), `watermark_ahead` (the server says this device's own leaf sent further than the file knows), `anchor_unreadable`, `unauthorized_commit` (a received Commit the authority rules refused; `rekey_epoch` and `rekey_committer_*` name it), `fork` (another Commit served for an epoch already confirmed; `rekey_epoch` names it), or `unknown` for a latch set before the cause was recorded. The first cause is kept. The recovery is the same for all of them. Read-only. The confirmed epoch, the pending Commit's id, the accounts a send would be refused for right now (the stored S-1 latch plus this permit's list, judged on the confirmed roster and not written), the same for the leaf-replacement latch (0.0.51; empty, never null), whether the record is latched `NeedsRekey` (then every other field is zero, and the conversation's history is still readable through `mls_decrypt_batch_for_app_display`), whether a group exists, and `removed_from_group` (0.0.53): the last Commit applied here removed this device, so `mls_conversation_forget_removed` has to run before `mls_join`. It is the record's own mark, reported and never changed by this read, so an app that restarted and no longer holds the `removed: true` it saw on `mls_process` / `mls_commit_confirm` can still keep that order; it goes false once the forget, a join or a create replaces the group. Lets the app show "참여자 변경 반영 중" before it tries to send. It passes through the same rollback judgement as every read, so a rewind it finds is latched by it. Returns no secret and nothing derived from one. (0.0.55) `pending_app_context_b64` is the `app_context_b64` the pending Commit was built with, and `pending_name_*` the room name its first build sealed (the `name_*` that build answered with); each is absent when no Commit is pending or it was built without one (every Commit built before 0.0.55). (0.0.55) `member_trust` is every other account in the confirmed tree held against its pin as it now stands (see "Trust state in MLS responses" below). Absent with `needs_rekey`, without a group, and when the pins could not be read; it is a display hint, so that read never fails the status. (0.0.55) `device_revoke_latch` is the device revocation latch as `removal_latch_account_ids` is S-1's. `authority` names the rules the group is judged by — `roles`, `dm`, `roleless` (0.0.58: a group without roles, which takes no Commit), or `""` without a group, with `needs_rekey`, or when the group context could not be read — and `roles` is a room's owner and admins from its group context (`[]` otherwise). (0.0.58) `roles_migratable` is gone: nothing migrates a group without roles any more. (0.0.55) `require_verified_peers` is this device's strict policy and `unverified_account_ids`, under it, every other account in the confirmed tree whose pin is not `verified` (a missing pin included): what a send would be refused for now with `CHAT_MLS_PEER_UNVERIFIED`. Empty, never null, when the policy is off, when every member is verified, and without a group. Unlike `member_trust` it is a gate, so a policy record or pins that cannot be read fail the status (`storage_failure`). `sync_blocked` (N3) is the received Commit this conversation is stopped at, or null: `{ epoch, cause, committer_account_id?, committer_device_id?, commit_sha256 }`. It is not a latch, and the rest of the status is read as usual.|
 |`mls_rejoin_request_sign`|`permit`, `org_id`, `conversation_id`|`{ request: { conversation_id, account_id, device_id, signature_key_fp, requested_at, signature } }`|(0.0.55) App only (a Native Messaging frame is refused). This device's signed request to be re-seated (see "Signed rejoin" above): the permit's account, the active leaf's device and key, now, signed with the account key. Writes nothing.|
 |`mls_leave_request_sign`|`permit`, `org_id`, `conversation_id`|`{ statement: { conversation_id, account_id, requested_at, signature } }`|(0.0.55) App only (a Native Messaging frame is refused). This account's signed request to leave the conversation (see "Signed statements"): the permit's account, now, signed with the account key. Any remaining member's Keeper accepts a Remove of this account that carries it. Writes nothing.|
-|`org_member_removal_sign`|`org_id`, `removed_account_id`, `admin_account_id` (this device's account)|`{ statement: { org_id, removed_account_id, admin_account_id, removed_at, signature } }`|(0.0.55) An org admin's signed statement that an account was removed from the organization. `admin_account_id` must be the account of this device's active leaf; signing for another account is `CHAT_STATE_INVALID_INPUT`-class validation. The server stores it and serves it, with the admin's public key, alongside the pending removals. Writes nothing. App-only (lv78): a Native Messaging frame is refused with `chat_app_caller_required` before the handler reads any key; only a `keeper_e2e` build serves it to the Extension's E2E member fixture.|
+|`org_member_removal_sign`|`org_id`, `removed_account_id`, `admin_account_id` (this device's account)|`{ statement: { org_id, removed_account_id, admin_account_id, removed_at, signature } }`|(0.0.55) An org admin's signed statement that an account was removed from the organization. `admin_account_id` must be the account of this device's active leaf; signing for another account is `CHAT_STATE_INVALID_INPUT`-class validation. The server stores it and serves it, with the admin's public key, alongside the pending removals. Writes nothing. App-only (lv78): a Native Messaging frame is refused with `chat_app_caller_required` before the handler reads any key, in every build, `keeper_e2e` included.|
 |`mls_device_revoke_sign`|`account_id` (this device's account), `device_id`|`{ statement: { account_id, device_id, revoked_at, signature } }`|(0.0.55) App only (a Native Messaging frame is refused). This account's signed revocation of one of its devices' leaves. Writes nothing.|
 
 `rotation_statements` is the flat list of `KeyRotationStatement`s (the shape
@@ -2106,6 +2365,29 @@ Accepted limit: an earlier post of the same Commit still in flight when the
 log was read could land after the discard; the device then holds no secrets
 for that epoch and the next sync stops on the Commit it cannot apply, failing
 closed rather than applying anything.
+
+**Definitive refusal codes.** The list below is the complete set of codes
+accepted as a reason to discard a pending Commit. A code outside it, a missing
+code, or an answer without a code (a lost answer, a timeout, a 5xx, a 429, a
+403 or 404 that carries no code) is never a reason to discard: the Commit stays
+pending. Changing the list is a protocol change made in both components
+together.
+
+- Keeper (`proto.MLSCommitDiscardRefusedDefinitiveCodes`, pinned by
+  `TestMLSCommitDiscardRefused_AllowedCodesArePinned`): `CHAT_ACCESS_DENIED`,
+  `CHAT_MLS_MEMBER_SET_STALE`, `CHAT_MLS_REMOVAL_PENDING`,
+  `CHAT_ROOM_MEMBER_LIMIT`, `CHAT_ROOM_OWNER_LEAVING`,
+  `CHAT_ROOM_ROLE_REQUIRED`, `CHAT_SELF_REMOVE_REFUSED`. Any other
+  `refusal_code` is refused with `CHAT_STATE_INVALID_INPUT` and nothing is
+  written. `CHAT_MLS_EPOCH_STALE` and `CHAT_MLS_REMOVAL_IN_PROGRESS`
+  (`proto.MLSCommitNeverDiscardCodes`) are refused before the list is read,
+  even if one were added to it.
+- App (`DEFINITIVE_COMMIT_REFUSALS` in the dragpass repository,
+  `packages/chat-core/lib/mls/mls-commit-refusal.ts`, pinned by its test): the
+  same seven codes. The App asks for a discard only after the handshake log
+  shows no row at `expected_epoch + 1`, and for `CHAT_MLS_REMOVAL_PENDING` only
+  once the pending removal is known not to be this device's own Remove
+  operation; the Keeper cannot check either condition.
 
 **Switching back after a takeover (0.0.53).** A takeover undone, Bob → Bob2 →
 Bob, leaves the old device a record that blocks the new group. The replace
@@ -2854,10 +3136,16 @@ message. Codes are stable enums; messages are not.
 |`unsupported`|Unknown `action` name, or protocol version mismatch.|Prompt user to upgrade Keeper.|
 |`internal_error`|Unexpected error not covered by the above.|Bug — capture for diagnostics.|
 |`archive_split_authority_required`|`archive_split_prepare` / `archive_key_split`: no valid prepared challenge and server-signed split decision for this exact request and current archive key, or the org's archive key is still the device-wide fallback slot. Nothing was read, written or returned.|Prepare again and request a fresh split decision; an org on the device-wide slot rotates its archive key first. Existing quorum recovery is unaffected.|
-|`archive_split_cleanup_pending`|`archive_split_finalize`: the receipt matched, but deleting the original archive private key or the split journal did not complete. The journal is kept.|Retry `archive_split_finalize` with the same receipt; never report the finalization as complete.|
+|`archive_split_cleanup_pending`|`archive_split_finalize`: the receipt matched, but deleting the original archive private key or the split journal did not complete. What was not deleted is kept, and the journal manifest is kept until every part is gone.|Retry `archive_split_finalize` with the same receipt; never report the finalization as complete.|
+|`archive_session_expired`|`app_login`, `archive_quorum_combine_and_rewrap`, `archive_session_set_expiry`: the recovery-session key slot's expiry has passed. The slot was deleted; no output.|End the server session and open a new one with `archive_session_begin`.|
+|`archive_session_expiry_unknown`|`archive_quorum_combine_and_rewrap`, `archive_session_set_expiry`: Keeper established ownership but cannot trust the expiry or the key pair. The slot is preserved.|Read `archive_session_status`. If the owner confirms discarding this recovery attempt, send its reported fingerprint to `archive_session_discard`.|
+|`archive_session_active`|`archive_session_begin`: the caller owns an occupied slot. A live key with a different or absent begin ID and a key whose expiry or public half cannot be trusted both block a new begin.|Resume an identified active session, wait for a trusted expiry, or explain the effect of discarding the attempt and ask its owner to confirm the reported fingerprint.|
+|`archive_session_changed`|`app_login`, `archive_session_discard`: the owned slot does not match the confirmed fingerprint, including a request that supplies only a digest. Nothing was deleted.|Do not retry with the new fingerprint without a new confirmation; read `archive_session_status` and ask again.|
 |`archive_key_slot_incomplete`|(0.0.60) `archive_key_generate` with `org_id`: the org's archive private key is present without its public key (an interrupted write). Nothing changed.|Inspect the slot; do not retry as if no key existed.|
 |`archive_key_rotation_pending`|(0.0.60) `archive_key_generate` with `org_id`: an archive key rotation is staged for the org. Nothing changed.|Finish or abort the rotation first.|
 |`archive_key_private_absent`|(0.0.60) `archive_key_generate` with `org_id`: the org's archive key has only its public half on this device (a quorum split finalized). Nothing was generated.|Not a usable key; the org's recovery is through its quorum.|
+|`archive_reconfiguration_pending`|(0.0.60) `archive_reconfigure_stage`: the org's reconfiguration journal names another operation or kind, or does not parse. `archive_key_generate` with `org_id`: the org has a reconfiguration journal or staged key. Nothing changed.|Finish or close the open reconfiguration first.|
+|`archive_session_legacy_slot_present`|`app_login`, A device-wide recovery slot is present. Begin and confirmed legacy discard refuse and preserve it.|
 |`password_invalid`|`auth_login_pending_sign_challenge`: the password does not open the server's password-wrapped DEK. A distinct code there because a `crypto_failure` would not say whether the password or a server signature failed.|Tell the user the password is wrong. Nothing was signed or stored.|
 |`signup_pending`|`auth_signup_prepare`: a signup keypair is staged and the input is not the one that staged it.|Sign in with the alias and password of that signup (the pending sign-in promotes it), or `auth_signup_abort` it once the server refused it. Nothing was written.|
 |`account_key_staged`|`auth_recovery_reissue_prepare`: the account key the server may hold is still staged.|Sign in first; the pending sign-in promotes the staged key. Nothing was written.|
@@ -2957,8 +3245,8 @@ Extension treats absence as `internal_error` for branching purposes.
 |0.0.56 (untagged, first released in 0.0.57)|chat runtime lease `epoch` (claim request and answer, `X-DragPass-Chat-Runtime-Epoch` header), `chat_runtime_revoked`; `reset_device_identity` gated; chat write signing fenced; `archive_unwrap_and_rewrap` `owner_account_id` / `recipient_account_id` / `rotation_statements`; `archive_quorum_combine_and_rewrap` `owner_account_id` / `recipients[]`|**Logout and reset win over the App (design Q1, Q2).** The chat runtime lease carries an epoch the App presents on every gated call and on every chat write it asks Keeper to sign; an Extension `chat_state_purge` or `reset_device_identity` is never refused `chat_runtime_busy`, moves the epoch and drops the lease, and the old runtime is refused `chat_runtime_revoked` from then on (see "Chat runtime lease"). The epoch is persisted in the Keychain slot `chat-runtime-epoch`. **Pinned archive recipients on the App routes (design Q3).** A break-glass re-grant and a quorum combine name the member accounts and are judged by the peer key pins; the handoff, split and share rewrap targets are not pin-judged; their current authority checks are in the action table rows. The App requires 0.0.56 and `app_runtime.v1`. **Sign-in with a staged key (App-first stage 3, item f).** New actions `auth_login_pending_sign_alias` and `auth_login_pending_sign_challenge` and their Local RPC routes, for a device whose accepted signup or recovery lost its page before `savesessioncode`: the registered count goes from 113 to 115, off the MCP surface. New error code `password_invalid`. Neither writes; `savesessioncode` is still the only promotion. `auth_signup_prepare` refuses another input while a signup is staged (`signup_pending`) and answers the same input again without writing; new action `auth_signup_abort` and route `/v1/auth/signup/abort` (the registered count goes from 115 to 116, off the MCP surface); `auth_recovery_reissue_prepare` refuses a staged key with `account_key_staged`; `savesessioncode` reports `promoted`. `reset_device_identity` also clears the signup input record.|
 |0.0.57|Remove `chat_state_reserve_send`, `chat_state_commit_outbox`, `chat_state_mark_received`, `dek_generate_and_wrap_dual`, `generatekeypairwithrecoverywrap`, `group_session_status`, `getsessioncode`; new `device_key_status`, `device_key_ensure`; deprecate `getdevicekey`, `savedevicekey`|**Seven actions removed; none had a production caller** in the Extension, the App, the App local RPC routes or `@dragpass/mcp`. The three chain-position actions were the pre-MLS send / receive path that `mls_encrypt` and the receive transaction replaced; `dek_generate_and_wrap_dual` and `generatekeypairwithrecoverywrap` were superseded by `auth_signup_prepare` and `auth_recovery_prepare`, which run the same steps in-process; `group_session_status` was a diagnostic; `getsessioncode` returned the plaintext session code and nothing read it. An old client that sends one gets `error_code: "unsupported"` with `unknown action: <name>` and the request id echoed, and nothing runs; a removed chat state action is no longer gated by the chat runtime lease, so it gets that answer rather than `chat_runtime_busy`. The registered action count goes from 117 to 110. **The deviceKey stays in Keeper.** New `device_key_status` (`{ present }`) and `device_key_ensure` (`{ created }`, generated inside Keeper under the keychain process lock) replace reading and writing the raw key from the extension; `auth_signup_prepare` creates its deviceKey through the same path. `getdevicekey` / `savedevicekey` are deprecated and kept for extensions that predate the two (see "Device key actions: removal plan"). Neither new action is on the MCP surface or the Local App RPC. The registered action count goes from 110 to 112.|
 |0.0.58|Remove `mls_key_package_pool_sweep`, `mls_commit_abandon`; drop the `pool_sweep.v1` chat capability; drop readers for chat formats that only unreleased development builds wrote; remove `getdevicekey`, `savedevicekey`; remove `recipient_public_keys[]` from `dek_unwrap_and_rewrap_for_many` and `archive_quorum_combine_and_rewrap`; `mls_group_create` requires `roles`; groups without roles take no Commit (`legacy_temporary` removed, `authority: "roleless"`, `roles_migratable` removed, new error code `CHAT_MLS_ROOM_RECREATE_REQUIRED`); `device_id_ensure`, `account_binding_set`, `device_account_status`, `device_signout`; `reset_device_identity` clears `device_id` and `account_binding`; `personal_dek_adopt`; personal `dek_*` no longer store a supplied device-wrapped DEK; remove `group_decrypt_meta`, `group_encrypt_meta`, `dek_unwrap_and_decrypt_meta`, `dek_rewrap_with_old_key`; `sign_app_session_refresh` (`dp-app-refresh-v1`); `sign_request` signs only `dp-req-v1`; App-only chat actions refused to Native Messaging (new error code `chat_app_caller_required`); `mls_decrypt_batch_for_app_display` `items[].state` `sender_unavailable` and `unsupported`; prior-epoch messages from a departed sender open from the epoch archive (`DPMLSGS3`); remove `group_transcrypt_for_guest`|**Two actions removed.** `mls_key_package_pool_sweep` replaced KeyPackages built before the room roles extension and `mls_commit_abandon` dropped a pending Commit built before `app_context_b64` existed; both formats came and went between 0.0.35 and 0.0.56, which were never released (0.0.34 has no MLS, 0.0.57 is the first release with it). An old client that sends either gets `error_code: "unsupported"` with `unknown action: <name>`, and nothing runs; neither is gated by the chat runtime lease any more, and their `/v1/chat/*` routes are gone. `ping` no longer lists `pool_sweep.v1`. The registered action count goes from 112 to 110. **Only the current local formats read.** A sealed MLS state blob `DPMLSGS1` (refused, not misparsed), an MLS leaf key record of version `1` or `2`, a newest-declaration record of version `1`, an unversioned chat state anchor (read as unreadable, which latches `anchor_unreadable`), a pool entry without `leaf` (the pool reads as malformed) and the inferred opened-seq floor and own-leaf fallback for records without `opened_seqs` / `own_leaf` are gone. Data a 0.0.57 Keeper writes is unaffected. **A development machine that ran an unreleased 0.0.35–0.0.56 build** may hold such data and must reset its local chat state: `chat_state_purge` for the account (logout does it) and, for an unreadable leaf key, `reset_device_identity`. A stale version `1` newest-declaration record lives in the keychain under `mls-leaf-newest:<owner>:<account>` and is not removed by either; delete those entries by hand if a peer's verification keeps failing. **Pre-0.0.57 compatibility dropped.** The extension's minimum Keeper version is now 0.0.57, so the paths kept only for older extensions go. `getdevicekey` and `savedevicekey`, deprecated in 0.0.57, are removed: the raw deviceKey no longer crosses IPC in either direction, and `device_key_status` / `device_key_ensure` are the only device key reads and writes (`deletedevicekey` stays; the extension's account reset uses it). `dek_unwrap_and_rewrap_for_many` and `archive_quorum_combine_and_rewrap` accept only `recipients[]`; the flat, never-enforced `recipient_public_keys[]` is gone, and a request carrying only it decodes to no recipients and is `validation_error`. `archive_key_split` keeps `recipient_public_keys[]`, its only shape. A recipient without `account_id` stays pin-exempt (the org archive key, the self-rewrap), and `dek_rewrap_for_member` without account ids is unchanged. The URL-safe Base64 fallback in request validation is kept. The registered action count goes from 110 to 108. **Release order:** an extension older than the 0.0.57 floor still calls the removed actions and shape, so this Keeper ships only after that extension is in the stores. **Every group has roles.** `mls_group_create` without `roles` is `CHAT_STATE_INVALID_INPUT`, and `mls.Session.CreateGroup` takes the roles payload as a required argument. The `legacy_temporary` rules are gone from Go and Rust alike: a group whose context carries no roles takes no Commit from anyone (no creator-on-leaf-0 authority, no migration, no creator-only recovery seat). A build on one is refused with the new code `CHAT_MLS_ROOM_RECREATE_REQUIRED`, a received one is a sync block (`unauthorized_commit`), and `mls_conversation_status` reports `authority: "roleless"` instead of `legacy_temporary`. `roles_migratable` is removed from the status, and `dpmls_group_authority` no longer frames the trailing roles-supported byte. Only unreleased builds and an admin's create on an earlier client made such groups; their rooms must be recreated. Ship the extension that understands `roleless` and always sends roles before this Keeper. **One device id per machine and the account binding (App and Extension independence design §2.1, §2.2, §4.3).** New actions `device_id_ensure`, `account_binding_set`, `device_account_status`, `device_signout` and their Local RPC routes `/v1/device/id`, `/v1/account/binding`, `/v1/device/status`, `/v1/device/signout`, off the MCP surface; the registered count goes from 108 to 112. New non-secret keychain slots `device_id` (written once, under the keychain process lock, adopting an existing MLS leaf record's device id first) and `account_binding` (`{ v, account_id, alias, generation, signed_out }`). `device_signout` deletes only the device master and marks the binding signed out; the account key stays. `account_binding_set` with `renew: true` moves `generation` even for an identical record, so the Extension retries a sign-in the server refused once the App has signed in or recovered again; a request without it is idempotent, as before. `reset_device_identity` also clears both slots. Nothing changes for a client that does not call them: `X-Device-ID` stays the caller's, and the request-signing canonical is unchanged. **Server order:** no client may send the Keeper's device id from both the App and the Extension before ariadne keys refresh tokens by client kind (A1), or the two clients rotate each other's refresh token away. **Personal `dek_*` read the device master from the slot.** `dek_unwrap_and_encrypt`, `dek_unwrap_and_encrypt_with_aad`, `dek_unwrap_and_decrypt_meta`, `dek_unwrap_and_decrypt_to_clipboard` and `dek_rotate_to_new_password` take `encrypted_dek_b64` as optional: empty opens the device master in `personal_device_wrapped_dek` (`not_found` when there is none, as after `device_signout`), so the Extension need not keep its own copy. A request that sends one is unchanged. **Request signatures bind the Keeper device id.** Once `device_id` is stored, `sign_request` and `/v1/request-signature` sign only a `dp-req-v1` canonical whose device field equals it (`validation_error` otherwise; a malformed stored id is `storage_failure`). A client must send the id `device_id_ensure` answered as `X-Device-ID` from the moment any client on the machine has called it; a client still sending its own id gets every signature refused. **Archive keys are per org.** `archive_key_status`, `archive_key_rotate_begin`, `archive_key_rotate_commit`, `archive_key_rotate_abort`, `archive_unwrap_and_rewrap` and `archive_key_split` take an optional `org_id`, and the App routes pass it. Before, every org owned on one device shared one archive keypair and one rotation stage: beginning org B's rotation overwrote org A's stage while A's outcome was unknown (A's re-wrapped grants then had no private key), and committing either org replaced the key the other org's grants were wrapped to. With `org_id`, an org stages in `org_archive_*_staging:<org_id>` and commits to `org_archive_*:<org_id>`; the device-wide slots are read as the fallback (an org that never rotated on 0.0.58, a stage an older Keeper began) but are never overwritten or aborted by an org-scoped call. A device-wide stage is committed by the org that resumes it, guarded by the new `expected_fingerprint`. Responses carry `scope` (`"org"` / `"device"`) and status carries `staging_fingerprint`, so a client can tell a Keeper that ignored `org_id`. Requests without `org_id` behave as before. Accepted: the device-wide private key is kept after every org has rotated off it, since Keeper cannot tell which orgs still use it; `archive_key_generate` stays device-wide, so a new org still starts on the shared key until its first rotation. **`group_session_open` takes an optional `org_id`.** It stays on the handle; with `grant_context` it must equal the context's org. Native Messaging requests without it behave as before. **`rotate_device_key` reads the slot too.** An empty `device_wrapped_dek_b64` rotates the device master in `personal_device_wrapped_dek`, the same way the personal `dek_*` actions read it: no slot (none written yet, or removed by `device_signout`) is `not_found` and nothing changes; a slot value that is not Base64, is too short or does not open with the stored device key is `storage_failure` (Keeper's own state, not the request), and nothing changes. The rotated wrap goes back into the slot together with the new device key behind the existing recovery journal, as it already did for a supplied wrap, and the response still carries it. A caller that sends the current wrap is unaffected and keeps getting `validation_error` / `crypto_failure` for a bad one. An older Keeper answers the empty field with `validation_error`. **Adopting the Extension's device master copy is its own action.** Before this change the Extension moved its old `vault` copy into `personal_device_wrapped_dek` by sending it through `dek_unwrap_and_encrypt_with_aad`, which stored any supplied wrap, after checking `device_account_status` for an empty slot and no sign-out. The check and the write were separate calls, so a `device_signout` or an App login in between was undone or overwritten with the stale copy. `personal_dek_adopt` makes the check and the write one hold of the keychain process lock and writes only into an empty slot on a device that is not signed out, after the copy opens with the stored device key. `dek_unwrap_and_encrypt_with_aad` no longer writes a supplied wrap; no personal `dek_*` action does. Login (`dek_rotate_to_device_key`, `auth_login_*`) and signup (`savesessioncode` promoting the pending DEK) write the wrap they made themselves, as before, and `rotate_device_key` commits only over the wrap the slot already holds. A 0.0.58 development build before this change has no `personal_dek_adopt` (`unsupported`); an Extension then keeps its copy rather than reach for the removed side effect. The registered action count goes from 112 to 113. **Four caller-less actions removed.** `group_decrypt_meta` and `dek_unwrap_and_decrypt_meta` returned decrypted fields as JSON. They opened without AAD, the same seal drag tokens use, so any same-user process speaking Native Messaging could get the plaintext of any drag token it could reach a Group DEK or personal DEK for. That broke the rule that plaintext goes only to a Keeper-owned sink (clipboard, tool, process environment) or the server-permitted App display actions. `group_encrypt_meta` was their write half. `dek_rewrap_with_old_key` unwrapped a Group DEK with the recovered old key and wrapped it to a caller-supplied `new_public_key` with no pin check or binding to the active key; `dek_rewrap_with_old_key_to_self` replaced it and is what the App route `/v1/auth/recovery/rewrap-group-dek` calls. No DragPass client called any of the four. A caller gets `error_code: "unsupported"` with `unknown action: <name>`, and nothing runs. The registered action count goes from 113 to 109. **"Log out of all devices" marks only the binding.** New action `account_binding_signout` and its Local RPC route `/v1/account/binding/signout`, off the MCP surface: the binding becomes `signed_out` with the next `generation`, and the device master stays (unlike `device_signout`), so the Extension on the device that logged out of all devices stops signing itself in until the App signs in again there. Other devices learn of it from the server, which refuses their Extension's account-key sign-in until the App signs in on that device. A 0.0.58 development build before this change answers `unsupported` (Native Messaging) or 404 (Local RPC). The registered action count goes from 109 to 110. **A restore no longer clears a sign-out.** `account_binding_set` without `renew` leaves a `signed_out` binding as it is; before, it replaced it with `signed_out: false`, so an App restore that had read the account just before "log out of all devices" (or "sign out on this device") undid the mark and the Extension signed itself in again. Only `renew: true` (a sign-in, signup or recovery) clears it now. No DragPass client writes the binding after a sign-in without `renew`. **The App session refresh is signed (`dp-app-refresh-v1`).** New action `sign_app_session_refresh` and its Local RPC route `/v1/app-session-refresh-signature`, off the MCP surface; the registered action count goes from 110 to 111. Keeper builds the canonical from structured fields and the route takes the origin from the paired session. `sign_request` now signs only a ten-field `dp-req-v1` canonical even before a device id is stored, so it cannot be used to obtain a signature in another domain; every DragPass client already sends only that. **Chat actions are App-only.** Chat runs only in the App (independence P4), so every gated chat action except the two revocations, and `mls_room_name_open`, is refused to a Native Messaging frame (stdio, proxied, or a standalone host) with `chat_app_caller_required` before its handler runs, whether or not an App lease is live: `mls_group_create`, `mls_group_discard_unaccepted`, `mls_conversation_forget_removed`, `mls_commit_build`, `mls_commit_confirm`, `mls_process`, `mls_join`, `mls_encrypt`, `mls_mark_sent`, `mls_decrypt_batch_for_app_display`, `mls_room_name_open`, `chat_state_read_outbox`, `mls_leaf_declare`, `mls_leaf_promote`, `mls_leaf_abort`, `mls_key_package_generate`. Keeper knows the caller from the transport (the App reaches it only through an authenticated local RPC session), never from the request. `chat_state_purge` and `reset_device_identity` stay open to the Extension (logout and reset win), as do the ungated chat actions (`mls_conversation_status`, `mls_epoch_comparison`, `mls_room_name_seal`, the statement signers, `mls_leaf_status`, `mls_leaf_handover_sign`). A refused frame leaves no Extension activity, so it never keeps the App from claiming the lease. An Extension that still ran chat (before independence P4) gets the new code and fails closed. This restricts the call path only: it does not invalidate a permit issued before a logout, and it does not fence a response that arrives late; those stay with the logout-split design. **A removed sender no longer stalls a page.** `mls_decrypt_batch_for_app_display` answers a prior-epoch message whose sending leaf has since left the group as `sender_unavailable` instead of failing the batch. **And its message still opens.** Every applied Commit archives the state of the epoch it ends, and such a message is opened against the archive of its own epoch, its sender named from that epoch's tree; `sender_unavailable` remains for an epoch with no archive and a message numbered after the Commit that ended its epoch. A `shown` item's `epoch` is now the message's own epoch. **A message that is not text no longer stalls a page.** It is answered as `unsupported` under its sender instead of refusing the batch. **Release order:** an App that does not accept `unsupported` refuses a page that holds one, so the App ships with or before this Keeper. **RK24 re-issue key proof.** `auth_recovery_reissue_prepare` answers `key_proof_signature` and refuses with the new error code `account_key_rotation_pending` while a rotation's pending key is stored; an ariadne that requires the proof refuses an RK24 that wraps a key other than the account's current one. **Audit-only Group DEK versions.** `grant_context` on every grant unwrap (`group_session_open`, `group_dek_generate_and_open`, the five rewrap actions); an `audit_only_v1` context wraps and opens under the RSA-OAEP label `dragpass.group-dek|1|policy=audit_only_v1|org=…|group=…|v=…` and rewraps keep it. A handle opened that way refuses `group_encrypt` and `group_decrypt_to_clipboard` (`GROUP_POLICY_AUDIT_ONLY`) and serves the new `group_encrypt_audit` and `group_decrypt_audit_to_clipboard`, which build the AAD and the per-token key (HKDF over the shuffle table) themselves and consume a server-signed table receipt or decrypt permit once per process; its `account_id` must match the device's `account_binding` (`AUDIT_ACCOUNT_MISMATCH`, `AUDIT_ACCOUNT_UNBOUND`). `group_encrypt_with_aad` and the credential sinks refuse AADs in the `dragpass.drag.` and `dragpass.message` domains; the App's `/v1/message/seal` route moves to the new App-only `message_seal`. `ping` adds `group_capabilities: ["audit_only_v1", "decrypt_only_v1"]`. **Decrypt-only versions:** a `decrypt_only_v1` context wraps and opens under `dragpass.group-dek|1|policy=decrypt_only_v1|org=…|group=…|v=…`; a handle opened from it refuses `group_encrypt`, `group_encrypt_with_aad` and `message_seal` with the new code `GROUP_POLICY_DECRYPT_ONLY` and keeps decrypting; `dek_unwrap_and_rewrap_for_many` (and `/v1/group-dek/rewrap-for-many`) takes `narrow_to_decrypt_only` to rewrap a legacy grant as decrypt-only, which the audit switch uses to retire legacy versions; no new action. An older Keeper cannot open an audit-only or decrypt-only grant (fail closed). Rotation does not reach back: earlier versions and their grants keep working. The registered action count goes from 111 to 114. **Organization emergency recovery code:** new App-only action `org_emergency_seed_derive` and route `/v1/auth/org-emergency/seed`, which derive the seed of the code an org owner registers for an IP allowlist emergency release and store nothing (the registered count goes from 114 to 115, off the MCP surface). **Release order:** ariadne (which declares the policy and signs receipts and permits) first, then this Keeper, then the Extension and App that send `grant_context`; an org should not turn audit mode on until its members run this Keeper. **The external share is removed.** `group_transcrypt_for_guest` (since 0.0.3) is removed with the product's non-member external share; a caller gets `error_code: "unsupported"` with `unknown action: group_transcrypt_for_guest`, and nothing runs. The App and the Extension no longer call it, so an Extension that still offers the external share must be out of the stores before this Keeper ships. The registered action count goes from 115 to 114.|
-|0.0.59 (unreleased)|Remove `account_archive_key_status`; `peer_key_pin_get` / `peer_key_pin_list` add `key_transparency_verified`; with a Key Transparency trust file, the wrap actions and `peer_key_chain_evaluate` require a log proof for a pinned key that has none; the actions only App routes call are App-only (`chat_app_caller_required` on Native Messaging)|A pin from a Welcome tree, an org removal statement, a human comparison or an older Keeper no longer stands in for a log proof on the DEK wrap path (see "Pinned is not proven"). No client calls `account_archive_key_status`. The Extension wrapper went with the App and Extension split (dragpass #298) and the App never had one: it calls `account_archive_key_generate`, which already returns the existing key's metadata idempotently. The `/v1/archive/account_archive_key_status` route goes with it. **App-only actions.** 32 actions that only App Local RPC routes call are refused to a Native Messaging frame (stdio, proxied or standalone) before their handler: `account_binding_set`, `account_binding_signout`, `rotate_user_keypair_prepare`, `rotate_user_keypair_promote`, `dek_rotate_to_device_key`, `dek_rotate_to_new_password`, `savesessioncode`, `recovery_session_close`, `dek_rewrap_with_old_key_to_self`, `account_archive_key_generate`, `archive_key_status`, `archive_key_rotate_begin`, `archive_key_rotate_commit`, `archive_key_rotate_abort`, `archive_unwrap_and_rewrap`, `archive_key_split`, `archive_share_rewrap`, `archive_session_begin`, `archive_session_end`, `archive_quorum_combine_and_rewrap`, `mls_leaf_status`, `mls_leaf_handover_sign`, `mls_room_name_seal`, `mls_conversation_status`, `mls_epoch_comparison`, `mls_rejoin_request_sign`, `mls_leave_request_sign`, `mls_device_revoke_sign`, `peer_key_pin_list`, `peer_key_pin_verify`, `peer_key_safety_number`, `peer_key_chain_evaluate`. No Extension, MCP or `dragpass-run` code sends them, so a stdio or proxied caller can no longer use the wider request shapes the routes remove (an archive rewrap to any key, a member rewrap without account ids through the archive actions). Native Messaging keeps the actions the Extension, MCP and the Extension's E2E fixtures send, including `archive_key_generate`, `org_member_removal_sign`, `rotate_user_keypair_status` and `_abort`. **Group DEK wraps are App-only.** `group_dek_generate_and_open`, `dek_rewrap_for_member` and `dek_unwrap_and_rewrap_for_many` are refused to a Native Messaging frame with `chat_app_caller_required`; a `keeper_e2e` build still serves them to the Extension's E2E organization fixtures. A wrap that names no account must target this Keeper's own active or staged key, and `group_dek_generate_and_open` wraps only to its own key (see "Group DEK rewrap targets"). An Extension that still rotates over Native Messaging gets the refusal; the App rotates instead.|
-|0.0.60 (unreleased)|New `group_encrypt_bound`, `group_decrypt_bound_to_clipboard`, `dek_unwrap_and_encrypt_bound`, `dek_unwrap_and_decrypt_bound_to_clipboard`; `group_encrypt`, `group_decrypt_to_clipboard`, `dek_unwrap_and_encrypt`, `dek_unwrap_and_decrypt_to_clipboard` refused with `TOKEN_LEGACY_REFUSED`; the audit actions take `token_expiry` and use the bound AAD; new `TOKEN_*` error codes (registered action count 118, "Bound drag tokens"). New `credential_execution_prepare`; `credential_http_request` and `credential_exec_request` require signed policy version 3; new error codes `credential_nonce_invalid`, `credential_outcome_unknown`; chat runtime claim answers `lease_id` and release takes it (a release without it releases nothing); `archive_key_generate` takes an optional `org_id` (org-scoped first key, lv96)|One signed credential policy runs at most once, through the nonce map that minted its execution nonce, and the HTTP sink enforces the signed query bytes and body digest. Target hosts compare as hostname plus effective port (443 when omitted); before, the port was dropped and a policy for `host` accepted `host:8443`. A version 1 policy is refused outright; an ariadne that signs version 1 and a Keeper that verifies version 3 do not interoperate, which is the intended fail-closed direction. The MCP callable set grows to six actions; the registered action count is 113. **Org-scoped first archive key (lv96).** `archive_key_generate` takes an optional `org_id` and then generates or returns the org's own key in `org_archive_*:<org_id>` with `scope: "org"`, leaving every other slot alone; a failed write leaves no half-written key. A request without `org_id` is unchanged. The App sends `org_id` when it creates or enables an org archive key, so a new org's key is one `archive_key_split` accepts; an org that started on the device-wide key still needs an org-scoped rotation first.|
+|0.0.59 (unreleased)|Remove `account_archive_key_status`; `peer_key_pin_get` / `peer_key_pin_list` add `key_transparency_verified`; with a Key Transparency trust file, the wrap actions and `peer_key_chain_evaluate` require a log proof for a pinned key that has none; the actions only App routes call are App-only (`chat_app_caller_required` on Native Messaging)|A pin from a Welcome tree, an org removal statement, a human comparison or an older Keeper no longer stands in for a log proof on the DEK wrap path (see "Pinned is not proven"). No client calls `account_archive_key_status`. The Extension wrapper went with the App and Extension split (dragpass #298) and the App never had one: it calls `account_archive_key_generate`, which already returns the existing key's metadata idempotently. The `/v1/archive/account_archive_key_status` route goes with it. **App-only actions.** 32 actions that only App Local RPC routes call are refused to a Native Messaging frame (stdio, proxied or standalone) before their handler: `account_binding_set`, `account_binding_signout`, `rotate_user_keypair_prepare`, `rotate_user_keypair_promote`, `dek_rotate_to_device_key`, `dek_rotate_to_new_password`, `savesessioncode`, `recovery_session_close`, `dek_rewrap_with_old_key_to_self`, `account_archive_key_generate`, `archive_key_status`, `archive_key_rotate_begin`, `archive_key_rotate_commit`, `archive_key_rotate_abort`, `archive_unwrap_and_rewrap`, `archive_key_split`, `archive_share_rewrap`, `archive_session_begin`, `archive_session_end`, `archive_quorum_combine_and_rewrap`, `mls_leaf_status`, `mls_leaf_handover_sign`, `mls_room_name_seal`, `mls_conversation_status`, `mls_epoch_comparison`, `mls_rejoin_request_sign`, `mls_leave_request_sign`, `mls_device_revoke_sign`, `peer_key_pin_list`, `peer_key_pin_verify`, `peer_key_safety_number`, `peer_key_chain_evaluate`. No Extension, MCP or `dragpass-run` code sends them, so a stdio or proxied caller can no longer use the wider request shapes the routes remove (an archive rewrap to any key, a member rewrap without account ids through the archive actions). Native Messaging keeps the actions the Extension, MCP and the Extension's E2E fixtures send, including `archive_key_generate`, `org_member_removal_sign`, `rotate_user_keypair_status` and `_abort`. **Group DEK wraps are App-only.** `group_dek_generate_and_open`, `dek_rewrap_for_member` and `dek_unwrap_and_rewrap_for_many` are refused to a Native Messaging frame with `chat_app_caller_required`; a `keeper_e2e` build still serves them to the Extension's E2E organization fixtures. A wrap that names no account must target this Keeper's own active or staged key, and `group_dek_generate_and_open` wraps only to its own key (see "Group DEK rewrap targets"). An Extension that still rotates over Native Messaging gets the refusal; the App rotates instead. In the archive quorum combine and the archive member re-grant, the owner's own account with this Keeper's active key is judged as self and needs no pin or log proof.|
+|0.0.60 (unreleased)|New `group_encrypt_bound`, `group_decrypt_bound_to_clipboard`, `dek_unwrap_and_encrypt_bound`, `dek_unwrap_and_decrypt_bound_to_clipboard`; `group_encrypt`, `group_decrypt_to_clipboard`, `dek_unwrap_and_encrypt`, `dek_unwrap_and_decrypt_to_clipboard` refused with `TOKEN_LEGACY_REFUSED`; the audit actions take `token_expiry` and use the bound AAD; new `TOKEN_*` error codes (registered action count 118, "Bound drag tokens"). New `credential_execution_prepare`; `credential_http_request` and `credential_exec_request` require signed policy version 3; new error codes `credential_nonce_invalid`, `credential_outcome_unknown`; chat runtime claim answers `lease_id` and release takes it (a release without it releases nothing); `archive_key_generate` takes an optional `org_id` (org-scoped first key, lv96); `archive_session_begin` / `archive_session_end` require `org_id` (lv90); new `archive_session_legacy_discard`, `archive_reconfigure_stage`, error codes `archive_session_legacy_slot_present`, `archive_reconfiguration_pending` (lv90); new `archive_session_set_expiry` (`org_id`, `fingerprint`, `expires_at`), `archive_session_begin` answers `expires_at`, `archive_session_end` takes an optional `fingerprint`, new error codes `archive_session_expired`, `archive_session_expiry_unknown` (lv100 F1); `archive_session_begin` takes an optional `begin_id` and answers `begun_at` and `replayed`, `archive_session_end` requires `fingerprint`, new `archive_session_discard`, `archive_session_status`, error codes `archive_session_active`, `archive_session_changed` (lv90 K0 slot contract)|One signed credential policy runs at most once, through the nonce map that minted its execution nonce, and the HTTP sink enforces the signed query bytes and body digest. Target hosts compare as hostname plus effective port (443 when omitted); before, the port was dropped and a policy for `host` accepted `host:8443`. A version 1 policy is refused outright; an ariadne that signs version 1 and a Keeper that verifies version 3 do not interoperate, which is the intended fail-closed direction. The MCP callable set grows to six actions; the registered action count is 113. **Org-scoped first archive key (lv96).** `archive_key_generate` takes an optional `org_id` and then generates or returns the org's own key in `org_archive_*:<org_id>` with `scope: "org"`, leaving every other slot alone; a failed write leaves no half-written key. A request without `org_id` is unchanged. The App sends `org_id` when it creates or enables an org archive key, so a new org's key is one `archive_key_split` accepts; an org that started on the device-wide key still needs an org-scoped rotation first. **Per-organization recovery session (lv90 K0).** `archive_session_begin`, `archive_session_set_expiry` and `archive_session_end` require `org_id` and use `org_archive_session_private_key:<org_id>`; a call without it is `validation_error`, so an App that does not send `org_id` cannot open a session. The device-wide session slot is never read as a session key, moved or deleted automatically: begin refuses with `archive_session_legacy_slot_present` while it exists, and the new App-only action `archive_session_legacy_discard` (route `/v1/archive/archive_session_legacy_discard`) refuses to delete a present slot because its original owner cannot be verified. **Reconfiguration stage (lv90 K1).** New App-only action `archive_reconfigure_stage` and route `/v1/archive/archive_reconfigure_stage` (with `archive_session_legacy_discard`, the registered count goes from 140 to 142, and to 143 with `archive_session_set_expiry`, off the MCP surface) and error code `archive_reconfiguration_pending`; `archive_key_generate` with `org_id` refuses while the org has a reconfiguration journal or staged key. **Recovery-session key expiry (lv100 F1) on the per-organization slot.** Each organization's session slot carries an expiry (begin + 30 minutes, only moved earlier by the server's `expires_at` through the new App-only `archive_session_set_expiry` with `org_id`); `archive_session_begin` answers `expires_at`; `archive_session_end` takes an optional `fingerprint`; an expired slot is refused and deleted at use and at process start, the startup sweep reaching every slot through the session index `org_archive_session_index`; a slot without a trusted expiry is refused and kept (see "Recovery-session key expiry"); new error codes `archive_session_expired`, `archive_session_expiry_unknown`. A Keeper before this version answers HTTP 400 to `archive_session_end` with `fingerprint` or `org_id` and 404 to `/v1/archive/archive_session_set_expiry`. **Session slot contract (lv90 K0).** The slot record uses `dragpass-archive-session-v3` with owner identity, `begun_at`, the public key fingerprint and `begin_id`; a per-organization record of a development build before it (`dragpass-archive-session-v1`, no header) is `unowned` and is never converted or deleted automatically. `archive_session_begin` never replaces a live session or an untrusted slot (`archive_session_active`); a resend with the live session's `begin_id` is answered with that session (`replayed: true`, nothing written), matched on the owner, binding generation, account key, organization and `begin_id`. Begin decides under the lock before it generates a key and again before it writes. `archive_session_set_expiry` compares the fingerprint before the expiry rule, so another key's fingerprint changes nothing. `archive_session_end` requires `fingerprint`; the request without one, which ended whatever the slot held, is `validation_error`. New App-only `archive_session_discard` (route `/v1/archive/archive_session_discard`) deletes the named key after the user confirmed, refusing with `archive_session_changed` when the slot holds another key; new App-only `archive_session_status` (route `/v1/archive/archive_session_status`) reports the slot and writes nothing. The startup sweep also runs every minute while the process runs; sweeps delete only trusted expired slots. The registered action count goes from 143 to 145, both off the MCP surface. A slot is deleted all or reported (`storage_failure` when the private or public half cannot be deleted; nothing else touched when the private half fails); an action that cannot take the keychain process lock answers `storage_failure`; a v2 record with inconsistent times or non-canonical numbers is not trusted; session fingerprints must be lowercase hex; a slot with unverifiable ownership is preserved, including on confirmed discard. A Keeper before this version answers HTTP 400 to `archive_session_begin` with `begin_id` and 404 to the two new routes.|
 |0.0.54|Remove `conversation_decrypt_batch_for_app_display`|**Chat v1 removed.** The v1 chat reveal (1:1 and named group rooms, `dragpass.chat.read` / `dragpass.room.read` permits, `dragpass.chat\|1\|...` / `dragpass.room\|1\|...` AADs, `payload_kind`) and its error codes `CHAT_INVALID_INPUT`, `CHAT_PERMIT_NOT_AUTHORIZED` and `CHAT_DECRYPT_FAILED` are gone from the dispatcher, proto and handlers. Chat v2 (`mls_*`, `chat_state_*`) is unchanged on the wire: `mls_decrypt_batch_for_app_display` and `mls_room_name_open` answer with the same JSON, now declared as `MLSDisplayResponseData` instead of the v1 type they shared, and the second `TestNoRawSecretInResponseTypes` carve-out is keyed by that name. Registered count 103 → 102.|
 |0.0.53|New `mls_conversation_forget_removed`|**Forgetting a removed group.** `mls_conversation_forget_removed` drops the group state, the pending Commit and both latches of a conversation whose last applied Commit removed this device, keeping the sealed history and the confirmed epoch, so an old device the user switches back to after a takeover (Bob → Bob2 → Bob) can join the new Welcome and send. Without it the stored leaf-replacement latch waits for Bob2's key forever (see "Switching back after a takeover"). The record gains `removed_from_group`, set by `mls_process` and `mls_commit_confirm` when a Commit removes this device and cleared by a join or a create; `SchemaVersion` is not raised, because a Keeper that drops the field only refuses the forget. `mls_conversation_status` reports it as `removed_from_group`, read-only, so the app can keep "forget before join" across a restart. Every other state is `CHAT_STATE_CONFLICT`. Registered count 102 → 103. **An own message `mls_mark_sent` never reached is bound by the display batch.** When `mls_decrypt_batch_for_app_display` meets a message of this device whose ciphertext is byte for byte an outbox entry with an unbound sent copy, it binds the copy to that seq inside the batch's single write and shows it from history, instead of `own_without_local_copy` forever; a later `mls_mark_sent` of the same pair answers `bound: false` (see "A device reads its own messages"). **Linux release packaging (from #83).** The Linux release binaries are now cgo-linked: they carry the MLS library, and the real `golang.design/x/clipboard` X11 backend replaces its nocgo stub. They are built on ubuntu:20.04 and need **glibc 2.31 or newer** (Ubuntu 20.04, Debian 11, or later) plus `libgcc_s` for the Rust unwinder; the `.deb` declares `libc6 (>= 2.31), libgcc-s1`. libX11 is not a load-time dependency (no `NEEDED` entry, checked by `scripts/check-glibc-baseline.sh`), so a machine without X11 still installs and runs Keeper. **Linux clipboard opens the runtime soname.** The vendored clipboard called `dlopen("libX11.so")`, a name only `libx11-dev` provides on Debian and Ubuntu; the runtime package `libx11-6` ships only `libX11.so.6`, so decrypt-to-clipboard failed on an ordinary desktop. The vendored v0.7.1 is patched locally to try `libX11.so.6` first and `libX11.so` second (a guard test fails if re-vendoring drops the patch). Upstream v0.8.0 and later remove the libX11 dependency by rewriting the Linux backend in pure Go with a Wayland backend beside it; that is not taken here because it changes all three platform backends and makes a Wayland session succeed where this release still fails it explicitly. A Wayland session without XWayland, and no display at all, still get the unavailable clipboard fallback.|
 |0.0.52|New `mls_mark_sent`, `mls_group_discard_unaccepted`, `mls_room_name_seal`, `mls_room_name_open`; `mls_encrypt` seals a local copy; `mls_decrypt_batch_for_app_display` `items[].state`; `mls_group_create` / `mls_commit_build` `room_name_plaintext_b64` → `name_*`|**A device reads its own sent messages.** `mls_encrypt` seals the plaintext into the local history in the same write as the outbox entry, keyed by `client_message_id`; the new `mls_mark_sent` binds it to the server's seq, idempotently, refusing a seq bound to another entry. A display batch answers the device's own bound messages from history with itself as the sender, and reports one without a copy as `state: "own_without_local_copy"` instead of failing the batch: the only exception to all or nothing. New FFI status `DPMLS_ERR_FROM_SELF` (-5) for mls-rs `CantProcessMessageFromSelf`. **A lost DM create can be dropped**: new `mls_group_discard_unaccepted` removes this device's own create that was never accepted (pending create at epoch 0 → 1, never confirmed, named by `client_commit_id`), idempotently, and is refused in every other state; the device then joins the winner's group from its Welcome. **v2 room names**: new `mls_room_name_seal` / `mls_room_name_open` seal and open a room name under the confirmed epoch's MLS exporter (`"dragpass room name"`, context `conversation_id`, 32 bytes; AES-256-GCM; AAD `dragpass.room.name\|1\|<conversation_id>\|<epoch>`), and `mls_group_create` / `mls_commit_build` take an optional `room_name_plaintext_b64` that is resealed for the new epoch from the pending Commit before the CAS and returned as `name_epoch` / `name_iv_b64` / `name_ciphertext_b64`. Only the confirmed epoch's name opens. `mls_room_name_open` rides the existing display carve-out. New FFI entry points `dpmls_group_export_secret` and `dpmls_group_export_pending_secret`. Accepted gap: the server cannot tell a reseal from a rename. Registered count 98 → 102.|
@@ -3107,6 +3395,7 @@ route-specific request shape; unknown fields are 400.
 |`/v1/auth/signup/abort`|`auth_signup_abort`||
 |`/v1/auth/recovery/abort`|`auth_recovery_abort`||
 |`/v1/auth/recovery/close`|`recovery_session_close`||
+|`/v1/auth/request-key/binding`|`request_key_binding`|Accepts the initiating App login. Keeper derives the account, device and active Ed25519 key locally, checks possession and signs the binding with the account key.|
 |`/v1/auth/login/pending/sign-alias`|`auth_login_pending_sign_alias`||
 |`/v1/auth/login/pending/sign-challenge`|`auth_login_pending_sign_challenge`|No stage or key field: the key is the staged one the server-signed binding names.|
 |`/v1/auth/recovery/rewrap-group-dek`|`dek_rewrap_with_old_key_to_self`|No `new_public_key`: the target is always this Keeper's active key.|
@@ -3143,8 +3432,9 @@ Keeper's account key and the Extension compares `/account/me` with it; a
 sign-out costs a password sign-in on the App. Neither reaches a key.
 
 The server writes an answer within 8 s. `/v1/chat/*`,
-`/v1/peer-key/chain-evaluate`, `/v1/key-transparency/monitor`, `/v1/archive/archive_key_split` and
-`/v1/archive/archive_quorum_combine_and_rewrap` get 60 s instead (a room
+`/v1/peer-key/chain-evaluate`, `/v1/key-transparency/monitor`, `/v1/archive/archive_key_split`,
+`/v1/archive/archive_quorum_combine_and_rewrap` and
+`/v1/archive/archive_quorum_combine_to_staged` get 60 s instead (a room
 create verifying 32 KeyPackages, a 200-message display batch, a call queued
 behind an Extension request); the read deadline is unchanged.
 
@@ -3160,6 +3450,22 @@ admission and conditional purge until the original intent completes.
 Legacy binding writes cannot replace a confirmed fenced session and return
 `chat_session_binding_required` instead. The fenced commit also publishes the
 account hint for the Extension; it does not authenticate the Extension.
+
+A normal App logout ends its chat login generation through the paired route
+`/v1/account/chat-session/end` (`chat_login_end`, lv75) with the account and
+generation it captured. Keeper marks that generation ended only while it is
+still current for that account; status then answers `ended: true` with the
+same `generation`. An ended generation is refused at chat admission and at
+lease claim exactly like a stale one (`chat_session_binding_required`), so a
+fresh tab of the profile can no longer re-claim the lease and run
+`mls_leaf_abort` or a permit-only action with a permit captured before the
+logout. The next sign-in prepares on the ended generation as its predecessor
+and its commit clears the mark. The App sends the end after its logout purge
+and keeps it pending while Keeper is unreachable; it retries only the captured
+account and generation, which is a no-op once a later sign-in committed. The
+end does not write the account binding or touch the Extension.
+`reset_device_identity` over Native Messaging remains outside this fence (it
+is a revocation that needs no App lease; accepted limit).
 
 The App captures the intent before authentication and binds it to the
 resulting login session. Cookie refresh may restore only that descriptor
@@ -3177,9 +3483,18 @@ room-name operations and gated actions. Claims additionally carry a positive
 safe-integer `sequence`, allocated per generation and holder before dispatch
 under the owning Web Lock. Keeper persists a high-water value in a separate
 hashed generation/holder slot under the binding lock: equal or lower claims
-are refused, including after release, TTL expiry or process restart. Slots
-are not evicted; their metadata accumulates until separate lifecycle cleanup
-is designed. No arbitrary lifetime limit on tab holders is imposed.
+are refused, including after release, TTL expiry or process restart. No
+arbitrary lifetime limit on tab holders is imposed. Before a holder's first
+slot is written, Keeper records the holder in a per-generation index under
+the same lock; a claim whose index cannot be read or is malformed is
+refused. After a commit to a new generation is durable, Keeper deletes the
+earlier generation's indexed slots and then its index. A deletion failure
+never fails the commit: the generation stays queued in the chat login state
+and is retried at the next commit, with at most 8 generations queued (the
+oldest is dropped beyond that). A slot left behind this way is unreachable,
+because a claim for any generation other than the current one is refused
+before a slot is read. Slots written by a Keeper without the index are not
+listed anywhere and stay behind, equally unreachable.
 
 A confirmed commit revokes the previous local runtime. It does **not**
 invalidate permits already issued, cancel API requests already sent, or
@@ -3247,14 +3562,17 @@ process-local and lives in `keystore.App`; it is gone when the owner exits.
   host, or a standalone host) running a gated action, or `mls_room_name_open`,
   is refused with `chat_app_caller_required` before its handler runs, with or
   without a live App lease. (0.0.59) So are the ungated chat actions
-  (`org_member_removal_sign` since lv78, outside a `keeper_e2e` build):
+  (`org_member_removal_sign` since lv78, in every build):
   `mls_leaf_status`, `mls_leaf_handover_sign`,
   `mls_room_name_seal`, `mls_conversation_status`, `mls_epoch_comparison`,
   `mls_rejoin_request_sign`, `mls_leave_request_sign` and
   `mls_device_revoke_sign`. Keeper knows the caller from the transport, never
   from the request. A refused frame records no Extension activity. The
   exceptions are `chat_state_purge` and `reset_device_identity`: logout and
-  reset win. They are never refused; at admission they move the epoch, drop
+  reset win. A Native Messaging `chat_state_purge` is part of device-wide
+  sign-out ("sign out on this device", which also ends the App session):
+  the Extension sends it only from that sign-out and its cleanup retry, never
+  from its own Extension-only sign-out. They are never refused; at admission they move the epoch, drop
   the lease and stamp Extension activity, which keeps the App from claiming
   for 120 s, then run. An App handler already admitted finishes first; none of
   the old runtime's calls is admitted after. Before 0.0.58 a gated frame was
@@ -3327,14 +3645,28 @@ There is no forget route: `peer_key_pin_forget` re-TOFUs a changed key, so it st
 Native Messaging only.
 
 **Archive routes.** `/v1/archive/<action>` for `archive_key_generate`
-(`{ org_id? }`, 0.0.60), `account_archive_key_generate`,
-`archive_session_begin`, `archive_session_end` (all `{}`), `archive_key_status`,
+(`{ org_id? }`, 0.0.60), `account_archive_key_generate` (`{}`),
+`archive_session_begin` (`{ org_id, begin_id? }`), `archive_session_end`
+(`{ org_id, fingerprint }`), `archive_session_set_expiry`
+(`{ org_id, fingerprint, expires_at }`) (lv90, lv100 F1),
+`archive_session_discard` (`{ org_id, fingerprint or stored_digest, confirm_discard }`),
+`archive_session_status` (`{ org_id, fingerprint? }`) (lv90),
+`archive_session_legacy_discard` (`{ confirm_discard }`, lv90),
+`archive_reconfigure_stage` (`{ org_id, operation_id }`, lv90), `archive_key_status`,
 `archive_key_rotate_begin`, `archive_key_rotate_abort` (`{ org_id? }`,
 0.0.58), `archive_key_rotate_commit` (`{ org_id?, expected_fingerprint? }`),
 `archive_key_split`, `archive_split_prepare`, `archive_share_proof_prepare`,
-`archive_share_open_proof` (512 KiB each), `archive_split_status`,
-`archive_split_finalize`, `archive_split_abandon` and `archive_share_rewrap`,
-each with the action's request, decoded strictly and forwarded unchanged,
+`archive_share_open_proof`, `archive_share_prepare`,
+`archive_quorum_rotation_prepare`, `archive_quorum_combine_to_staged`
+(512 KiB each), `archive_split_status`, `archive_split_finalize`,
+`archive_split_abandon`, `archive_share_rewrap`,
+`archive_reconfiguration_session_key_proof`,
+`archive_reconfiguration_source_key_proof`,
+`archive_recovery_session_key_proof`,
+`archive_reconfiguration_supplement_prepare`,
+`archive_reconfiguration_supplement_damage_status`,
+`archive_reconfiguration_supplement_discard` and
+`archive_reconfiguration_supplement_promote`, each with the action's request, decoded strictly and forwarded unchanged,
 including its signed decision or receipt. (0.0.59) Every action behind these routes except
 `archive_key_generate`, which the Extension's E2E organization fixture still
 calls, is App-only: a Native Messaging frame is refused with
@@ -3356,7 +3688,7 @@ have their own shape (0.0.56), so a member account key is always pin-checked:
   handoff to the named account archive key. The matching prepare request uses
   `recipient_public_key` for that same key.
 - `archive_quorum_combine_and_rewrap` (512 KiB):
-  `{ recovery_session_id, rewrapped_shares, wrapped_old_dek_b64,
+  `{ app_login, recovery_session_id, rewrapped_shares, wrapped_old_dek_b64,
   owner_account_id, recipients, grant_context, decision }`,
   every recipient `{ account_id, public_key, rotation_statements? }` naming its
   account; there is no `recipient_public_keys[]`.
@@ -3452,6 +3784,27 @@ when any `DRAGPASS_KEEPER_DEV_*` variable is set.
 
 ### First peer pin with Key Transparency (0.0.57)
 
+The paired App can set `require_transparency: true` on
+`peer_key_chain_evaluate` to require an account key traceable to a signed
+enrollment in the configured log. Only a successful response with
+`transparency_verified: true` and the expected fingerprint confirms that
+evaluation. A caller requiring this result must also check the flag on older
+Keeper versions. Missing or unusable log trust refuses the evaluation.
+
+On first contact, supply the requester's enrollment proof and, if the key
+has rotated, the signed rotation chain and inclusion proof for each link.
+A stored pin constrains the chain. A pin established by an MLS leaf or a
+rotation with unknown enrollment ancestry still requires enrollment proof.
+Keeper can reuse a proven enrollment or a rotation traced to one under
+the same log and witness configuration. A change of verifier keys or
+freshness policy requires a new proof.
+If another observation replaces that evidence with a leaf-only record,
+supply the enrollment and any rotations again. An
+unexplained change fails the required evaluation and preserves the pin.
+This action verifies an account key. Archive share authorization also
+requires verification of the device binding and the session-key signature
+at the point of release to enforce O2.
+
 When a Key Transparency trust file is active, `dek_rewrap_for_member`,
 `dek_unwrap_and_rewrap_for_many`, `archive_unwrap_and_rewrap`, and
 `peer_key_chain_evaluate` require `enrollment_evidence` before creating a first
@@ -3521,14 +3874,39 @@ witnesses a log proof is still a server-side record (see "Key Transparency").
 
 ### Archive share rewrap authorization
 
-Archive-share decisions use the distinct `dragpass.archive.share.rewrap|1`
+Archive-share decisions use the distinct `dragpass.archive.share.rewrap|2`
 domain. After that prefix, each field is encoded as `|<UTF-8-byte-length>:<value>`
 in this order: challenge, account ID, device ID, login token ID, session-issued
 nanoseconds, organization ID, recovery-session ID, quorum configuration ID,
-request digest, issued-at seconds, expires-at seconds, server key version.
+request digest, issued-at seconds, expires-at seconds, server key version,
+purpose, split operation ID and requester proof digest. For ordinary recovery,
+the operation ID is empty. The proof digest is the lowercase hex SHA-256 of
+the length-prefixed `dragpass.archive.requester-proof|1` encoding of the
+wrapped key and ciphertext. For reconfiguration, the operation ID matches
+the prepared source operation. Both purposes require the encrypted attachment.
 The validity window is ten seconds. Keeper checks the configured server signing
 key, local challenge deadline and current binding before consuming the challenge
 and accessing the private key. Concurrent execution admits one caller only.
+
+The paired App prepares and executes with the selected pending card's
+`recovery_target` (requester account ID, group ID and DEK version), or with
+the source card's `split_operation_id` and `source_target` (requester account ID,
+configuration digest and explicit zero-based session round). The signed
+decision must match the challenge purpose. The attachment is wrapped to the approver's
+registered archive key. Keeper opens it locally, authenticates the signed
+account enrollment and necessary rotations against its configured log and
+witnesses, and verifies the logged, account-signed binding of the requester
+device's Ed25519 key. It verifies that key's signature over the requester,
+device, organization, reserved session ID, group, DEK version and SHA-256
+of the recipient key's SPKI. The prepare response may include `requester_pin_fingerprint` for a pin
+whose enrollment Keeper proved under the current trust configuration. The
+API may use that hint to send the rotation suffix. Keeper verifies against
+the pin it reads at release. The device's strict peer policy applies at
+release. For a source approval, Keeper verifies the distinct source-key
+signature over the requester account, device, organization, operation, session,
+configuration digest, journal round and recipient SPKI fingerprint. The
+configuration digest and round in the attachment must match the selected
+card. All these checks precede decryption of the share.
 
 The SHA-256 request digest covers the domain `dragpass.archive.share.request|1`
 and the same length-prefixed encoding of account ID, organization ID,
@@ -3577,6 +3955,46 @@ and key fingerprint in order, request digest, issued-at seconds, expires-at
 seconds, server key version. JSON carries the recipients as
 `recipients: [{ account_id, key_fingerprint }]` and
 `session_issued_at_nanos` as a decimal string.
+
+For a target that was never registered, the paired App obtains an
+`unregistered_closure` from the owner's operation status response. It shows the
+locally observed public key fingerprint and requests explicit confirmation.
+The abandon request carries `org_id`, the signed statement, `confirmed: true`
+with `expected_fingerprint` and the `expected_login_generation` returned as
+`login_generation` by the local status lookup. A new login requires fresh confirmation.
+The canonical signature domain is
+`dragpass.archive.reconfiguration.closed-unregistered|1`. The fields in order
+are operation ID, organization ID, requester account, requester device, source
+configuration digest, terminal status and signing key version.
+
+Under the keychain process lock, Keeper matches the requesting account and
+device to the journal, the operation to the statement, and the confirmed
+fingerprint to the journal and staged public key. A local split journal
+contradicts the unregistered statement and prevents disposal, except a
+journal whose split write was interrupted (state `writing`): its shares were
+never returned, and the cleanup removes it with the target. Signed-out,
+ownerless, mismatched and unreadable records are preserved. An interrupted
+deletion retains the confirmed public facts for an idempotent retry. A
+completed marker prevents a delayed stage from recreating the operation.
+Status reports `none` when no journal or staged public key is visible. A private-only
+orphan is preserved and blocks staging. A completed journal with a missing key
+half also blocks restaging. Existing ownerless journals do not gain ownership on retry. The registered
+target closure continues to use the existing v2 receipt.
+
+The reconfiguration split decision encoder uses the domain
+`dragpass.archive.split.decision|2`. The prefix through operation ID
+and the suffix from threshold N through server key version follow the
+v1 field order. Between them, the signed fields are `kind` (exactly
+`reconfiguration`), `config_digest`, `source_config_digest`,
+`target_key_fingerprint` (PEM), `target_key_spki_fingerprint` and
+`active_key_spki_fingerprint`, in that order. The active key fingerprint
+identifies the existing key. Both target fingerprints identify the staged
+key. For this request the App sends `kind=reconfiguration` and the v2 payload
+in `reconfiguration_decision`. It omits the v1 `decision` field. The
+challenge binds the SHA-256 hex of the length-prefixed v2 request domain
+`dragpass.archive.split.request|2`, the kind and the v1 request digest.
+Keeper matches the target to the operation's staged key under the process
+lock before splitting it.
 
 Proof key. For each share, `seed = HKDF-SHA256(ikm = x || y (the serialized
 share as wrapped), salt = empty, info, 32 bytes)` with `info` the canonical
@@ -3657,6 +4075,134 @@ during reconstruction. Missing authority is refused without a compatibility
 fallback. The normal recovery caller must prepare the exact request and obtain
 its online decision before executing combine.
 
+
+### Recovery-session key expiry
+
+Each organization's recovery-session private key slot
+(`org_archive_session_private_key:<org_id>`) carries its own expiry, so a
+session the App never ends (a crash, a closed tab, a lost network) cannot
+leave a usable session key behind. Keeper does not rely on the App or the
+server reporting that a session ended.
+
+- **Request login.** Every paired slot action and final combine carries
+  `app_login` with the initiating `account_id` and 16-byte Base64URL
+  `generation`. Keeper checks them against its device binding under the
+  process lock. They identify delayed requests from an earlier login.
+  Authentication of the paired App and verification of server decisions
+  are separate checks.
+- **Record.** One keyring write stores
+  `dragpass-archive-session-v3 expires_at=<unix> begun_at=<unix> fp=<hex> begin_id=<uuid or -> account=<uuid> generation=<binding generation> account_fp=<hex>`
+  followed by a newline and the private PEM. Keeper records the locally
+  bound account, numeric binding generation and active account public key
+  fingerprint. A resend also matches organization and begin ID.
+- **Authorization.** An ended, signed-out or superseded login receives
+  `archive_session_login_unavailable`. A different owner receives
+  `archive_session_other_owner`. A private record whose owner cannot be
+  established, including a v2 record, receives `archive_session_owner_unknown`.
+  These refusals omit slot data. A record with unknown ownership survives
+  cleanup and explicit discard. Combine also requires the account in the
+  signed decision to match and rechecks ownership before releasing output.
+- **Trust.** A verified owner's record has a trusted expiry only if the
+  fingerprint matches the public half, the times are canonical, begin is
+  no later than the current time, and expiry lies between begin and begin
+  plus 30 minutes. Begin stores the public half before the private record.
+  An owner-bound record with inconsistent times or mismatched halves is
+  preserved on use and on sweep. Its owner can confirm discard by the
+  fingerprint reported by status.
+- **App logout.** The paired route `/v1/account/login/end` takes
+  `account_id` and `generation`. When the login commit answer is missing,
+  the App can instead send its original `intent_id` and preparation
+  `after_sequence`. Keeper settles that notification if the intent is the
+  current committed login or can no longer be prepared at that sequence.
+  A pending or unrecognized intent without that evidence stays unconfirmed.
+  It marks a matching App login ended for
+  archive operations and returns `{ settled: true }` for a recorded end,
+  a duplicate or a superseded login. The device binding and Extension
+  login remain intact. An interrupted login transition or storage failure
+  requires retry with the original identity.
+- **Deletion.** A slot is deleted all or reported: the private half first,
+  then the public half, then the index entry. If the private half cannot
+  be deleted nothing else is touched, the slot keeps its classification,
+  and the request answers `storage_failure`; if the public half cannot be
+  deleted after it, no private key remains, only the public half and the
+  index entry (an absent slot), the request answers `storage_failure`, and
+  the next sweep removes them. A failure removing the index entry is not
+  reported (a sweep drops an entry without a private record). The sweeps
+  log a line without key material and retry on their next run.
+- **Lock.** An action that cannot take the keychain process lock answers
+  `storage_failure` and has read and written nothing.
+- **Upper bound.** `archive_session_begin` sets the expiry to begin + 30
+  minutes. The server session lives 30 minutes from its open, and the open
+  follows begin, so the slot ends no later than the server session even when
+  the App never reports `expires_at`; it may end up to the begin-to-open gap
+  earlier. `archive_session_set_expiry` can only move it earlier, so a
+  missing or forged server `expires_at` never keeps the key past the bound.
+- **Organization scope.** Every action names the organization it acts on
+  (`org_id`, or the combine's `grant_context.org_id`) and reads, shortens,
+  ends or deletes only that organization's slot. A `fingerprint` is compared
+  with that organization's session public key only, so a request for one
+  organization carrying another organization's session fingerprint answers
+  `not_found` (`set_expiry`) or `ended=false` (`end`) and changes nothing.
+- **Session index.** The keyring cannot be listed. The original
+  `org_archive_session_index` item and its numbered overflow items
+  (`org_archive_session_index:1`, `:2`, ...) carry version 1 JSON
+  (`{"v":1,"orgs":[...]}`). Each new item fits the 2560-byte platform
+  limit. Begin indexes a slot before writing it. Deletion drops its index
+  entry afterwards. An empty interior page stays in place so a sweep can
+  reach later entries. Older Keepers see only the original item and check
+  expiry at use. A newer Keeper can still read overflow when an older
+  Keeper removes the original item. Status reads never repair the index.
+  A sweep skips an unreadable index. Begin can replace an unreadable
+  original item, but refuses an unreadable overflow page. Every use still
+  enforces the slot's own expiry.
+- **Serialization.** Begin's index and slot writes and every
+  read-check-delete or read-check-write of a slot, the index or the
+  device-wide slot (use, `archive_session_set_expiry`, `archive_session_end`,
+  `archive_session_discard`, `archive_session_status`, the startup and
+  periodic sweeps, `archive_session_legacy_discard`) run under the keychain
+  process lock, so a Keeper process that starts while another one begins a
+  session never deletes the new session on the strength of an earlier read,
+  and concurrent begins of different organizations never lose an index
+  entry. RSA generation runs outside the lock, and begin takes its whole
+  decision again under the lock on a fresh read right before it writes, so
+  two begins never both store a key and a begin never overwrites a live one.
+  The combine reads the slot again under the lock right before output and
+  compares the private key independently of its expiry header. A shortened
+  expiry permits output until that instant. At the boundary the current
+  trusted expiry applies. A replacement key stays untouched.
+- **Use.** Every action that reads a session private key
+  (`archive_quorum_combine_and_rewrap`, `archive_session_set_expiry` after its
+  fingerprint matched) judges the slot against Keeper's clock first. At or
+  after a trusted expiry the slot is deleted and the action answers
+  `archive_session_expired`. The combine judges the slot again, under the
+  lock, right before output. The
+  session actions read slots for nothing else, and
+  `archive_session_status` only reports.
+- **Sweeps.** The Keeper process sweeps every indexed organization's slot
+  once at startup, before it serves any action, and then every minute while
+  it runs. A sweep deletes only a trusted slot whose expiry has passed and
+  judges each slot on its own expiry; untrusted slots and the device-wide
+  slot stay.
+- **Device-wide slot.** The slot of Keepers before lv90 is outside all of
+  this: it is never read as a session key, never indexed, swept, ended or
+  shortened, whatever it holds. It is preserved even after explicit confirmation (see "Device-wide recovery-session slot
+  before lv90").
+- **Clocks.** The server's `expires_at` is compared with Keeper's clock. A
+  device clock ahead of the server ends the slot early; one behind it is
+  still held to the begin + 30 minute bound measured on Keeper's own clock.
+- **Known limits.** Classifying a slot does not parse its private key, so
+  a record whose header fingerprint matches the public half while the
+  private PEM is another key (possible only by editing the keychain) reads
+  as `live`; the combine then fails closed (`crypto_failure`, no output).
+  A begin carrying the `begin_id` of a session that has since ended (or
+  been discarded) is not a resend: it stores a new key, which then makes
+  the next begin `archive_session_active` until its expiry or a confirmed
+  discard. Serialization across separate Keeper processes has been tested
+  in-process (the same lock) but not with real separate processes, and the
+  session slot behavior has not been run on Windows.
+- **Limits.** The expiry limits only this Keeper's copy of the session key. It
+  does not revoke envelopes, combine inputs or reconstructed keys a client
+  already obtained.
 
 ### Direct archive member regrant authorization
 

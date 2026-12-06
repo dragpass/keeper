@@ -1,8 +1,6 @@
 package keychain
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -27,6 +25,13 @@ type ChatLoginState struct {
 	PendingGeneration   string `json:"pending_generation"`
 	PendingPredecessor  string `json:"pending_predecessor"`
 	PreparationSequence uint64 `json:"preparation_sequence"`
+	// Ended says the App logged out of Generation (lv75). Admission and
+	// claims refuse it until the next commit installs another generation;
+	// Generation stays the predecessor that sign-in prepares on.
+	Ended bool `json:"ended,omitempty"`
+	// ClaimCleanup lists earlier generations whose claim slots are not yet
+	// deleted (chat_claim_index.go).
+	ClaimCleanup []string `json:"claim_cleanup,omitempty"`
 }
 
 func ReadChatLogin(store SecretStore) (ChatLoginState, error) {
@@ -112,6 +117,9 @@ func CommitChatLogin(store SecretStore, id, accountID, alias string) (ChatLoginS
 		if err := saveChatLogin(store, state); err != nil {
 			return err
 		}
+		if err := interruptChatLoginCommit(); err != nil {
+			return err
+		}
 		current, _, err := GetAccountBinding(store)
 		if err != nil {
 			return err
@@ -127,16 +135,46 @@ func CommitChatLogin(store SecretStore, id, accountID, alias string) (ChatLoginS
 		if err := saveAccountBinding(store, next); err != nil {
 			return err
 		}
+		state.ClaimCleanup = queueChatClaimCleanup(state.ClaimCleanup, state.Generation)
 		state.Generation, state.IntentID, state.AccountID = generation, id, accountID
-		state.Committing, state.CommitAccountID = false, ""
+		state.Committing, state.CommitAccountID, state.Ended = false, "", false
 		state.PendingID, state.PendingGeneration, state.PendingPredecessor = "", "", ""
 		if err := saveChatLogin(store, state); err != nil {
 			return err
 		}
 		result, changed = state, true
+		cleanupChatClaims(store, state)
 		return nil
 	})
 	return result, changed, err
+}
+
+// EndChatLogin marks the current generation ended when it is accountID's
+// generation (lv75). Any other generation, an older one included, is left
+// alone and reports ended false: the end of an earlier login never touches a
+// later sign-in. An interrupted commit is refused (ErrChatLoginStale) so the
+// caller retries once it settled. The account binding is not written.
+func EndChatLogin(store SecretStore, accountID, generation string) (bool, error) {
+	ended := false
+	err := withPersonalKeyBundleLock(store, func() error {
+		state, err := ReadChatLogin(store)
+		if err != nil {
+			return err
+		}
+		if state.Committing {
+			return ErrChatLoginStale
+		}
+		if state.Generation == "" || state.Generation != generation || state.AccountID != accountID || state.Ended {
+			return nil
+		}
+		state.Ended = true
+		if err := saveChatLogin(store, state); err != nil {
+			return err
+		}
+		ended = true
+		return nil
+	})
+	return ended, err
 }
 
 // ConsumeChatClaim persists a high-water mark; equal delivery is refused and
@@ -148,7 +186,7 @@ func ConsumeChatClaim(store SecretStore, generation, holder string, sequence uin
 		if err != nil {
 			return err
 		}
-		if state.Committing {
+		if state.Committing || state.Ended {
 			return ErrChatLoginStale
 		}
 		if state.Generation == "" {
@@ -162,12 +200,10 @@ func ConsumeChatClaim(store SecretStore, generation, holder string, sequence uin
 		}
 		// Separate bounded-size slots preserve replay fences for every holder,
 		// including tabs closed before another no-Web-Locks tab opens.
-		identity, err := json.Marshal([]string{"dragpass.chat-claim.v1", generation, holder})
+		slot, err := chatClaimSlot(generation, holder)
 		if err != nil {
 			return err
 		}
-		digest := sha256.Sum256(identity)
-		slot := "chat_claim_v1_" + hex.EncodeToString(digest[:])
 		raw, err := store.Get(config.Service, slot)
 		previous := uint64(0)
 		if err == nil {
@@ -180,6 +216,13 @@ func ConsumeChatClaim(store SecretStore, generation, holder string, sequence uin
 		}
 		if sequence <= previous {
 			return ErrChatLoginStale
+		}
+		if previous == 0 {
+			// Index before the first write, so the slot is never unreachable
+			// by the cleanup of a later commit.
+			if err := indexChatClaimHolder(store, generation, holder); err != nil {
+				return err
+			}
 		}
 		return store.Set(config.Service, slot, strconv.FormatUint(sequence, 10))
 	})

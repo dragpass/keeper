@@ -15,6 +15,7 @@ func TestReleaseBuildRefusesE2EEnvironment(t *testing.T) {
 		"KEEPER_E2E_MODE=1",
 		"KEEPER_E2E_KEYRING_FILE=/tmp/keyring.json",
 		"KEEPER_E2E_OS_CLIPBOARD=1",
+		"KEEPER_E2E_CHAT_LOGIN_COMMIT_FAULT_FILE=/tmp/fault",
 		"DRAGPASS_KEEPER_DEV_APP_ORIGIN=http://localhost:5174",
 		"KEEPER_ROOT_PUBLIC_KEY_BASE64=cm9vdA==",
 	} {

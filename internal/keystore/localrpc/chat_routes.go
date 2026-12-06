@@ -30,7 +30,7 @@ func longWriteRoute(path string) bool {
 		return false
 	}
 	switch path {
-	case "/v1/peer-key/chain-evaluate", "/v1/archive/archive_key_split", "/v1/archive/archive_quorum_combine_and_rewrap":
+	case "/v1/peer-key/chain-evaluate", "/v1/archive/archive_key_split", "/v1/archive/archive_quorum_combine_and_rewrap", "/v1/archive/archive_quorum_combine_to_staged":
 		return true
 	}
 	if path == "/v1/key-transparency/monitor" {
@@ -459,8 +459,16 @@ var archiveRoutes = map[string]appRoute{
 	"/v1/archive/archive_key_rotate_begin":     {action: proto.ActionArchiveKeyRotateBegin, input: func() any { return &proto.ArchiveKeyRotateBeginRequest{} }},
 	"/v1/archive/archive_key_rotate_commit":    {action: proto.ActionArchiveKeyRotateCommit, input: func() any { return &proto.ArchiveKeyRotateCommitRequest{} }},
 	"/v1/archive/archive_key_rotate_abort":     {action: proto.ActionArchiveKeyRotateAbort, input: func() any { return &proto.ArchiveKeyRotateAbortRequest{} }},
-	"/v1/archive/archive_session_begin":        archiveEmptyRoute(proto.ActionArchiveSessionBegin),
-	"/v1/archive/archive_session_end":          archiveEmptyRoute(proto.ActionArchiveSessionEnd),
+	"/v1/archive/archive_session_begin":        {action: proto.ActionArchiveSessionBegin, input: func() any { return &proto.ArchiveSessionBeginRequest{} }},
+	"/v1/archive/archive_session_end":          {action: proto.ActionArchiveSessionEnd, input: func() any { return &proto.ArchiveSessionEndRequest{} }},
+	// Only after the user confirmed discarding a pre-lv90 device-wide
+	// session key; the body must carry confirm_discard: true.
+	"/v1/archive/archive_session_legacy_discard": {action: proto.ActionArchiveSessionLegacyDiscard, input: func() any { return &proto.ArchiveSessionLegacyDiscardRequest{} }},
+	"/v1/archive/archive_session_set_expiry":     {action: proto.ActionArchiveSessionSetExpiry, input: func() any { return &proto.ArchiveSessionSetExpiryRequest{} }},
+	// Only after the user confirmed discarding the named key; the body must
+	// carry confirm_discard: true.
+	"/v1/archive/archive_session_discard": {action: proto.ActionArchiveSessionDiscard, input: func() any { return &proto.ArchiveSessionDiscardRequest{} }},
+	"/v1/archive/archive_session_status":  {action: proto.ActionArchiveSessionStatus, input: func() any { return &proto.ArchiveSessionStatusRequest{} }},
 	"/v1/archive/archive_unwrap_and_rewrap": {
 		action:     proto.ActionArchiveUnwrapAndRewrap,
 		input:      func() any { return &appArchiveRewrap{} },
@@ -474,6 +482,15 @@ var archiveRoutes = map[string]appRoute{
 	},
 	// Split custody (lv86): each request carries its own signed decision or
 	// receipt, which the handler verifies; the route only forwards it.
+	"/v1/archive/archive_quorum_rotation_prepare":                  {action: proto.ActionArchiveRotationPrepare, input: func() any { return &proto.ArchiveRotationPrepare{} }, plainLimit: proto.DEKRewrapMaxRequestBytes},
+	"/v1/archive/archive_reconfiguration_session_key_proof":        {action: proto.ActionArchiveSessionKeyProof, input: func() any { return &proto.ArchiveReconfigurationSessionKeyProof{} }},
+	"/v1/archive/archive_reconfiguration_source_key_proof":         {action: proto.ActionArchiveSourceKeyProof, input: func() any { return &proto.ArchiveReconfigurationSessionKeyProof{} }},
+	"/v1/archive/archive_recovery_session_key_proof":               {action: proto.ActionArchiveRecoverySessionKeyProof, input: func() any { return &proto.ArchiveRecoverySessionKeyProof{} }},
+	"/v1/archive/archive_reconfiguration_supplement_prepare":       {action: proto.ActionSupplementPrepare, input: func() any { return &proto.SupplementPrepare{} }},
+	"/v1/archive/archive_reconfiguration_supplement_damage_status": {action: proto.ActionSupplementDamageStatus, input: func() any { return &proto.SupplementPrepare{} }},
+	"/v1/archive/archive_reconfiguration_supplement_discard":       {action: proto.ActionSupplementDiscard, input: func() any { return &proto.SupplementDiscard{} }},
+	"/v1/archive/archive_reconfiguration_supplement_promote":       {action: proto.ActionSupplementPromote, input: func() any { return &proto.SupplementPromote{} }},
+	"/v1/archive/archive_quorum_combine_to_staged":                 {action: proto.ActionArchiveQuorumCombineToStaged, input: func() any { return &proto.ArchiveRotationExecute{} }, plainLimit: proto.DEKRewrapMaxRequestBytes},
 	"/v1/archive/archive_split_prepare": {
 		action:     proto.ActionArchiveSplitPrepare,
 		input:      func() any { return &proto.ArchiveSplitPrepareRequest{} },
@@ -506,7 +523,13 @@ var archiveRoutes = map[string]appRoute{
 	"/v1/archive/archive_share_rewrap": {
 		action:     proto.ActionArchiveShareRewrap,
 		input:      func() any { return &proto.ArchiveShareRewrapRequest{} },
-		plainLimit: proto.ChatStateMaxRequestBytes,
+		plainLimit: proto.ArchiveShareRewrapMaxRequestBytes,
+	},
+	// Legacy quorum reconfiguration (lv90): stages the new key in the org's
+	// reconfiguration slot and returns only public material.
+	"/v1/archive/archive_reconfigure_stage": {
+		action: proto.ActionArchiveReconfigureStage,
+		input:  func() any { return &proto.ArchiveReconfigureStageRequest{} },
 	},
 	"/v1/archive/archive_quorum_combine_and_rewrap": {
 		action:     proto.ActionArchiveQuorumCombineAndRewrap,
@@ -596,6 +619,7 @@ func bindArchiveRewrap(s *Server, input any) (any, error) {
 // appQuorumCombine is the combine with only the pin-carrying recipient list:
 // every re-grant target names its account.
 type appQuorumCombine struct {
+	proto.ArchiveLoginScope
 	RecoverySessionID string                      `json:"recovery_session_id"`
 	Decision          *proto.GroupRewrapDecision  `json:"decision,omitempty"`
 	RewrappedShares   []proto.RewrappedShareInput `json:"rewrapped_shares"`
@@ -616,6 +640,7 @@ func bindQuorumCombine(_ *Server, input any) (any, error) {
 		}
 	}
 	return proto.ArchiveQuorumCombineAndRewrapRequest{
+		ArchiveLoginScope: in.ArchiveLoginScope,
 		RecoverySessionID: in.RecoverySessionID, Decision: in.Decision,
 		RewrappedShares:  in.RewrappedShares,
 		WrappedOldDEKB64: in.WrappedOldDEKB64,

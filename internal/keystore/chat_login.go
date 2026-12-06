@@ -25,7 +25,7 @@ func (a *App) ChatLoginStatus() proto.BaseResponse {
 	if err != nil {
 		return chatLoginFailure(err)
 	}
-	return proto.BaseResponse{Success: true, Data: map[string]any{"generation": state.Generation, "session_binding": true, "preparation_sequence": state.PreparationSequence}}
+	return proto.BaseResponse{Success: true, Data: map[string]any{"generation": state.Generation, "ended": state.Ended, "session_binding": true, "preparation_sequence": state.PreparationSequence}}
 }
 
 func (a *App) PrepareChatLogin(id, predecessor string, after uint64) proto.BaseResponse {
@@ -71,7 +71,9 @@ func (a *App) chatLoginAdmission(generation string) (proto.BaseResponse, bool) {
 	if err != nil {
 		return chatLoginFailure(err), false
 	}
-	if state.Committing || state.Generation != generation {
+	// An ended generation (lv75) is refused like a missing one until the next
+	// sign-in commits; the lease alone is not account authentication.
+	if state.Committing || state.Ended || state.Generation != generation {
 		return proto.BaseResponse{Error: "confirmed chat session required", ErrorCode: ChatSessionRequired}, false
 	}
 	return proto.BaseResponse{}, true

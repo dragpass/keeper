@@ -196,10 +196,12 @@ build-e2e-localtarget: $(HOST_MLS_LIB)
 # strings survive a stripped binary (-s -w), unlike symbols. Besides the E2E
 # mode they cover the dev App origin opt-in and the root key override; a
 # release build refuses those variables by prefix, so their full names never
-# reach it.
+# reach it. The chat login commit fault (keychain/chat_login_commit_fault_e2e.go)
+# is found by its variable name.
 E2E_ONLY_STRINGS := KEEPER_E2E_KEYRING_FILE KEEPER_E2E_OS_CLIPBOARD clipboard_get_last_hash \
 	DRAGPASS_KEEPER_DEV_APP_ORIGIN KEEPER_ROOT_PUBLIC_KEY_BASE64 \
-	KEEPER_E2E_LOCAL_TARGET_PORTS KEEPER_E2E_LOCAL_TARGET_CA_FILE
+	KEEPER_E2E_LOCAL_TARGET_PORTS KEEPER_E2E_LOCAL_TARGET_CA_FILE \
+	KEEPER_E2E_CHAT_LOGIN_COMMIT_FAULT_FILE
 
 check-release-no-e2e:
 	@test -n "$(BIN)" || { echo "usage: make check-release-no-e2e BIN=<binary>" >&2; exit 2; }
@@ -413,7 +415,7 @@ KEEPER_KEYCHAIN_ACCOUNTS := \
 	mls_leaf_signature_key mls_leaf_signature_key_pending \
 	org_archive_private_key org_archive_public_key \
 	org_archive_private_key_staging org_archive_public_key_staging \
-	org_archive_session_private_key org_archive_session_public_key \
+	org_archive_session_private_key org_archive_session_public_key org_archive_session_index \
 	account_archive_private_key account_archive_public_key \
 	key-transparency-checkpoint-anchor peer-key-policy peer-key-owner \
 	chat-runtime-epoch
@@ -423,6 +425,9 @@ KEEPER_KEYCHAIN_ACCOUNT_PREFIXES := \
 	server_public_key_v \
 	org_archive_private_key: org_archive_public_key: \
 	org_archive_private_key_staging: org_archive_public_key_staging: \
+	org_archive_private_key_reconfiguration: org_archive_public_key_reconfiguration: \
+	archive_quorum_reconfiguration_pending: \
+	org_archive_session_private_key: org_archive_session_public_key: \
 	peer-pin: peer-pin-index: mls-leaf-newest: \
 	key-transparency-known-event: key-transparency-pending-event: \
 	chat-state-seal: chat-state-anchor:
