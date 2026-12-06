@@ -117,6 +117,9 @@ func CommitChatLogin(store SecretStore, id, accountID, alias string) (ChatLoginS
 		if err := saveChatLogin(store, state); err != nil {
 			return err
 		}
+		if err := interruptChatLoginCommit(); err != nil {
+			return err
+		}
 		current, _, err := GetAccountBinding(store)
 		if err != nil {
 			return err
