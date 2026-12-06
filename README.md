@@ -843,6 +843,13 @@ adds one PEM to a copy of the system roots, with TLS verification still on.
 Signature, target, query and body checks are unchanged. `make
 test-e2e-localtarget` runs the suite with both tags.
 
+**Chat login commit fault (browser E2E only).** In a `keeper_e2e` build with
+`KEEPER_E2E_MODE=1`, creating the file named by
+`KEEPER_E2E_CHAT_LOGIN_COMMIT_FAULT_FILE` arms one fault: the next chat login
+commit stops right after it saved `Committing=true` and removes the file. The
+browser E2E harness uses it to leave a real Keeper with an interrupted commit.
+`make check-release-no-e2e` rejects a binary that carries the variable name.
+
 **Release builds have no test mode.** The mock keyring, the keyring file
 mirror, the clipboard switch, and the test-only `clipboard_get_last_hash`
 action compile only with the `keeper_e2e` tag, which no release target sets.

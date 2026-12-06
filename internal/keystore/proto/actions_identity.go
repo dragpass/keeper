@@ -91,7 +91,11 @@ const (
 	ActionAccountBindingSet     = "account_binding_set"
 	ActionDeviceAccountStatus   = "device_account_status"
 	ActionDeviceSignout         = "device_signout"
+	ActionArchiveAppLoginEnd    = "archive_app_login_end"
 	ActionAccountBindingSignout = "account_binding_signout"
+	// ChatLoginEnd ends the App's chat login generation it names (lv75): a
+	// normal App logout. The account binding and the Extension stay.
+	ActionChatLoginEnd = "chat_login_end"
 
 	// related to signup flow
 	ActionSignAlias       = "signalias"

@@ -20,7 +20,8 @@
 # info. The strings survive a stripped binary (-s -w), unlike symbols. Besides
 # the E2E mode they cover the dev App origin opt-in and the root key override;
 # a release build refuses those variables by prefix (e2e_release.go), so their
-# full names never reach it.
+# full names never reach it. The chat login commit fault
+# (keychain/chat_login_commit_fault_e2e.go) is found by its variable name.
 set -eu
 
 bin="${1:?usage: $0 BINARY}"
@@ -59,7 +60,8 @@ fi
 
 for s in KEEPER_E2E_KEYRING_FILE KEEPER_E2E_OS_CLIPBOARD clipboard_get_last_hash \
   DRAGPASS_KEEPER_DEV_APP_ORIGIN KEEPER_ROOT_PUBLIC_KEY_BASE64 \
-  KEEPER_E2E_LOCAL_TARGET_PORTS KEEPER_E2E_LOCAL_TARGET_CA_FILE; do
+  KEEPER_E2E_LOCAL_TARGET_PORTS KEEPER_E2E_LOCAL_TARGET_CA_FILE \
+  KEEPER_E2E_CHAT_LOGIN_COMMIT_FAULT_FILE; do
   if LC_ALL=C grep -aq "$s" "$bin"; then
     echo "$bin carries E2E-only code ($s)" >&2
     exit 1

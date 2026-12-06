@@ -34,23 +34,20 @@ import (
 )
 
 // The serving Keeper owner serializes journal read/create so concurrent App
-// retries cannot return two different sets of shares for one operation.
+// retries cannot return two different sets of shares for one operation. The
+// org archive key generate and the rotation actions hold it too (lv96), so
+// every writer of the org archive slots runs alone. A holder never takes it
+// again and never takes it while holding the keychain process lock.
 var archiveSplitPreparationMu sync.Mutex
-
-type archiveSplitJournal struct {
-	OperationID    string              `json:"operation_id"`
-	RequestDigest  string              `json:"request_digest"`
-	KeyFingerprint string              `json:"key_fingerprint"`
-	Binding        archiveSplitBinding `json:"binding"`
-	// State is empty (prepared) until finalization starts deleting.
-	State  string                            `json:"state,omitempty"`
-	Result proto.ArchiveKeySplitResponseData `json:"result"`
-}
 
 // archiveSplitBinding is the part of the verified split decision the journal
 // keeps, so a retry under a fresh decision must name the same requester,
 // configuration and archive key, and finalization can be checked against it.
 type archiveSplitBinding struct {
+	Kind                      string `json:"kind,omitempty"`
+	SourceConfigDigest        string `json:"source_config_digest,omitempty"`
+	TargetKeyFingerprint      string `json:"target_key_fingerprint,omitempty"`
+	ActiveKeySPKIFingerprint  string `json:"active_key_spki_fingerprint,omitempty"`
 	OrgID                     string `json:"org_id"`
 	AccountID                 string `json:"account_id"`
 	ConfigDigest              string `json:"config_digest"`
@@ -62,7 +59,7 @@ type archiveSplitBinding struct {
 // A separate authenticated finalization must confirm server persistence before
 // removing the source private key. Missing source key returns not_found. Only
 // HandleArchiveKeySplit calls it, after the signed split decision passed.
-func prepareArchiveKeySplit(d Deps, req proto.ArchiveKeySplitRequest, binding archiveSplitBinding) proto.BaseResponse {
+func prepareArchiveKeySplit(d Deps, req proto.ArchiveKeySplitRequest, binding archiveSplitBinding, current func() bool) proto.BaseResponse {
 	d.Logger.Println("archive key split processing...")
 
 	if err := req.Validate(); err != nil {
@@ -83,41 +80,102 @@ func prepareArchiveKeySplit(d Deps, req proto.ArchiveKeySplitRequest, binding ar
 		pubs[i] = pk
 	}
 
+	if binding.Kind == archiveOperationKindReconfiguration {
+		var response proto.BaseResponse
+		err := archiveSlotProcessLock(d.Store, func() error {
+			if current == nil || !current() {
+				response = denyArchiveSplit()
+				return nil
+			}
+			slot := keychain.OrgArchiveReconfigurationSlot(req.OrgID)
+			pub, err := slot.GetPublic(d.Store)
+			if err != nil || fingerprintBase64Public(pub) != binding.TargetKeyFingerprint {
+				response = denyArchiveSplit()
+				return nil
+			}
+			spki, err := crypto.RewrapKeyFingerprint(pub)
+			if err != nil || spki != binding.ArchiveKeySPKIFingerprint {
+				response = denyArchiveSplit()
+				return nil
+			}
+			raw, err := d.Store.Get(config.Service, archiveReconfigurationJournalAccount(req.OrgID))
+			var staged archiveReconfigurationJournal
+			if err != nil || json.Unmarshal([]byte(raw), &staged) != nil || staged.Finalization != "" || staged.Closure != nil || staged.UnregisteredCleanup != "" || ((staged.OwnerAccountID != "" || staged.OwnerDeviceID != "") && (staged.OwnerAccountID != binding.AccountID || staged.OwnerDeviceID != req.ReconfigurationDecision.DeviceID)) || staged.Kind != binding.Kind || staged.OrgID != req.OrgID || staged.OperationID != req.OperationID || staged.TargetKeyFingerprint != binding.TargetKeyFingerprint {
+				response = denyArchiveSplit()
+				return nil
+			}
+			response = splitArchiveSlot(d, req, binding, pubs, slot, pub)
+			return nil
+		})
+		if err != nil {
+			return errs.CodeResponse(errs.ErrCodeStorageFailure, "archive slot lock unavailable")
+		}
+		return response
+	}
 	// The slot holding the org's public key owns its key. Once a split has
 	// wiped that slot's private half, the device-wide key is another key and
-	// must not be split in its place.
-	slot, activePublic, found, err := keychain.FindArchiveKey(d.Store, keychain.OrgArchiveActiveCandidates(req.OrgID))
-	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "read archive key failed")
-	}
-	if !found {
-		return errs.CodeResponse(errs.ErrCodeNotFound, "archive key unavailable")
-	}
+	// must not be split in its place. The key and the journal are read and
+	// the journal written under one hold of the keychain process lock.
+	return underStageLock(d.Store, func() proto.BaseResponse {
+		slot, activePublic, found, err := keychain.FindArchiveKey(d.Store, keychain.OrgArchiveActiveCandidates(req.OrgID))
+		if err != nil {
+			return errs.CodeResponse(errs.ErrCodeStorageFailure, "read archive key failed")
+		}
+		if !found {
+			return errs.CodeResponse(errs.ErrCodeNotFound, "archive key unavailable")
+		}
+		return splitArchiveSlot(d, req, binding, pubs, slot, activePublic)
+	})
+}
+
+func splitArchiveSlot(d Deps, req proto.ArchiveKeySplitRequest, binding archiveSplitBinding, pubs []*rsa.PublicKey, slot keychain.ArchiveKeySlot, activePublic string) proto.BaseResponse {
 	// The decision changes on every retry; the journal names the request only.
 	req.Decision = nil
+	req.ReconfigurationDecision = nil
+	if req.Kind == "activation" {
+		req.Kind = ""
+	}
 	requestBytes, err := json.Marshal(req)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeValidation, "invalid split request")
 	}
 	requestDigest := sha256.Sum256(requestBytes)
-	journalAccount := "archive_quorum_split_pending:" + slot.PrivateAccount
-	pending, err := d.Store.Get(config.Service, journalAccount)
-	if err == nil {
-		var journal archiveSplitJournal
-		if json.Unmarshal([]byte(pending), &journal) != nil ||
-			journal.OperationID != req.OperationID ||
+	journal, found, err := loadArchiveSplitJournal(d.Store, slot)
+	if errors.Is(err, errArchiveSplitJournalInconsistent) {
+		return errs.CodeResponse(errs.ErrCodeNotFound, "archive split preparation unavailable")
+	}
+	if err != nil {
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "read archive split preparation failed")
+	}
+	if found && journal.State == archiveSplitJournalWriting {
+		// An interrupted preparation: its shares were never returned, so
+		// nothing depends on them. Remove it before a new preparation.
+		if !deleteArchiveSplitJournal(d.Store, slot, journal.PartCount) {
+			return errs.CodeResponse(errs.ErrCodeStorageFailure, "discard interrupted archive split preparation failed")
+		}
+		found = false
+	}
+	if found && journal.legacy() {
+		// Written by an unreleased development build; closure or
+		// finalization of its operation removes it.
+		return errs.CodeResponse(errs.ErrCodeNotFound, "archive split preparation in an unsupported form")
+	}
+	if found {
+		if journal.OperationID != req.OperationID ||
 			journal.RequestDigest != hex.EncodeToString(requestDigest[:]) ||
-			journal.KeyFingerprint == "" ||
 			journal.Binding != binding || journal.State != "" ||
-			journal.KeyFingerprint != journal.Result.KeyFingerprint ||
-			!found || fingerprintBase64Public(activePublic) != journal.KeyFingerprint ||
-			len(journal.Result.Shares) != len(req.RecipientPublicKeys) {
+			fingerprintBase64Public(activePublic) != journal.KeyFingerprint ||
+			journal.ShareCount != len(req.RecipientPublicKeys) {
 			return errs.CodeResponse(errs.ErrCodeNotFound, "archive split preparation unavailable")
 		}
-		return proto.BaseResponse{Success: true, Data: journal.Result}
-	}
-	if !errors.Is(err, keychain.ErrSecretNotFound) {
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "read archive split preparation failed")
+		result, err := readArchiveSplitResult(d.Store, slot, journal)
+		if errors.Is(err, errArchiveSplitJournalInconsistent) {
+			return errs.CodeResponse(errs.ErrCodeNotFound, "archive split preparation unavailable")
+		}
+		if err != nil {
+			return errs.CodeResponse(errs.ErrCodeStorageFailure, "read archive split preparation failed")
+		}
+		return proto.BaseResponse{Success: true, Data: result}
 	}
 	privKeyBuf, err := getArchiveSlotPrivateKeySecure(d.Store, slot)
 	if err != nil {
@@ -137,7 +195,7 @@ func prepareArchiveKeySplit(d Deps, req proto.ArchiveKeySplitRequest, binding ar
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to derive archive public key: "+err.Error())
 	}
 	keyFingerprint := fingerprintBase64Public(splitPubPEM)
-	if found && fingerprintBase64Public(activePublic) != keyFingerprint {
+	if fingerprintBase64Public(activePublic) != keyFingerprint {
 		return errs.CodeResponse(errs.ErrCodeNotFound, "archive key changed")
 	}
 
@@ -170,11 +228,10 @@ func prepareArchiveKeySplit(d Deps, req proto.ArchiveKeySplitRequest, binding ar
 	}
 
 	result := proto.ArchiveKeySplitResponseData{KeyFingerprint: keyFingerprint, Shares: out}
-	journalBytes, err := json.Marshal(archiveSplitJournal{
+	if recordArchiveSplitPreparation(d.Store, slot, archiveSplitJournal{
 		OperationID: req.OperationID, RequestDigest: hex.EncodeToString(requestDigest[:]),
-		KeyFingerprint: keyFingerprint, Binding: binding, Result: result,
-	})
-	if err != nil || d.Store.Set(config.Service, journalAccount, string(journalBytes)) != nil {
+		KeyFingerprint: keyFingerprint, Binding: binding,
+	}, result) != nil {
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "save archive split preparation failed")
 	}
 	d.Logger.Printf("archive key split prepared: %d shares (threshold %d), private key retained",
@@ -210,6 +267,11 @@ func rewrapArchiveShare(d Deps, req proto.ArchiveShareRewrapRequest) proto.BaseR
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to parse account archive private key: "+err.Error())
 	}
 
+	if req.Decision != nil {
+		if !verifiedArchiveRequester(d, req, priv) || d.Now().Unix() >= req.Decision.ExpiresAt {
+			return errs.CodeResponse(errs.ErrCodeNotFound, "archive share authorization unavailable")
+		}
+	}
 	share, err := crypto.HybridUnwrap(priv, req.WrappedKey, req.Ciphertext)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "share unwrap failed: "+err.Error())
