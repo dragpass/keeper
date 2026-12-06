@@ -1,11 +1,9 @@
-//go:build !keeper_e2e
-
 package keystore
 
 import "testing"
 
 // lv78: org_member_removal_sign signs with the account key, and its only
-// production caller is the App. A release build refuses it to a Native
+// caller is the App. Every build, keeper_e2e included, refuses it to a Native
 // Messaging frame before the handler runs, so no key is read.
 func TestOrgMemberRemovalSignIsRefusedToNativeMessaging(t *testing.T) {
 	app, _, store := newLeaseApp(t)
