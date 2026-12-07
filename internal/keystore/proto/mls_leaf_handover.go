@@ -54,8 +54,8 @@ func (h MLSLeafHandover) Validate(field string) error {
 	if err := requireRotatedAt(h.ExpiresAt, field+".expires_at"); err != nil {
 		return err
 	}
-	if h.ExpiresAt < h.IssuedAt || h.ExpiresAt-h.IssuedAt > MLSLeafHandoverMaxSeconds {
-		return newValidationError(field+".expires_at", "must be at most 7 days after issued_at")
+	if h.ExpiresAt <= h.IssuedAt || h.ExpiresAt-h.IssuedAt > MLSLeafHandoverMaxSeconds {
+		return newValidationError(field+".expires_at", "must be after issued_at and at most 7 days after it")
 	}
 	sig, err := requireBase64(h.Signature, field+".signature")
 	if err != nil {

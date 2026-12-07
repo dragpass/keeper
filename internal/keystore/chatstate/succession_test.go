@@ -70,6 +70,13 @@ func TestLeafHandover_ValidateHoldsTheWindowAndTheShape(t *testing.T) {
 			t.Errorf("%s: %v; want ErrHandoverInvalid", name, err)
 		}
 	}
+	// A zero-length window is refused by the shape check itself, not only
+	// by the signature over a changed field.
+	empty := good
+	empty.ExpiresAt = empty.IssuedAt
+	if err := empty.Validate(); !errors.Is(err, ErrHandoverInvalid) {
+		t.Errorf("a zero-length handover passed Validate: %v", err)
+	}
 	// Any change to a signed field breaks the signature.
 	moved := good
 	moved.IssuedAt++

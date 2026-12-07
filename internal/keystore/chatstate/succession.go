@@ -126,7 +126,7 @@ func (h LeafHandover) Validate() error {
 	if h.OldDeviceID == h.NewDeviceID || h.OldFingerprint == h.NewFingerprint {
 		return ErrHandoverInvalid
 	}
-	if h.IssuedAt <= 0 || h.ExpiresAt < h.IssuedAt || h.ExpiresAt-h.IssuedAt > HandoverMaxSeconds {
+	if h.IssuedAt <= 0 || h.ExpiresAt <= h.IssuedAt || h.ExpiresAt-h.IssuedAt > HandoverMaxSeconds {
 		return ErrHandoverInvalid
 	}
 	if len(h.Signature) != ed25519.SignatureSize {

@@ -31,6 +31,7 @@ func TestMLSLeafHandover_Validate(t *testing.T) {
 	for name, mutate := range map[string]func(*MLSLeafHandover){
 		"window over 7 days": func(h *MLSLeafHandover) { h.ExpiresAt = h.IssuedAt + 7*24*60*60 + 1 },
 		"expires before":     func(h *MLSLeafHandover) { h.ExpiresAt = h.IssuedAt - 1 },
+		"zero-length window": func(h *MLSLeafHandover) { h.ExpiresAt = h.IssuedAt },
 		"upper-case fp":      func(h *MLSLeafHandover) { h.NewSignatureKeyFP = strings.Repeat("B", 64) },
 		"not a uuid":         func(h *MLSLeafHandover) { h.OldDeviceID = "d1" },
 		"63-byte signature":  func(h *MLSLeafHandover) { h.Signature = base64.StdEncoding.EncodeToString(make([]byte, 63)) },
