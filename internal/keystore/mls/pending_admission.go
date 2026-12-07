@@ -45,11 +45,21 @@ func (c *Cipher) ValidatePendingCommit(commit []byte, producedEpoch uint64) erro
 	if err != nil {
 		return chatstate.ErrCommitUnauthorized
 	}
-	at := c.successionAdmissionAt()
+	at, ahead := c.successionAdmissionAt(), c.admissionAheadAt()
+	early := false
 	for _, h := range handovers {
-		if !h.ValidAt(at) {
+		if h.ValidAt(at) {
+			continue
+		}
+		if ahead == 0 || !h.ValidAt(ahead) {
 			return chatstate.ErrCommitUnauthorized
 		}
+		early = true
+	}
+	if early {
+		// Valid at the admission time this clock has not reached: nothing
+		// is applied, and the pending stays for a later confirm.
+		return chatstate.ErrAdmissionTimeAhead
 	}
 	return nil
 }

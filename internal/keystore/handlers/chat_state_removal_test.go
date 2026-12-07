@@ -126,6 +126,14 @@ func TestChatState_ALeafReplacementPendingRefusalHasItsOwnCode(t *testing.T) {
 	assertChatStateFailure(t, resp, string(errs.ErrCodeChatMLSLeafReplacementPending))
 }
 
+// A succession admitted ahead of this Keeper's clock is retryable, not an
+// unauthorized Commit (lv97 review SF1).
+func TestChatState_AnAdmissionTimeAheadHasItsOwnCode(t *testing.T) {
+	f := newChatStateFixture(t)
+	resp := chatStateFailure(f.deps, "process", fmt.Errorf("wrapped: %w", chatstate.ErrAdmissionTimeAhead))
+	assertChatStateFailure(t, resp, string(errs.ErrCodeChatMLSAdmissionTimeAhead))
+}
+
 func TestChatState_ARotationPendingRefusalHasItsOwnCode(t *testing.T) {
 	f := newChatStateFixture(t)
 	resp := chatStateFailure(f.deps, "send", fmt.Errorf("wrapped: %w", chatstate.ErrRotationPending))

@@ -64,8 +64,24 @@ func TestValidatePendingCommitRefusesAFutureAdmissionOnlyForAHandover(t *testing
 		t.Fatalf("a Commit without a handover was refused for a future admission time: %v", err)
 	}
 	withHandover := pendingHeaderLong(t, handoverEvidence(t, now.Unix()-60))
-	if err := c.ValidatePendingCommit(withHandover, 5); err != chatstate.ErrCommitUnauthorized {
-		t.Fatalf("a handover judged at a future admission time = %v; want ErrCommitUnauthorized", err)
+	// Valid at the admission time, which this clock has not reached: a
+	// retryable refusal, never an unauthorized Commit (lv97 review SF1).
+	if err := c.ValidatePendingCommit(withHandover, 5); err != chatstate.ErrAdmissionTimeAhead {
+		t.Fatalf("a handover judged at a future admission time = %v; want ErrAdmissionTimeAhead", err)
+	}
+	// Outside its window at the admission time, ahead or not: unauthorized.
+	expired := pendingHeaderLong(t, handoverEvidence(t, now.Unix()+5-chatstate.HandoverMaxSeconds))
+	if err := c.ValidatePendingCommit(expired, 5); err != chatstate.ErrCommitUnauthorized {
+		t.Fatalf("a handover expired at a future admission time = %v; want ErrCommitUnauthorized", err)
+	}
+	notYetIssued := pendingHeaderLong(t, handoverEvidence(t, now.Unix()+6))
+	if err := c.ValidatePendingCommit(notYetIssued, 5); err != chatstate.ErrCommitUnauthorized {
+		t.Fatalf("a handover issued after a future admission time = %v; want ErrCommitUnauthorized", err)
+	}
+	unclocked := &Cipher{}
+	unclocked.SetVerifiedAdmissionTime(now.Unix())
+	if err := unclocked.ValidatePendingCommit(withHandover, 5); err != chatstate.ErrCommitUnauthorized {
+		t.Fatalf("a handover without a clock = %v; want ErrCommitUnauthorized", err)
 	}
 
 	c.SetVerifiedAdmissionTime(now.Unix())

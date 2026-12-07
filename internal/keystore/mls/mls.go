@@ -191,14 +191,29 @@ func (c *Cipher) SetEvidence(e chatstate.RemovalEvidence) { c.evidence = e }
 func (c *Cipher) Evidence() chatstate.RemovalEvidence { return c.evidence }
 
 func (c *Cipher) judgedAuthority() chatstate.CommitAuthority {
-	return chatstate.CommitAuthority{Evidence: c.evidence, VerifiedAdmissionAt: c.successionAdmissionAt()}
+	return chatstate.CommitAuthority{
+		Evidence: c.evidence, VerifiedAdmissionAt: c.successionAdmissionAt(), AdmissionAheadAt: c.admissionAheadAt(),
+	}
+}
+
+// admissionAheadAt is the verified admission time when this Keeper's clock
+// has not reached it yet, 0 otherwise (also with no clock). A succession that
+// is valid at it is refused as ErrAdmissionTimeAhead, which writes nothing and
+// is judged again on a later sync, rather than as an unauthorized Commit that
+// would block the conversation on an honest committer (lv97 review SF1).
+func (c *Cipher) admissionAheadAt() int64 {
+	if c.now == nil || c.verifiedAdmissionAt <= c.now().Unix() {
+		return 0
+	}
+	return c.verifiedAdmissionAt
 }
 
 // successionAdmissionAt is the verified admission time a handover succession
 // is judged at. A time ahead of this Keeper's clock, or one with no clock to
 // compare it with, is 0, at which no handover is valid: a future admission
 // is refused where it decides a succession (lv97), and only there, so a
-// Commit without a handover is never refused for it.
+// Commit without a handover is never refused for it. admissionAheadAt
+// decides whether that refusal is retryable.
 func (c *Cipher) successionAdmissionAt() int64 {
 	if c.now == nil || c.verifiedAdmissionAt > c.now().Unix() {
 		return 0

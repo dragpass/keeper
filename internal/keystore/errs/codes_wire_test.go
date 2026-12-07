@@ -64,6 +64,7 @@ func TestErrorCodeWireValues(t *testing.T) {
 		{ErrCodeChatMLSFailed, "CHAT_MLS_FAILED"},
 		{ErrCodeChatMLSWelcomeUnusable, "CHAT_MLS_WELCOME_UNUSABLE"},
 		{ErrCodeChatMLSCommitUnauthorized, "CHAT_MLS_COMMIT_UNAUTHORIZED"},
+		{ErrCodeChatMLSAdmissionTimeAhead, "CHAT_MLS_ADMISSION_TIME_AHEAD"},
 		{ErrCodeChatMLSRoomRecreateRequired, "CHAT_MLS_ROOM_RECREATE_REQUIRED"},
 		{ErrCodeChatMLSRowRefused, "CHAT_MLS_ROW_REFUSED"},
 		{ErrCodeChatMLSSyncBlocked, "CHAT_MLS_SYNC_BLOCKED"},

@@ -6,6 +6,8 @@
 package mls
 
 import (
+	"errors"
+
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 )
 
@@ -160,6 +162,10 @@ func (s *Session) judgeCollected(shape CommitShape, auth chatstate.CommitAuthori
 		return nil, err
 	}
 	if err := judgeReceivedSuccession(shape, change, auth.VerifiedAdmissionAt); err != nil {
+		if auth.AdmissionAheadAt > 0 && errors.Is(err, chatstate.ErrCommitUnauthorized) &&
+			judgeReceivedSuccession(shape, change, auth.AdmissionAheadAt) == nil {
+			return nil, chatstate.ErrAdmissionTimeAhead
+		}
 		return nil, err
 	}
 	if err := s.approveRemovals(shape.Removed); err != nil {

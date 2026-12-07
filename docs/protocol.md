@@ -1590,6 +1590,7 @@ the server and the Extension:
 |`CHAT_MLS_ROTATION_PENDING`|A permit named an account this device's confirmed group still holds a leaf for as removed from the organization, and no Commit taking that leaf out has been applied here yet (design §6.4.1 S-1). Only encrypting a new application message is refused, and nothing was consumed. It clears on this device's confirmed state and never on a later permit. The server answers `POST /:id/messages` with the same code.|
 |`CHAT_MLS_LEAF_REPLACEMENT_PENDING`|(0.0.51) A permit named an account as taken over by a new device, and this device's confirmed group still holds a leaf of that account under another key (design M4.4). Only encrypting a new application message is refused, and nothing was consumed. It clears on this device's confirmed state — after a `replace` Commit is confirmed or applied here — and never on a later permit. Show "참여자 기기 변경 반영 중" and build or wait for the `replace` Commit.|
 |`CHAT_MLS_COMMIT_UNAUTHORIZED`|(0.0.55) A Commit this device was asked to build carries an Add or a Remove the Commit authority rules do not allow; nothing was built. A received Commit the rules refuse is not this code: it is `CHAT_MLS_ROW_REFUSED` (a sync block, not a latch).|
+|`CHAT_MLS_ADMISSION_TIME_AHEAD`|(lv97) `mls_process`, or `mls_commit_confirm` (this device's accepted Commit, or a superseding winner), met a handover succession that is valid at the Commit's signed admission time, but that time is still ahead of this Keeper's clock. Nothing was applied or written, and no sync block was recorded. Retry the same row or confirm on a later sync; it is not a refusal of the committer. A handover outside its window at the admission time is not this code.|
 |`CHAT_MLS_ROOM_RECREATE_REQUIRED`|(0.0.58) A Commit this device was asked to build is on a group whose context carries no roles, which takes no Commit (see "A group without roles takes no Commit"); nothing was built. The room must be recreated.|
 |`CHAT_MLS_ROW_REFUSED`|(0.0.55, N3) A received Commit the authority rules refuse; nothing was applied. `data` is the sync block (`epoch`, `cause`, `committer_account_id`, `committer_device_id`, `commit_sha256`). The conversation stops at that epoch until a valid Commit for it is applied; it is not latched.|
 |`CHAT_MLS_SYNC_BLOCKED`|(0.0.55, N3) A new message was refused because the conversation is stopped at a received Commit this device refused (`sync_blocked`). Nothing was consumed.|
@@ -2014,7 +2015,15 @@ digest. An `admitted_at` ahead of the Keeper's clock still verifies, but no
 handover is valid at it: a succession judged at that time (receiving a
 replacement, or confirming a local pending one) is refused, and a Commit that
 carries no handover is not refused for it, so a Keeper clock behind the
-database does not stall chat. It still requires the old leaf's
+database does not stall chat. When every handover the succession relies on is
+valid at the signed `admitted_at` itself, that refusal is retryable:
+`CHAT_MLS_ADMISSION_TIME_AHEAD`, with nothing applied or written, no sync block
+and no refusal of the committer, and the same row (or the same pending Commit)
+is judged again on a later sync, once the clock reaches `admitted_at`. A
+handover outside its window at `admitted_at` (at or past `expires_at`, before
+`issued_at`) is refused as before, as an unauthorized Commit
+(`CHAT_MLS_ROW_REFUSED` on receipt, `CHAT_MLS_COMMIT_UNAUTHORIZED` on
+confirm), whatever the Keeper's clock. It still requires the old leaf's
 signature and membership authority; a server timestamp grants neither. A
 malicious server's deliberate backdating is outside this receipt's guarantee.
 

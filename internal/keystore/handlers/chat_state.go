@@ -375,6 +375,9 @@ func chatStateFailure(d Deps, stage string, err error) proto.BaseResponse {
 	case errors.Is(err, chatstate.ErrGroupWithoutRoles):
 		code, message = errs.ErrCodeChatMLSRoomRecreateRequired,
 			"the group carries no roles and takes no commit; the room must be recreated; nothing was built"
+	case errors.Is(err, chatstate.ErrAdmissionTimeAhead):
+		code, message = errs.ErrCodeChatMLSAdmissionTimeAhead,
+			"the commit's admission time is ahead of this keeper's clock; nothing was applied; retry on a later sync"
 	case errors.Is(err, chatstate.ErrCommitUnauthorized):
 		code, message = errs.ErrCodeChatMLSCommitUnauthorized,
 			"the commit carries an add or a remove this device is not authorized to make; nothing was built"

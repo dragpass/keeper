@@ -273,16 +273,53 @@ func TestSuccession_FutureAdmissionRefusedOnlyWhileAhead(t *testing.T) {
 	ahead := mls.NewCipher(s.carolS, s.carol.verifier())
 	ahead.SetVerifiedAdmissionTime(at)
 	ahead.SetClock(func() time.Time { return time.Unix(at-1, 0) })
-	if _, err := s.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit}, ahead); err == nil {
-		t.Fatal("a succession admitted ahead of the receiver's clock was applied")
+	_, err = s.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit}, ahead)
+	// Retryable (lv97 review SF1): not a row refusal, so no sync_block names
+	// the honest committer and sends are not stopped.
+	var blocked *chatstate.SyncBlockedError
+	if !errors.Is(err, chatstate.ErrAdmissionTimeAhead) || errors.As(err, &blocked) ||
+		errors.Is(err, chatstate.ErrCommitUnauthorized) {
+		t.Fatalf("a succession admitted ahead of the receiver's clock = %v; want ErrAdmissionTimeAhead", err)
 	}
 	if after, e := s.carolS.Epoch(); e != nil || after != epoch {
 		t.Fatal("the refusal moved the receiver's epoch")
+	}
+	status, err := s.carolStore.Status(conv, noWatermark, ahead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.SyncBlock != nil || status.NeedsRekey {
+		t.Fatalf("the refusal recorded a block or a latch: %+v", status)
 	}
 	caught := mls.NewCipher(s.carolS, s.carol.verifier())
 	caught.SetVerifiedAdmissionTime(at)
 	caught.SetClock(func() time.Time { return time.Unix(at, 0) })
 	if _, err := s.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit}, caught); err != nil {
 		t.Fatalf("the succession was refused once the clock reached the admission time: %v", err)
+	}
+}
+
+// A handover outside its window at the signed admission time is an
+// unauthorized Commit even while that time is ahead of the receiver's clock:
+// waiting cannot make it valid, so it blocks as before (lv97 review SF1).
+func TestSuccession_FutureAdmissionOutsideTheWindowStaysUnauthorized(t *testing.T) {
+	for name, at := range map[string]func(chatstate.LeafHandover) int64{
+		"after expiry": func(h chatstate.LeafHandover) int64 { return h.ExpiresAt },
+		"before issue": func(h chatstate.LeafHandover) int64 { return h.IssuedAt - 1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSuccession(t)
+			h := s.signedHandover(t, s.decl)
+			commit := s.craft(t, encode(t, h))
+			admitted := at(h)
+			ahead := mls.NewCipher(s.carolS, s.carol.verifier())
+			ahead.SetVerifiedAdmissionTime(admitted)
+			ahead.SetClock(func() time.Time { return time.Unix(admitted-1, 0) })
+			_, err := s.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit}, ahead)
+			var blocked *chatstate.SyncBlockedError
+			if !errors.As(err, &blocked) || blocked.Block.Cause != chatstate.SyncBlockUnauthorizedCommit {
+				t.Fatalf("receive = %v; want an unauthorized_commit block", err)
+			}
+		})
 	}
 }
