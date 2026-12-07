@@ -36,7 +36,7 @@ func TestCommitAdmissionRejectsRosterSignatureAsReceipt(t *testing.T) {
 	}
 }
 
-func TestCommitAdmissionVerifiesExactBindingAndRefusesFutureTime(t *testing.T) {
+func TestCommitAdmissionVerifiesExactBinding(t *testing.T) {
 	f := newChatStateFixture(t)
 	commit := []byte("admitted MLS commit")
 	sum := sha256.Sum256(commit)
@@ -57,15 +57,22 @@ func TestCommitAdmissionVerifiesExactBindingAndRefusesFutureTime(t *testing.T) {
 	if !verifyCommitAttestation(f.deps, chatConvID, 3, commit, &a) {
 		t.Fatal("valid historical receipt refused")
 	}
+	// A signed time ahead of this Keeper's clock still verifies here: only
+	// a handover succession judged at it refuses it (mls.Cipher), so a
+	// Keeper clock behind the database does not stall other Commits.
+	ahead := receipt
+	ahead.AdmittedAt = f.deps.Now().Unix() + 30
+	ahead.Signature = sign(proto.MLSCommitAdmissionCanonical(chatConvID, 3, digest, ahead))
+	future := a
+	future.Admission = &ahead
+	if !verifyCommitAttestation(f.deps, chatConvID, 3, commit, &future) {
+		t.Fatal("a valid receipt with a future signed time was refused")
+	}
 	for name, change := range map[string]func(*proto.MLSCommitAdmission){
 		"time":        func(r *proto.MLSCommitAdmission) { r.AdmittedAt++ },
 		"key version": func(r *proto.MLSCommitAdmission) { r.ServerKeyVersion++ },
 		"different commit": func(r *proto.MLSCommitAdmission) {
 			r.Signature = sign(proto.MLSCommitAdmissionCanonical(chatConvID, 3, "different-digest", *r))
-		},
-		"future signed time": func(r *proto.MLSCommitAdmission) {
-			r.AdmittedAt = f.deps.Now().Unix() + 1
-			r.Signature = sign(proto.MLSCommitAdmissionCanonical(chatConvID, 3, digest, *r))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

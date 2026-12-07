@@ -45,8 +45,9 @@ func (c *Cipher) ValidatePendingCommit(commit []byte, producedEpoch uint64) erro
 	if err != nil {
 		return chatstate.ErrCommitUnauthorized
 	}
+	at := c.successionAdmissionAt()
 	for _, h := range handovers {
-		if !h.ValidAt(c.verifiedAdmissionAt) {
+		if !h.ValidAt(at) {
 			return chatstate.ErrCommitUnauthorized
 		}
 	}

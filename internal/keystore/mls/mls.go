@@ -191,7 +191,19 @@ func (c *Cipher) SetEvidence(e chatstate.RemovalEvidence) { c.evidence = e }
 func (c *Cipher) Evidence() chatstate.RemovalEvidence { return c.evidence }
 
 func (c *Cipher) judgedAuthority() chatstate.CommitAuthority {
-	return chatstate.CommitAuthority{Evidence: c.evidence, VerifiedAdmissionAt: c.verifiedAdmissionAt}
+	return chatstate.CommitAuthority{Evidence: c.evidence, VerifiedAdmissionAt: c.successionAdmissionAt()}
+}
+
+// successionAdmissionAt is the verified admission time a handover succession
+// is judged at. A time ahead of this Keeper's clock, or one with no clock to
+// compare it with, is 0, at which no handover is valid: a future admission
+// is refused where it decides a succession (lv97), and only there, so a
+// Commit without a handover is never refused for it.
+func (c *Cipher) successionAdmissionAt() int64 {
+	if c.now == nil || c.verifiedAdmissionAt > c.now().Unix() {
+		return 0
+	}
+	return c.verifiedAdmissionAt
 }
 
 // LastCommitChange is chatstate.ChangeReporter.

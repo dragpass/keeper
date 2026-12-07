@@ -257,3 +257,32 @@ func TestSuccession_AdmissionWindowWithActualMLS(t *testing.T) {
 		})
 	}
 }
+
+// A receiver whose clock is behind the signed admission time refuses the
+// succession it judges at that time (lv97 review S2), and applies it once its
+// clock reaches the admission time.
+func TestSuccession_FutureAdmissionRefusedOnlyWhileAhead(t *testing.T) {
+	s := newSuccession(t)
+	h := s.signedHandover(t, s.decl)
+	commit := s.craft(t, encode(t, h))
+	at := h.IssuedAt + 10
+	epoch, err := s.carolS.Epoch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ahead := mls.NewCipher(s.carolS, s.carol.verifier())
+	ahead.SetVerifiedAdmissionTime(at)
+	ahead.SetClock(func() time.Time { return time.Unix(at-1, 0) })
+	if _, err := s.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit}, ahead); err == nil {
+		t.Fatal("a succession admitted ahead of the receiver's clock was applied")
+	}
+	if after, e := s.carolS.Epoch(); e != nil || after != epoch {
+		t.Fatal("the refusal moved the receiver's epoch")
+	}
+	caught := mls.NewCipher(s.carolS, s.carol.verifier())
+	caught.SetVerifiedAdmissionTime(at)
+	caught.SetClock(func() time.Time { return time.Unix(at, 0) })
+	if _, err := s.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit}, caught); err != nil {
+		t.Fatalf("the succession was refused once the clock reached the admission time: %v", err)
+	}
+}

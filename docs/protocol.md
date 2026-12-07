@@ -1968,8 +1968,8 @@ one naming another old or new leaf — is refused and is blocked
 under the **same** key (a rejoin) is a re-seat and is not judged here; a
 `rejoin` whose KeyPackage carries another key than the account's leaf in the
 tree is refused at build with `CHAT_MLS_COMMIT_UNAUTHORIZED`, since every
-receiver would refuse it. **Time.** `issued_at <= expires_at <= issued_at +
-604800` (7 days, lv97); the old device signs `expires_at = issued_at + 7
+receiver would refuse it. **Time.** `issued_at < expires_at <= issued_at +
+604800` (7 days, lv97; a zero-length window is refused); the old device signs `expires_at = issued_at + 7
 days` and refuses to sign once the takeover request (600 s) expired. Every
 verifier (`mls_leaf_handover_sign`'s own check, the wire decoder, the
 succession rule and the API's approve endpoint) refuses a handover valid
@@ -2010,7 +2010,11 @@ seconds sampled from the database inside the Commit transaction and persisted
 on the row; fetching or replaying that row does not change it. The API checks
 declared pending handovers against that same time before accepting the Commit.
 Keeper verifies the receipt's signature, key version, conversation, epoch and
-digest and refuses a receipt from its future. It still requires the old leaf's
+digest. An `admitted_at` ahead of the Keeper's clock still verifies, but no
+handover is valid at it: a succession judged at that time (receiving a
+replacement, or confirming a local pending one) is refused, and a Commit that
+carries no handover is not refused for it, so a Keeper clock behind the
+database does not stall chat. It still requires the old leaf's
 signature and membership authority; a server timestamp grants neither. A
 malicious server's deliberate backdating is outside this receipt's guarantee.
 
