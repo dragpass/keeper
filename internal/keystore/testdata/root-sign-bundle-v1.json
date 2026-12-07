@@ -1,0 +1,66 @@
+{
+  "_comment": "Produced on 2026-12-07 by a real ariadne release build (main 2ff25695) and cmd/root-sign with an RSA-4096 test root key whose password-protected private key was deleted after signing. server_keys is the data of GET /api/v1/system/server-keys after v1 was activated and v2 was rotated in; requests are the server's exports, bundles the tool's output. Test material only, never a production key.",
+  "root_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAhI+QJvvAe1EXnez9uZQR\nQcR9L74tliXl+HEhx7ddFlbsU1S+xQcUYg4dwBsmhJk4lSNBXFiHmdHqcsmzEXS8\nkyas/6JcKI+8BVZZ8mD7aeRbaImnNstwhNv4dRlDqTJhnpe9WMNSizLpa6OGZZMU\nURTAKYzc+QmBUb3REXaOdue73qRpFkohp9bAxZWLGLLebEcPRStnMK0IGCRXuhKy\nK/I/6pQpKk8qg1wguKjsdYmu+M8N2oJs+3W+3vaNOCx5RAXdE4f7N3/DEVyPBfmm\npzklhiWp2anuanJ8kKD6i3vYA2VbgYIOABrgkoAQRuXoWTBCu5GpnHVbZ2/rpE/D\nmEr58tTbNnFaA2X7L33RN7uk9gIAxnPabGKKF1EN8oIuWbaevRNcOC5a4EfSTZs3\nj1kmZTco/pKjrmc1dTdUh7Q8pg4Ed3HWHBYFbixFF2tKii32MMJYUU2b4x5ewmCs\nDuUJAPU8LQByjuUcjWAsAL8BGzZ7Z8x7jmdquNShwkiOF7xWfZaFT63lI0XjmObn\nxqlSm5G9xNoPKYJ4d2OludxpDREVfgim36ae/Qp67U/apPwqFPgxJKWV7Qbw8/6V\nkS+x6enRsE0TYXIgiI9f953EyjF03+DlKMqpibo9hyXGpPwnPUU3jhrOJDqWahfq\nw89BsVeN6peCa3LGJPU1Q1UCAwEAAQ==\n-----END PUBLIC KEY-----\n",
+  "other_root_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAr1l03TNNjy7rv1iOc5tc\nZlwP6YRY6gA+IN5tSAZztj9FbqFYYrS916wHB03O2jg2Z50IrEtjROMIGd6uJIjA\nKjNGs41uXhyuJhrdVSq1ugl91LsT4l7I0yxXc2OG9+pzTTSB/dv/aA0QqDPZsGuK\nd0ouSVYTAAXpthqbevTchxv5ipc1SzlizaU3cIqkp+VYwkE9KrKBX7qNDIbKbPxG\nOYPW0MWvoUdLa9ApJ4ZEx+ypzT9j2IoV28t48oilsgmZiZv96OCSehIWJmaTq6TO\nyW0Tb1bu5TCnoq+zWq3ukhgg2Yn9o/7GeuTiYEmf88hIDOP12Hy32TNx48XYTbxG\nnCVe4PnDObzJ0BNTXtAQ8IUmjz6WMPBGctNLfPMWFNUo45N057yM2XeJDT6Z/Di+\n3G06lEGNFY3Etxbct3+NOQ8Mp6bFulp1oqYrUqQFQyxUVhq8DqyMNEyY8qiKhJnd\nV/hpj9BgRb2cAr7IZTp/BlVM3B5Lez91QgunndNVbgtF/PPVIKBKOqNcRD6+OTAS\n8wYvLCJGaYxgF/8FVEKctH0vDu4W8aelPdMlcPXFSzCua0ZcReMtumrxQl4ZP57m\n1PRtm++Bl/K2TW7hElJIEvNYdSC4opRXfm3hBfgAbtufiSpN1Hlt3J+xy/m5/DXN\neWhtNbmyOvCPapP9REJhAxkCAwEAAQ==\n-----END PUBLIC KEY-----\n",
+  "server_keys": {
+    "keys": [
+      {
+        "version": 2,
+        "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxb/q7cxx/WIxyBu7s8gz\nZZyhDC6K7riYNDPsOKSC0Q07eeTtXpwaXW+3BGETltM4ZZ9zakr4LRchZVJrUsJt\nArpzACvnyHf+jduvKHs68sSPASYKNGxRMtLRlCONtKsTnW+2AKayWjCJWyqbjdLg\nzOVZ0tEs6VJxgBNB/Iq1H+KFFq8PxcxO7oR4qYnUojhgw/KT9i1eX+2ukHU9i0x3\n4xSr3imtbdUSwu71EOMP0mSrl6gL6CRQS4IPiyN2bQkK30VFZSTx9Tn7nh9DOUBK\nmTqLSrNVF/9RsUEOSdPl0PI/o0e5DRxJ7y/KHQueEc96hLH6Fmb95KOUkgFcmIY7\nzQIDAQAB\n-----END PUBLIC KEY-----\n",
+        "issued_at": "2026-12-07T05:35:55Z",
+        "expires_at": "2027-12-07T05:35:55Z",
+        "status": "active",
+        "root_signature": "eYSTlHr4KLBqbQzPXMjlF/o63sgdOZ5R8zNr17tBqQGWrq/WdlrU6mcJZgjCXLjYE9U0gDJNHZzegXsaPWua/XKiyCc7doPVQT0d9sDjfmt2IcJvzaYJtSfOOv+Ajg3xW8/MAUWLI+B21GQnhiQqwp9KuiRCGQ9G7m4/gbvqp1PjFzisY6nnxvq4YAGlE8fBlKWi+gYht3Y+3Glx8QKkUQl3ST7IP6EJv1ZaDx0bKflbI2QlhMouHU3a4PWCsoQ/kQzW1HkEB1AGLcpXPCwhEa4CcXRjNHF5Ia74zctE1Fp7WRme2J7fBhMobPtcQ0KH/MjXrQDYiAVB33M4IVHMVTfzRsk1jaxIfA5G7DtFstNO/nTEdgEsd3RlZvdMn6pGrgVVBMOyCv95J/yInegGFC8n36LeyWuCk/W29e8xm62qie39fz6cd+GH0OFR8jyL6HotVK5Fay0d98qG2tBwuDRMYhCICifGsyP1mZvAeFFT2pX3revBDU3tg9uVU4uAXeLYhZIcOF7gXHIn7/xgpfG650bi5bliAkiTCmq3/6aNo1BdeEiIRJNUmimUVPq4Ab0Fj5j4M35bHqj1806vWooCYpTG2x29wXR8ASNs6C1RG2K2Omqd5aqqmu7Uv0JCtsmYC1/e8hbM1Ltx7Iqi2KRbzbAeM6N2lmjlvbN37PM="
+      },
+      {
+        "version": 1,
+        "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA262tJz/iKLKfA7T2dSoZ\nNovHCKuASgAElAY2X4gQmclf23IgCM2ZFcvTfvJ+faVth1qXWetzkNXhpaborT1D\n1L+CChed2ub2fHUaJ0h/QVNIRdLA+qBFoCxcmwoXcV4+AhfP3epb0+HqklvtDkmB\nC/UFOEB+xv8k6M8aH34i0pFXoV9VECk7bOInaobjtsnGksX0uV70EjOMWVmckYrl\nVx2q8RCiRtM6h04F7aAaGDX5qmVlsug0qPIDYasO5S0+Yj53SGljyk92e8zSUQA0\nv7z9wBORl5xqIdoseEiS1324y77xtfcpngfpG3JUIjjUxTsdBRSI6UCVDe+FdDLL\n4QIDAQAB\n-----END PUBLIC KEY-----\n",
+        "issued_at": "2026-12-07T05:33:43Z",
+        "expires_at": "2027-12-07T05:33:43Z",
+        "status": "deprecated",
+        "root_signature": "g6GUi3eblPNHEAJwtiNVPVNzCa9V3QzdvFiBiHCoVx6cR1UCeuR4c4mipnAuiH0Zs/csdYG3L+PYuMgRleui/mrh2De7g1Ydq9hqpZIT+xQg+V7AGcGM4O1wHlNm7KWn8L90wiU0WKlIoJAVv22iLXs7FmvT+/06a0Rs2dfnHoB5o61uf6hkj5h+aG74BjnFEUeRJsougulnjesMD/oX6pdHf2cz8XjYiPAT4Q1UVOUdvmwMWr4S/63PhsagxJ+XOtqyKx2RZI8LU60m/pyEmHZ3wh34FNXhfC2KC0+Ms4KeqCaHxaTVHUwKJbTQqQNTCF9tIdnnAPFRFzk7Nbr6nPNefECYP+2mQFWAyxOaB5wYYJC0zjGCra1BaPJkwfi2N3v4WrDuz73rl7ywYc2x/nAB4tHj+lPK66AIojxLGoPbP394sArPmOTWFyP+oSeaHiXDtBXDbxYU8FVYcwU+BidI2vz7v9NlH/ml9TcbKxLxgrkZXiOd+ZhYtmrGZ1WaFUeLr97uaz5NKue0Eu5l9y5wu7sdXyMGae/lrrjK+ZrsUFa2E5gpyHMQR6q+fylaK9Ivs6pSe6GhKPMr8DZYFnsF0RO5BHP+hlNL6X+Vs6d0//GGz0t6zDQTw6wMiohdRZNRcygKp7yj6iSmsv+BQbrxl70w8fYY5ofaUdSYM1I="
+      }
+    ],
+    "root_public_key_fingerprint": "sha256:e22a193734df06260e5d6d7b9efed9901a998566b1be2a3522ea7333045d0671"
+  },
+  "signing_requests": [
+    {
+      "format": "dragpass-server-key-signing-request-v1",
+      "version": 1,
+      "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA262tJz/iKLKfA7T2dSoZ\nNovHCKuASgAElAY2X4gQmclf23IgCM2ZFcvTfvJ+faVth1qXWetzkNXhpaborT1D\n1L+CChed2ub2fHUaJ0h/QVNIRdLA+qBFoCxcmwoXcV4+AhfP3epb0+HqklvtDkmB\nC/UFOEB+xv8k6M8aH34i0pFXoV9VECk7bOInaobjtsnGksX0uV70EjOMWVmckYrl\nVx2q8RCiRtM6h04F7aAaGDX5qmVlsug0qPIDYasO5S0+Yj53SGljyk92e8zSUQA0\nv7z9wBORl5xqIdoseEiS1324y77xtfcpngfpG3JUIjjUxTsdBRSI6UCVDe+FdDLL\n4QIDAQAB\n-----END PUBLIC KEY-----\n",
+      "issued_at_unix": 1796621623,
+      "expires_at_unix": 1828157623,
+      "payload_base64": "djF8MXwtLS0tLUJFR0lOIFBVQkxJQyBLRVktLS0tLQpNSUlCSWpBTkJna3Foa2lHOXcwQkFRRUZBQU9DQVE4QU1JSUJDZ0tDQVFFQTI2MnRKei9pS0xLZkE3VDJkU29aCk5vdkhDS3VBU2dBRWxBWTJYNGdRbWNsZjIzSWdDTTJaRmN2VGZ2SitmYVZ0aDFxWFdldHprTlhocGFib3JUMUQKMUwrQ0NoZWQydWIyZkhVYUowaC9RVk5JUmRMQStxQkZvQ3hjbXdvWGNWNCtBaGZQM2VwYjArSHFrbHZ0RGttQgpDL1VGT0VCK3h2OGs2TThhSDM0aTBwRlhvVjlWRUNrN2JPSW5hb2JqdHNuR2tzWDB1VjcwRWpPTVdWbWNrWXJsClZ4MnE4UkNpUnRNNmgwNEY3YUFhR0RYNXFtVmxzdWcwcVBJRFlhc081UzArWWo1M1NHbGp5azkyZTh6U1VRQTAKdjd6OXdCT1JsNXhxSWRvc2VFaVMxMzI0eTc3eHRmY3BuZ2ZwRzNKVUlqalV4VHNkQlJTSTZVQ1ZEZStGZERMTAo0UUlEQVFBQgotLS0tLUVORCBQVUJMSUMgS0VZLS0tLS0KfDE3OTY2MjE2MjN8MTgyODE1NzYyMw==",
+      "payload_sha256": "f2f2973246f60828ebcccfd625323f66e87c33853fe1c08f4f229cff7a314e51",
+      "root_public_key_fingerprint": "sha256:e22a193734df06260e5d6d7b9efed9901a998566b1be2a3522ea7333045d0671"
+    },
+    {
+      "format": "dragpass-server-key-signing-request-v1",
+      "version": 2,
+      "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxb/q7cxx/WIxyBu7s8gz\nZZyhDC6K7riYNDPsOKSC0Q07eeTtXpwaXW+3BGETltM4ZZ9zakr4LRchZVJrUsJt\nArpzACvnyHf+jduvKHs68sSPASYKNGxRMtLRlCONtKsTnW+2AKayWjCJWyqbjdLg\nzOVZ0tEs6VJxgBNB/Iq1H+KFFq8PxcxO7oR4qYnUojhgw/KT9i1eX+2ukHU9i0x3\n4xSr3imtbdUSwu71EOMP0mSrl6gL6CRQS4IPiyN2bQkK30VFZSTx9Tn7nh9DOUBK\nmTqLSrNVF/9RsUEOSdPl0PI/o0e5DRxJ7y/KHQueEc96hLH6Fmb95KOUkgFcmIY7\nzQIDAQAB\n-----END PUBLIC KEY-----\n",
+      "issued_at_unix": 1796621755,
+      "expires_at_unix": 1828157755,
+      "payload_base64": "djF8MnwtLS0tLUJFR0lOIFBVQkxJQyBLRVktLS0tLQpNSUlCSWpBTkJna3Foa2lHOXcwQkFRRUZBQU9DQVE4QU1JSUJDZ0tDQVFFQXhiL3E3Y3h4L1dJeHlCdTdzOGd6ClpaeWhEQzZLN3JpWU5EUHNPS1NDMFEwN2VlVHRYcHdhWFcrM0JHRVRsdE00Wlo5emFrcjRMUmNoWlZKclVzSnQKQXJwekFDdm55SGYramR1dktIczY4c1NQQVNZS05HeFJNdExSbENPTnRLc1RuVysyQUtheVdqQ0pXeXFiamRMZwp6T1ZaMHRFczZWSnhnQk5CL0lxMUgrS0ZGcThQeGN4TzdvUjRxWW5Vb2poZ3cvS1Q5aTFlWCsydWtIVTlpMHgzCjR4U3IzaW10YmRVU3d1NzFFT01QMG1Tcmw2Z0w2Q1JRUzRJUGl5TjJiUWtLMzBWRlpTVHg5VG43bmg5RE9VQksKbVRxTFNyTlZGLzlSc1VFT1NkUGwwUEkvbzBlNURSeEo3eS9LSFF1ZUVjOTZoTEg2Rm1iOTVLT1VrZ0ZjbUlZNwp6UUlEQVFBQgotLS0tLUVORCBQVUJMSUMgS0VZLS0tLS0KfDE3OTY2MjE3NTV8MTgyODE1Nzc1NQ==",
+      "payload_sha256": "3f0523b8a9381c81815f156ad1ef115888bc3d1f6b06a834b74fad62e70a2187",
+      "root_public_key_fingerprint": "sha256:e22a193734df06260e5d6d7b9efed9901a998566b1be2a3522ea7333045d0671"
+    }
+  ],
+  "bundles": [
+    {
+      "format": "dragpass-server-key-root-signature-v1",
+      "version": 1,
+      "payload_sha256": "f2f2973246f60828ebcccfd625323f66e87c33853fe1c08f4f229cff7a314e51",
+      "root_public_key_fingerprint": "sha256:e22a193734df06260e5d6d7b9efed9901a998566b1be2a3522ea7333045d0671",
+      "root_signature": "g6GUi3eblPNHEAJwtiNVPVNzCa9V3QzdvFiBiHCoVx6cR1UCeuR4c4mipnAuiH0Zs/csdYG3L+PYuMgRleui/mrh2De7g1Ydq9hqpZIT+xQg+V7AGcGM4O1wHlNm7KWn8L90wiU0WKlIoJAVv22iLXs7FmvT+/06a0Rs2dfnHoB5o61uf6hkj5h+aG74BjnFEUeRJsougulnjesMD/oX6pdHf2cz8XjYiPAT4Q1UVOUdvmwMWr4S/63PhsagxJ+XOtqyKx2RZI8LU60m/pyEmHZ3wh34FNXhfC2KC0+Ms4KeqCaHxaTVHUwKJbTQqQNTCF9tIdnnAPFRFzk7Nbr6nPNefECYP+2mQFWAyxOaB5wYYJC0zjGCra1BaPJkwfi2N3v4WrDuz73rl7ywYc2x/nAB4tHj+lPK66AIojxLGoPbP394sArPmOTWFyP+oSeaHiXDtBXDbxYU8FVYcwU+BidI2vz7v9NlH/ml9TcbKxLxgrkZXiOd+ZhYtmrGZ1WaFUeLr97uaz5NKue0Eu5l9y5wu7sdXyMGae/lrrjK+ZrsUFa2E5gpyHMQR6q+fylaK9Ivs6pSe6GhKPMr8DZYFnsF0RO5BHP+hlNL6X+Vs6d0//GGz0t6zDQTw6wMiohdRZNRcygKp7yj6iSmsv+BQbrxl70w8fYY5ofaUdSYM1I=",
+      "signed_at": "2026-12-07T14:34:11+09:00"
+    },
+    {
+      "format": "dragpass-server-key-root-signature-v1",
+      "version": 2,
+      "payload_sha256": "3f0523b8a9381c81815f156ad1ef115888bc3d1f6b06a834b74fad62e70a2187",
+      "root_public_key_fingerprint": "sha256:e22a193734df06260e5d6d7b9efed9901a998566b1be2a3522ea7333045d0671",
+      "root_signature": "eYSTlHr4KLBqbQzPXMjlF/o63sgdOZ5R8zNr17tBqQGWrq/WdlrU6mcJZgjCXLjYE9U0gDJNHZzegXsaPWua/XKiyCc7doPVQT0d9sDjfmt2IcJvzaYJtSfOOv+Ajg3xW8/MAUWLI+B21GQnhiQqwp9KuiRCGQ9G7m4/gbvqp1PjFzisY6nnxvq4YAGlE8fBlKWi+gYht3Y+3Glx8QKkUQl3ST7IP6EJv1ZaDx0bKflbI2QlhMouHU3a4PWCsoQ/kQzW1HkEB1AGLcpXPCwhEa4CcXRjNHF5Ia74zctE1Fp7WRme2J7fBhMobPtcQ0KH/MjXrQDYiAVB33M4IVHMVTfzRsk1jaxIfA5G7DtFstNO/nTEdgEsd3RlZvdMn6pGrgVVBMOyCv95J/yInegGFC8n36LeyWuCk/W29e8xm62qie39fz6cd+GH0OFR8jyL6HotVK5Fay0d98qG2tBwuDRMYhCICifGsyP1mZvAeFFT2pX3revBDU3tg9uVU4uAXeLYhZIcOF7gXHIn7/xgpfG650bi5bliAkiTCmq3/6aNo1BdeEiIRJNUmimUVPq4Ab0Fj5j4M35bHqj1806vWooCYpTG2x29wXR8ASNs6C1RG2K2Omqd5aqqmu7Uv0JCtsmYC1/e8hbM1Ltx7Iqi2KRbzbAeM6N2lmjlvbN37PM=",
+      "signed_at": "2026-12-07T14:35:56+09:00"
+    }
+  ]
+}
