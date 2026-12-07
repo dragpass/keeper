@@ -61,7 +61,7 @@ func (k *keeper) handoverFor(decl proto.MLSLeafDeclaration) proto.MLSLeafHandove
 	k.t.Helper()
 	return k.must(proto.ActionMLSLeafHandoverSign, proto.MLSLeafHandoverSignRequest{
 		AccountID: k.id, OldSignatureKeyFingerprint: k.activeLeafFP(), NewDeclaration: decl,
-		ExpiresAt: time.Now().Unix() + proto.MLSLeafHandoverMaxSeconds,
+		ExpiresAt: time.Now().Unix() + proto.MLSTakeoverRequestWindowSeconds,
 	}).Data.(proto.MLSLeafHandoverSignResponseData).Handover
 }
 
@@ -102,7 +102,7 @@ func TestMLSHandover_AnApprovedTakeoverIsBuiltAppliedAndJoined(t *testing.T) {
 	r.alice.replacing = listed
 	h := r.bob.handoverFor(decl)
 	if h.OldDeviceID != e2eDevice || h.NewDeviceID != e2eDevice2 || h.NewSignatureKeyFP != decl.SignatureKeyFingerprint ||
-		h.ExpiresAt-h.IssuedAt > proto.MLSLeafHandoverMaxSeconds {
+		h.ExpiresAt-h.IssuedAt != proto.MLSLeafHandoverMaxSeconds {
 		t.Fatalf("handover = %+v", h)
 	}
 
@@ -155,7 +155,7 @@ func TestMLSHandover_TheOldDeviceRefusesWhatItCannotVouchFor(t *testing.T) {
 	}
 
 	expect("closed window", sign(decl, now-1))
-	expect("window too far out", sign(decl, now+proto.MLSLeafHandoverMaxSeconds+3600))
+	expect("window too far out", sign(decl, now+proto.MLSTakeoverRequestWindowSeconds+3600))
 
 	// A server that swaps in Mallory's device under Bob's name: the
 	// declaration is signed by another account key.

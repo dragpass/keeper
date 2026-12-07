@@ -88,3 +88,43 @@ func TestHandleMLSLeafHandoverSign_SignsOnlyWithTheNamedActiveLeaf(t *testing.T)
 		t.Fatalf("a handover naming a leaf that is no longer active: %+v", resp)
 	}
 }
+
+// lv97 (user, 2026-12-07): the request keeps its 600 s window, which bounds
+// when this device approves, while the handover it signs is valid for 7 days
+// after issued_at, so a replacement admitted while a peer was offline still
+// verifies. The signed expires_at is the one the server stores and compares
+// at admission and every receiving Keeper compares.
+func TestHandleMLSLeafHandoverSign_SignsASevenDayHandoverInsideTheRequestWindow(t *testing.T) {
+	deps, _, store := newTestDeps(t)
+	_, accountKey := seedActiveKeypairForRotateTest(t, store)
+	named := seedHandoverActiveLeaf(t, store)
+	req := handoverSignRequest(t, accountKey, named)
+
+	resp := HandleMLSLeafHandoverSign(deps, req)
+	data, ok := resp.Data.(proto.MLSLeafHandoverSignResponseData)
+	if !resp.Success || !ok {
+		t.Fatalf("handover sign: %+v", resp)
+	}
+	h := data.Handover
+	if h.IssuedAt != deps.Now().Unix() && h.IssuedAt != deps.Now().Unix()-1 {
+		t.Fatalf("issued_at = %d, want now", h.IssuedAt)
+	}
+	if h.ExpiresAt != h.IssuedAt+7*24*60*60 {
+		t.Fatalf("expires_at = issued_at + %d, want issued_at + 7 days (request expiry %d)", h.ExpiresAt-h.IssuedAt, req.ExpiresAt)
+	}
+	if err := h.Validate("handover"); err != nil {
+		t.Fatalf("the signed handover is not valid on the wire: %v", err)
+	}
+
+	// The request window still bounds the approval itself.
+	for name, expiresAt := range map[string]int64{
+		"request expired":        deps.Now().Unix(),
+		"request beyond 600+60s": deps.Now().Unix() + 600 + 60 + 1,
+	} {
+		late := req
+		late.ExpiresAt = expiresAt
+		if resp := HandleMLSLeafHandoverSign(deps, late); resp.Success || resp.ErrorCode != string(errs.ErrCodeChatMLSHandoverInvalid) {
+			t.Fatalf("%s: %+v", name, resp)
+		}
+	}
+}

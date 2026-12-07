@@ -35,9 +35,9 @@
 //
 // # Time
 //
-// A handover is valid for at most HandoverMaxSeconds between issued_at and
-// expires_at, and the old device refuses to sign one for a request that has
-// expired. Construction checks the current time. Application checks the
+// A handover is valid for at most HandoverMaxSeconds (7 days) between
+// issued_at and expires_at; the old device signs expires_at = issued_at + 7
+// days and refuses to sign one for a request that has expired. Construction checks the current time. Application checks the
 // verified admission time for the exact Commit, so an offline member may
 // apply timely admitted history without permitting a fresh late replacement.
 
@@ -66,8 +66,12 @@ const (
 	LeafHandoverDomain  = "dragpass.mls.leaf.handover"
 	LeafHandoverVersion = 1
 
-	// HandoverMaxSeconds is the request window design Q1 fixed: ten minutes.
-	HandoverMaxSeconds = 600
+	// HandoverMaxSeconds is the longest a handover is valid after its
+	// issued_at: 7 days (lv97, user decision 2026-12-07). The takeover
+	// request keeps its ten-minute window, which bounds when the old device
+	// signs; the handover itself lets a peer that comes online late still
+	// complete a replacement the server admitted in time.
+	HandoverMaxSeconds = 7 * 24 * 60 * 60
 )
 
 // LeafHandover is the old leaf's approval of one succession.

@@ -14,8 +14,9 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
-// handoverSignClockSkewSeconds is how far past the full window a relayed
-// expires_at may lie before it reads as a request issued in the future.
+// handoverSignClockSkewSeconds is how far past the full request window a
+// relayed expires_at may lie before it reads as a request issued in the
+// future.
 const handoverSignClockSkewSeconds = 60
 
 // HandleMLSLeafHandoverSign signs this device's approval of new_declaration
@@ -33,6 +34,9 @@ const handoverSignClockSkewSeconds = 60
 //   - the declaration has not ended, and the request window has not closed:
 //     now < expires_at <= now + 600 + skew.
 //
+// The handover it signs is valid for 7 days: issued_at is now and its
+// expires_at is issued_at + 7 days, not the request's expires_at (lv97).
+//
 // The app calls this only once a person on this device has approved the
 // request it shows, with the comparison code both devices display. That
 // person is the approval policy 1 asks for; this action is the proof of it.
@@ -45,7 +49,7 @@ func HandleMLSLeafHandoverSign(d Deps, req proto.MLSLeafHandoverSignRequest) pro
 		return errs.CodeResponse(errs.ErrCodeChatMLSHandoverInvalid, message)
 	}
 	now := d.Now().Unix()
-	if req.ExpiresAt <= now || req.ExpiresAt > now+proto.MLSLeafHandoverMaxSeconds+handoverSignClockSkewSeconds {
+	if req.ExpiresAt <= now || req.ExpiresAt > now+proto.MLSTakeoverRequestWindowSeconds+handoverSignClockSkewSeconds {
 		return refuse("the takeover request's window has closed or is not a window this device would approve")
 	}
 	decl := req.NewDeclaration
@@ -89,7 +93,7 @@ func HandleMLSLeafHandoverSign(d Deps, req proto.MLSLeafHandoverSignRequest) pro
 			resp = refuse("the active leaf is not the one the request names")
 			return nil
 		}
-		resp = signHandover(active, decl, now, req.ExpiresAt)
+		resp = signHandover(active, decl, now, now+chatstate.HandoverMaxSeconds)
 		return nil
 	})
 	if lockErr != nil {

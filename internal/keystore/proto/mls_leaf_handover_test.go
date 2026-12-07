@@ -23,14 +23,19 @@ func TestMLSLeafHandover_Validate(t *testing.T) {
 	if err := validHandover().Validate("h"); err != nil {
 		t.Fatalf("valid handover = %v", err)
 	}
+	week := validHandover()
+	week.ExpiresAt = week.IssuedAt + 7*24*60*60
+	if err := week.Validate("h"); err != nil {
+		t.Fatalf("a 7-day handover = %v", err)
+	}
 	for name, mutate := range map[string]func(*MLSLeafHandover){
-		"window over 600 s": func(h *MLSLeafHandover) { h.ExpiresAt = h.IssuedAt + 601 },
-		"expires before":    func(h *MLSLeafHandover) { h.ExpiresAt = h.IssuedAt - 1 },
-		"upper-case fp":     func(h *MLSLeafHandover) { h.NewSignatureKeyFP = strings.Repeat("B", 64) },
-		"not a uuid":        func(h *MLSLeafHandover) { h.OldDeviceID = "d1" },
-		"63-byte signature": func(h *MLSLeafHandover) { h.Signature = base64.StdEncoding.EncodeToString(make([]byte, 63)) },
-		"signature not b64": func(h *MLSLeafHandover) { h.Signature = "!!" },
-		"issued_at zero":    func(h *MLSLeafHandover) { h.IssuedAt = 0 },
+		"window over 7 days": func(h *MLSLeafHandover) { h.ExpiresAt = h.IssuedAt + 7*24*60*60 + 1 },
+		"expires before":     func(h *MLSLeafHandover) { h.ExpiresAt = h.IssuedAt - 1 },
+		"upper-case fp":      func(h *MLSLeafHandover) { h.NewSignatureKeyFP = strings.Repeat("B", 64) },
+		"not a uuid":         func(h *MLSLeafHandover) { h.OldDeviceID = "d1" },
+		"63-byte signature":  func(h *MLSLeafHandover) { h.Signature = base64.StdEncoding.EncodeToString(make([]byte, 63)) },
+		"signature not b64":  func(h *MLSLeafHandover) { h.Signature = "!!" },
+		"issued_at zero":     func(h *MLSLeafHandover) { h.IssuedAt = 0 },
 	} {
 		h := validHandover()
 		mutate(&h)
