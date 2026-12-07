@@ -56,19 +56,26 @@ func TestLeafHandover_ValidateHoldsTheWindowAndTheShape(t *testing.T) {
 		t.Fatalf("a good handover = %v", err)
 	}
 	for name, mutate := range map[string]func(*LeafHandover){
-		"window longer than ten minutes": func(h *LeafHandover) { h.ExpiresAt = h.IssuedAt + HandoverMaxSeconds + 1 },
-		"expires before issued":          func(h *LeafHandover) { h.ExpiresAt = h.IssuedAt - 1 },
-		"same device":                    func(h *LeafHandover) { h.NewDeviceID = h.OldDeviceID },
-		"same key":                       func(h *LeafHandover) { h.NewFingerprint = h.OldFingerprint },
-		"upper-case fingerprint":         func(h *LeafHandover) { h.NewFingerprint = strings.ToUpper(h.NewFingerprint) },
-		"short signature":                func(h *LeafHandover) { h.Signature = h.Signature[:10] },
-		"nil account":                    func(h *LeafHandover) { h.AccountID = "00000000-0000-0000-0000-000000000000" },
+		"window longer than 7 days": func(h *LeafHandover) { h.ExpiresAt = h.IssuedAt + HandoverMaxSeconds + 1 },
+		"expires before issued":     func(h *LeafHandover) { h.ExpiresAt = h.IssuedAt - 1 },
+		"same device":               func(h *LeafHandover) { h.NewDeviceID = h.OldDeviceID },
+		"same key":                  func(h *LeafHandover) { h.NewFingerprint = h.OldFingerprint },
+		"upper-case fingerprint":    func(h *LeafHandover) { h.NewFingerprint = strings.ToUpper(h.NewFingerprint) },
+		"short signature":           func(h *LeafHandover) { h.Signature = h.Signature[:10] },
+		"nil account":               func(h *LeafHandover) { h.AccountID = "00000000-0000-0000-0000-000000000000" },
 	} {
 		h := good
 		mutate(&h)
 		if err := h.VerifyUnder(oldPub); !errors.Is(err, ErrHandoverInvalid) {
 			t.Errorf("%s: %v; want ErrHandoverInvalid", name, err)
 		}
+	}
+	// A zero-length window is refused by the shape check itself, not only
+	// by the signature over a changed field.
+	empty := good
+	empty.ExpiresAt = empty.IssuedAt
+	if err := empty.Validate(); !errors.Is(err, ErrHandoverInvalid) {
+		t.Errorf("a zero-length handover passed Validate: %v", err)
 	}
 	// Any change to a signed field breaks the signature.
 	moved := good
@@ -137,6 +144,7 @@ func TestJudgeSuccession_OnlyTheOldLeafsApprovalHandsOverTheSeat(t *testing.T) {
 	refused("no handover", base)
 	with := base
 	with.Handovers = []LeafHandover{signed(oldPub, oldPriv, newPub)}
+	with.HandoverTime = with.Handovers[0].IssuedAt
 	if err := JudgeSuccession(with); err != nil {
 		t.Fatalf("an approved succession = %v", err)
 	}
@@ -249,5 +257,86 @@ func TestJudgeSuccession_InARoomOnlyTheOwnerOrAnAdminSeatsARecoveredIdentity(t *
 				t.Errorf("%s: %v; want ErrCommitUnauthorized", tc.name, err)
 			}
 		}
+	}
+}
+
+func TestJudgeSuccessionRejectsHandoverWithoutTimelyAdmission(t *testing.T) {
+	oldPub, oldPriv := leafKey(t)
+	newPub, _ := leafKey(t)
+	h := signed(oldPub, oldPriv, newPub)
+	c := SuccessionChange{CommitterAccountID: succOther,
+		Removed:   []SuccessionLeaf{succLeaf(succAccount, succOldDev, oldPub, "k1")},
+		Added:     []SuccessionLeaf{succLeaf(succAccount, succNewDev, newPub, "k1")},
+		Handovers: []LeafHandover{h},
+	}
+	if err := JudgeSuccession(c); !errors.Is(err, ErrCommitUnauthorized) {
+		t.Fatalf("handover without verified admission was accepted: %v", err)
+	}
+}
+
+func TestJudgeSuccessionAdmissionWindow(t *testing.T) {
+	oldPub, oldPriv := leafKey(t)
+	newPub, _ := leafKey(t)
+	h := signed(oldPub, oldPriv, newPub)
+	c := SuccessionChange{CommitterAccountID: succOther,
+		Removed: []SuccessionLeaf{succLeaf(succAccount, succOldDev, oldPub, "k1")},
+		Added:   []SuccessionLeaf{succLeaf(succAccount, succNewDev, newPub, "k1")}, Handovers: []LeafHandover{h}}
+	for _, tc := range []struct {
+		at    int64
+		allow bool
+	}{{0, false}, {h.IssuedAt - 1, false}, {h.IssuedAt, true}, {h.ExpiresAt - 1, true}, {h.ExpiresAt, false}, {h.ExpiresAt + 1, false}} {
+		c.HandoverTime = tc.at
+		if err := JudgeSuccession(c); (err == nil) != tc.allow {
+			t.Fatalf("time %d allowed=%v: %v", tc.at, tc.allow, err)
+		}
+	}
+}
+
+// lv97 (user, 2026-12-07): a handover is valid for up to 7 days after its
+// issued_at. A replacement admitted six days after the approval succeeds; one
+// admitted at the signed expiry, and a handover signed for longer than 7
+// days, are refused.
+func TestJudgeSuccessionAcceptsASevenDayHandoverAndNoLonger(t *testing.T) {
+	oldPub, oldPriv := leafKey(t)
+	newPub, _ := leafKey(t)
+	const week = 7 * 24 * 60 * 60
+	sign := func(lifetime int64) LeafHandover {
+		h := LeafHandover{
+			AccountID: succAccount, OldDeviceID: succOldDev, OldFingerprint: leafKeyFingerprint(oldPub),
+			NewDeviceID: succNewDev, NewFingerprint: leafKeyFingerprint(newPub),
+			IssuedAt: 1758240000, ExpiresAt: 1758240000 + lifetime,
+		}
+		h.Signature = ed25519.Sign(oldPriv, []byte(LeafHandoverCanonical(h)))
+		return h
+	}
+	change := func(h LeafHandover, at int64) SuccessionChange {
+		return SuccessionChange{CommitterAccountID: succOther,
+			Removed:   []SuccessionLeaf{succLeaf(succAccount, succOldDev, oldPub, "k1")},
+			Added:     []SuccessionLeaf{succLeaf(succAccount, succNewDev, newPub, "k1")},
+			Handovers: []LeafHandover{h}, HandoverTime: at}
+	}
+	week7 := sign(week)
+	if err := week7.VerifyUnder(oldPub); err != nil {
+		t.Fatalf("a 7-day handover = %v", err)
+	}
+	if err := JudgeSuccession(change(week7, week7.IssuedAt+6*24*60*60)); err != nil {
+		t.Fatalf("admitted six days after the approval: %v", err)
+	}
+	if err := JudgeSuccession(change(week7, week7.ExpiresAt)); !errors.Is(err, ErrCommitUnauthorized) {
+		t.Fatalf("admitted at the signed expiry: %v", err)
+	}
+	longer := sign(week + 1)
+	if err := longer.VerifyUnder(oldPub); !errors.Is(err, ErrHandoverInvalid) {
+		t.Fatalf("a handover longer than 7 days verified: %v", err)
+	}
+	if err := JudgeSuccession(change(longer, longer.IssuedAt+60)); !errors.Is(err, ErrCommitUnauthorized) {
+		t.Fatalf("a handover longer than 7 days seated the new leaf: %v", err)
+	}
+	wire := longer.Wire()
+	if err := wire.Validate("handover"); err == nil {
+		t.Fatal("the wire decoder accepted a handover longer than 7 days")
+	}
+	if err := week7.Wire().Validate("handover"); err != nil {
+		t.Fatalf("the wire decoder refused a 7-day handover: %v", err)
 	}
 }

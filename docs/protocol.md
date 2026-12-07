@@ -754,7 +754,7 @@ pool with the rest of the chat state; so does `chat_state_purge` (below).
 |`mls_leaf_promote`|`acceptance_token`, `server_signature`, `server_key_version?`|`{ promoted, signature_key_fingerprint }`|Make the pending entry active. The server signature over `acceptance_token` must verify, and the token must parse strictly as the acceptance above — seven fields, that domain, version `1`, canonical decimals, a valid window — else `validation_error`. It must then name **exactly** the pending entry: account, device, fingerprint, `not_before`, `not_after`. Pending is copied over active in one keyring write and the pending slot is emptied; `promoted: true`. **Before that write** (0.0.50), every KeyPackage pool entry not minted under the promoted leaf is deleted: the previous leaf's entries, and any entry a Keeper before 0.0.50 wrote without recording its leaf, which is treated as belonging to no leaf. The server stops serving the previous leaf's unconsumed KeyPackages once the new declaration supersedes it, so both sides drop them together; a Welcome already on its way to one of them fails with `CHAT_MLS_WELCOME_UNUSABLE`. The pool goes first and the keyring second, under the same lock: if the pool write fails the call is `storage_failure` with pending still pending and the active slot untouched, and a retry of the same acceptance runs the whole promote again. A crash between the two leaves the old leaf active with its entries already gone, which the server agrees with; the other order could leave the new leaf active beside the old leaf's entries. An account with no chat state seal key has no pool, and none is created. A token naming the **current active** entry is a duplicate promote (a retry after a lost response) and succeeds with `promoted: false` and no write, even while a newer rotation is pending. Anything else is `validation_error` and changes nothing. Not on the MCP surface.|
 |`mls_leaf_abort`|`account_id`, `binding_generation`, `pending_signature_key_fingerprint`|`{ aborted }`|App only, behind the chat runtime lease and the chat login generation like every gated action. Discard the pending entry the caller names, for the sign-in it names: `account_id` and `binding_generation` as `mls_leaf_status` reported them, and the pending entry's fingerprint as it reported it. Under the leaf lock, which is also the lock the account binding is written under, the Keeper deletes the pending entry and its staged Key Transparency event only when the account binding is present, not signed out, for `account_id`, at `binding_generation`, this device has an id, and the pending entry belongs to that account and this device and holds the key `pending_signature_key_fingerprint` names. Otherwise nothing is deleted: a binding that is signed out, for another account or at another generation is `CHAT_MLS_LEAF_BINDING_STALE` (a stale App after a sign-out or another sign-in); no pending entry, or one holding another key or of another account or device, is `CHAT_MLS_LEAF_PENDING_CHANGED` (it was promoted, replaced, aborted already, or a newer declare took its place since the caller read the status). A malformed request is `validation_error`. Success is always `aborted: true`. The active entry is never touched. No online decision: the API defines no authority for it; the binding above is local. Not on the MCP surface.|
 |`mls_leaf_status`|`account_id`|`{ account_id, binding_generation, has_active, active_signature_key_fingerprint, active_not_after, has_pending, pending_signature_key_fingerprint, pending_not_before, pending_not_after }`|App only (a Native Messaging frame is refused); on `/v1/chat/mls_leaf_status` the chat login generation header must be current. Which entries exist, by fingerprint and window; no key, no declaration. Answered only while the account binding is present, not signed out and for `account_id`, on a device with an id; otherwise `CHAT_MLS_LEAF_BINDING_STALE` with no data. A record of another account or device is not reported. `account_id` and `binding_generation` name the sign-in the answer is for; an abort decided on it carries them back. `has_active` is false for a 0.0.43/0.0.44 record. The pending window is what tells the caller the server will no longer take a retry. Not on the MCP surface.|
-|`mls_leaf_handover_sign`|`account_id`, `old_signature_key_fingerprint`, `new_declaration` (a declaration as `mls_leaf_declare` returns it), `expires_at`|`{ handover: { account_id, old_device_id, old_signature_key_fingerprint, new_device_id, new_signature_key_fingerprint, issued_at, expires_at, signature } }`|App only (a Native Messaging frame is refused). (0.0.55, design Q1) **The old device's approval of a takeover.** This device holds the seat — its active leaf is the one every group tree holds for the account — and a person on it approved the takeover request the app shows. Before signing the Keeper checks, against what it holds: a usable active leaf for `account_id` (`not_found` otherwise), which is the leaf `old_signature_key_fingerprint` names (checked under the leaf lock the signing key is read under, so a leaf replaced since the request was prepared signs nothing); `new_declaration` is a `rotate` for `account_id`, for **another** device, not yet ended, whose signature verifies under **this device's** account public key; and `now < expires_at <= now + 600 + 60`. Any of those failing is `CHAT_MLS_HANDOVER_INVALID` and signs nothing. `issued_at` is now. The signature is Ed25519 with the active leaf's key over `dragpass.mls.leaf.handover\|1\|<account_id>\|<old_device_id>\|<old_signature_key_fingerprint>\|<new_device_id>\|<new_signature_key_fingerprint>\|<issued_at>\|<expires_at>` (nine items, no trailing newline), standard Base64. Not gated by a server challenge: without a declaration this account's key signed there is nothing to approve, and a server can only relay one. Not on the MCP surface.|
+|`mls_leaf_handover_sign`|`account_id`, `old_signature_key_fingerprint`, `new_declaration` (a declaration as `mls_leaf_declare` returns it), `expires_at`|`{ handover: { account_id, old_device_id, old_signature_key_fingerprint, new_device_id, new_signature_key_fingerprint, issued_at, expires_at, signature } }`|App only (a Native Messaging frame is refused). (0.0.55, design Q1) **The old device's approval of a takeover.** This device holds the seat — its active leaf is the one every group tree holds for the account — and a person on it approved the takeover request the app shows. Before signing the Keeper checks, against what it holds: a usable active leaf for `account_id` (`not_found` otherwise), which is the leaf `old_signature_key_fingerprint` names (checked under the leaf lock the signing key is read under, so a leaf replaced since the request was prepared signs nothing); `new_declaration` is a `rotate` for `account_id`, for **another** device, not yet ended, whose signature verifies under **this device's** account public key; and `now < expires_at <= now + 600 + 60`, where `expires_at` is the takeover request's own expiry. Any of those failing is `CHAT_MLS_HANDOVER_INVALID` and signs nothing. `issued_at` is now, and the handover's `expires_at` is `issued_at + 604800` (7 days, lv97), not the request's `expires_at`: the request window bounds when this device approves, the handover's window bounds when a replacement may be admitted. The signature is Ed25519 with the active leaf's key over `dragpass.mls.leaf.handover\|1\|<account_id>\|<old_device_id>\|<old_signature_key_fingerprint>\|<new_device_id>\|<new_signature_key_fingerprint>\|<issued_at>\|<expires_at>` (nine items, no trailing newline), standard Base64. Not gated by a server challenge: without a declaration this account's key signed there is nothing to approve, and a server can only relay one. Not on the MCP surface.|
 |`mls_key_package_generate`|`challenge_token`, `server_signature`, `server_key_version?`, `account_id`, `device_id`, `count` (1..32)|`{ key_packages: [{ key_package_b64, not_after }], leaf_signature_key_fingerprint }`|Produce `count` single-use KeyPackages for this device's **active** leaf, each carrying the active declaration in the `0xF0D0` LeafNode extension, for the caller to upload. **Gated by a purpose-bound challenge, like `mls_leaf_declare`** (0.0.45; it was the conversation-state permit, which a new device with no conversation cannot have, so it could never make the KeyPackages it needs to be added to its first one). The server signature over `challenge_token` must verify, and then the token must be exactly `dragpass.mls.keypackage.challenge\|1\|<account_id>\|<device_id>\|<nonce>\|<expires_at_unix>` — six fields, that domain, version `1` — for the request's account and device, refused at `expires_at` and more than 300 + 5 seconds ahead, exactly the leaf challenge's rules. A leaf challenge does not open this gate and this challenge does not open the leaf gate. ariadne consumes it with the upload (`POST /account/mls-key-packages`). Every refusal is `validation_error` (the signature itself `crypto_failure`). The active leaf must have been declared for the same account and device (`validation_error` otherwise); no active leaf — none, only a pending one, or a 0.0.43/0.0.44 record — is `not_found`; an active declaration whose `not_after` has passed is `validation_error` (rotate first). Each KeyPackage ends at the declaration's `not_after` when that comes before 89 days, and `not_after` in the response is the real value, which is what the upload declares. The private keys are sealed into the owner's KeyPackage pool before the response is built; if that write fails the call fails and nothing is returned. Each pool entry records the signature key fingerprint of the leaf it was minted under (0.0.50), strictly decoded (absent, or exactly 64 lowercase hex digits), so `mls_leaf_promote` can drop exactly the previous leaf's entries. `leaf_signature_key_fingerprint` (0.0.47) is the lowercase hex SHA-256 of the raw Ed25519 key every returned KeyPackage was built for, which is the active declaration's `signature_key_fingerprint`. The caller passes it to `POST /account/mls-key-packages`, and the server refuses the upload unless it is the fingerprint of the account's live declaration: the server cannot parse a KeyPackage, and without it a batch built for one leaf would be filed under whichever declaration is live when the upload arrives. The active slot is read once, and everything from that read to the pool write runs under the personal key bundle lock that `mls_leaf_declare` and `mls_leaf_promote` take, so a promote in another process lands before the read or after the pool write, never in between (0.0.47). A build without the MLS library is `CHAT_MLS_CAPABILITY_REQUIRED`. A KeyPackage over 8192 bytes fails the call rather than being dropped. Not on the MCP surface.|
 
 |Code|Trigger|
@@ -1590,6 +1590,7 @@ the server and the Extension:
 |`CHAT_MLS_ROTATION_PENDING`|A permit named an account this device's confirmed group still holds a leaf for as removed from the organization, and no Commit taking that leaf out has been applied here yet (design §6.4.1 S-1). Only encrypting a new application message is refused, and nothing was consumed. It clears on this device's confirmed state and never on a later permit. The server answers `POST /:id/messages` with the same code.|
 |`CHAT_MLS_LEAF_REPLACEMENT_PENDING`|(0.0.51) A permit named an account as taken over by a new device, and this device's confirmed group still holds a leaf of that account under another key (design M4.4). Only encrypting a new application message is refused, and nothing was consumed. It clears on this device's confirmed state — after a `replace` Commit is confirmed or applied here — and never on a later permit. Show "참여자 기기 변경 반영 중" and build or wait for the `replace` Commit.|
 |`CHAT_MLS_COMMIT_UNAUTHORIZED`|(0.0.55) A Commit this device was asked to build carries an Add or a Remove the Commit authority rules do not allow; nothing was built. A received Commit the rules refuse is not this code: it is `CHAT_MLS_ROW_REFUSED` (a sync block, not a latch).|
+|`CHAT_MLS_ADMISSION_TIME_AHEAD`|(lv97) `mls_process`, or `mls_commit_confirm` (this device's accepted Commit, or a superseding winner), met a handover succession that is valid at the Commit's signed admission time, but that time is still ahead of this Keeper's clock. Nothing was applied or written, and no sync block was recorded. Retry the same row or confirm on a later sync; it is not a refusal of the committer. A handover outside its window at the admission time is not this code.|
 |`CHAT_MLS_ROOM_RECREATE_REQUIRED`|(0.0.58) A Commit this device was asked to build is on a group whose context carries no roles, which takes no Commit (see "A group without roles takes no Commit"); nothing was built. The room must be recreated.|
 |`CHAT_MLS_ROW_REFUSED`|(0.0.55, N3) A received Commit the authority rules refuse; nothing was applied. `data` is the sync block (`epoch`, `cause`, `committer_account_id`, `committer_device_id`, `commit_sha256`). The conversation stops at that epoch until a valid Commit for it is applied; it is not latched.|
 |`CHAT_MLS_SYNC_BLOCKED`|(0.0.55, N3) A new message was refused because the conversation is stopped at a received Commit this device refused (`sync_blocked`). Nothing was consumed.|
@@ -1724,8 +1725,11 @@ organization and conversation, the same refusal and
 Keeper work only. For a handover the API checks this device holds the live
 declaration of that pending takeover request and derives the new device,
 fingerprint and expiry of the target from the request it stores, so a
-decision admits only a handover naming that request's new device, new key
-and expiry, the fields the API's approve endpoint compares. The API also
+decision admits only a handover naming that request's new device and new
+key, signed while that request is open (the target's expiry is the
+request's, the `expires_at` this action's request carries). The API's
+approve endpoint compares the same device and key and refuses a handover
+valid for more than 7 days. The API also
 takes `old_fp` from the stored request's old leaf fingerprint, the one approve
 compares, and Keeper binds the active leaf it read at prepare: phase (a)
 reads the active leaf again and refuses before the consume when it is not the
@@ -1733,9 +1737,9 @@ bound one, and the handler signs only with the leaf the request names. So a
 leaf replaced on this device within the same sign-in, between prepare and
 execute, signs nothing with a held decision. A different sign-in, a sign-out
 or a device reset is refused by the binding re-read as for every account
-action. Peers still do not check a handover's `expires_at` against the clock
-(see the succession rule); this binding does not change that. A decision
-target is at most 320 bytes.
+action. Peers check a handover against the signed Commit admission time
+(see the succession rule), rather than the time an offline member catches up.
+A decision target is at most 320 bytes.
 
 ### MLS chat (chat v2 MLS actions)
 
@@ -1965,17 +1969,73 @@ one naming another old or new leaf — is refused and is blocked
 under the **same** key (a rejoin) is a re-seat and is not judged here; a
 `rejoin` whose KeyPackage carries another key than the account's leaf in the
 tree is refused at build with `CHAT_MLS_COMMIT_UNAUTHORIZED`, since every
-receiver would refuse it. **Time.** `issued_at <= expires_at <= issued_at +
-600`; the old device refuses to sign once the request expired. Nobody checks
-`expires_at` against the clock afterwards: a member offline for a week still
-has to build or apply the replacement, and what a late use can do is only the
-succession the old leaf approved, for that exact old leaf and new leaf. **What
+receiver would refuse it. **Time.** `issued_at < expires_at <= issued_at +
+604800` (7 days, lv97; a zero-length window is refused); the old device signs `expires_at = issued_at + 7
+days` and refuses to sign once the takeover request (600 s) expired. Every
+verifier (`mls_leaf_handover_sign`'s own check, the wire decoder, the
+succession rule and the API's approve endpoint) refuses a handover valid
+for longer than 7 days. Building a new
+replacement requires `issued_at <= now < expires_at`. Receiving a replacement
+or confirming a local pending replacement requires
+`issued_at <= admitted_at < expires_at`, where `admitted_at` comes from a
+verified, separate server admission receipt. This permits an offline member to
+apply a timely admitted Commit after expiry, but does not permit a new expired
+replacement. Missing or invalid evidence preserves pending state and refuses
+application. No expiry extension or automatic recovery is performed. The
+`expires_at` the API compares at admission is the one the old device
+signed, the same value this rule compares. **Server-side only:** the API
+also refuses to admit a replacement (and the declaration that consumes the
+approval) once either device was revoked, the account key changed, or the
+account logged out of all devices after the approval it recorded. A
+receiving Keeper cannot know about revocations, so that check is no
+guarantee against a malicious server; within the 7 days such a server can
+still deliver the succession the old leaf approved. **What
 this closes**: a device that obtained the account key without the old device
 (a password login) can declare a leaf, but no honest member builds its
 replace and no honest receiver applies one. **What it cannot close**: whoever
 holds the old device approves; a stolen unlocked old device approves too. The
 device-lost path is account recovery, which is a new identity and never a
 succession (Q2).
+
+**Signed Commit admission.** The API includes an optional `admission` object
+in a handshake row's `commit_attestation`: `{ admitted_at, server_key_version,
+signature }`. The existing roster signature is unchanged. The separate
+RSA-PSS signature covers:
+
+```
+dragpass.chat.commit.admission|1|<conversation_id>|<epoch>|<sha256hex>|<admitted_at>|<server_key_version>
+```
+
+The digest is over the exact decoded Commit bytes. Admission time is Unix
+seconds sampled from the database inside the Commit transaction and persisted
+on the row; fetching or replaying that row does not change it. The API checks
+declared pending handovers against that same time before accepting the Commit.
+Keeper verifies the receipt's signature, key version, conversation, epoch and
+digest. An `admitted_at` ahead of the Keeper's clock still verifies, but no
+handover is valid at it: a succession judged at that time (receiving a
+replacement, or confirming a local pending one) is refused, and a Commit that
+carries no handover is not refused for it, so a Keeper clock behind the
+database does not stall chat. When every handover the succession relies on is
+valid at the signed `admitted_at` itself, that refusal is retryable:
+`CHAT_MLS_ADMISSION_TIME_AHEAD`, with nothing applied or written, no sync block
+and no refusal of the committer, and the same row (or the same pending Commit)
+is judged again on a later sync, once the clock reaches `admitted_at`. A
+handover outside its window at `admitted_at` (at or past `expires_at`, before
+`issued_at`) is refused as before, as an unauthorized Commit
+(`CHAT_MLS_ROW_REFUSED` on receipt, `CHAT_MLS_COMMIT_UNAUTHORIZED` on
+confirm), whatever the Keeper's clock. It still requires the old leaf's
+signature and membership authority; a server timestamp grants neither. A
+malicious server's deliberate backdating is outside this receipt's guarantee.
+
+For own acceptance, App obtains the stored row and sends its attestation as
+`accepted_attestation` on `mls_commit_confirm`. Keeper verifies it against its
+sealed pending bytes under the conversation lock before promotion. Superseding
+Commits use `winner_attestation`; received rows use `commit_attestation`.
+App preserves pending state when a successful POST's receipt lookup fails.
+Both peers advertise `handover_admission.v1`, and App requires it from the API
+and Keeper before opening chat. This compatibility signal is not a substitute
+for the per-operation checks. Non-handover Commits do not require admission
+evidence, but any supplied receipt must verify.
 
 **Strict policy in chat (0.0.55, design Q8 (a) + (ii)).** The device-local
 `require_verified_peers` toggle (`peer_key_policy_set`, set only from the

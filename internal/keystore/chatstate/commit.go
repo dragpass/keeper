@@ -94,6 +94,9 @@ type CommitCipher interface {
 	// than replace one that is already pending.
 	BuildCommit(plan CommitPlan) (BuiltCommit, error)
 
+	// ValidatePendingCommit checks admission before promoting stored bytes.
+	ValidatePendingCommit(commit []byte, producedEpoch uint64) error
+
 	// ApplyPending promotes the pending Commit to confirmed.
 	ApplyPending() error
 
@@ -329,6 +332,8 @@ type CommitOutcome struct {
 	// VerifyWinnerAttestation checks the winning Commit's server signature at
 	// the epoch this pending Commit expected. It is never authorization.
 	VerifyWinnerAttestation func(epoch uint64) error
+	// VerifyAcceptedAttestation binds the receipt to the sealed pending bytes.
+	VerifyAcceptedAttestation func(epoch uint64, commit []byte) error
 }
 
 // ConfirmCommitResult is the state after the verdict.
@@ -516,6 +521,14 @@ func (s *Store) ConfirmCommit(
 			winner  *CommitChange
 		)
 		if outcome.Kind == CommitAccepted {
+			if outcome.VerifyAcceptedAttestation != nil {
+				if err := outcome.VerifyAcceptedAttestation(pending.ExpectedEpoch+1, pending.Commit); err != nil {
+					return err
+				}
+			}
+			if err := cipher.ValidatePendingCommit(pending.Commit, pending.ExpectedEpoch+1); err != nil {
+				return err
+			}
 			if err := cipher.ApplyPending(); err != nil {
 				return err
 			}

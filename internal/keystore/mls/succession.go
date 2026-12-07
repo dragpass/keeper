@@ -61,7 +61,7 @@ func committerOf(before []Leaf, index uint32) (string, error) {
 // entering leaf (a KeyPackage's, or an Add the collect pass saw).
 func judgeSuccession(
 	removed, added []Leaf, committer string, handovers []chatstate.LeafHandover, roles *chatstate.Roles,
-	building, userInitiated bool,
+	building, userInitiated bool, at int64,
 ) error {
 	r, err := successionLeaves(removed)
 	if err != nil {
@@ -72,6 +72,7 @@ func judgeSuccession(
 		return err
 	}
 	return chatstate.JudgeSuccession(chatstate.SuccessionChange{
+		HandoverTime:       at,
 		CommitterAccountID: committer,
 		Removed:            r,
 		Added:              a,
@@ -85,7 +86,7 @@ func judgeSuccession(
 // judgeReceivedSuccession is the receiving half: the handovers are whatever
 // the committer put in the Commit's authenticated data, and data that does
 // not read as handovers is a refusal, as is a succession none of them covers.
-func judgeReceivedSuccession(shape CommitShape, change chatstate.CommitChange) error {
+func judgeReceivedSuccession(shape CommitShape, change chatstate.CommitChange, at int64) error {
 	handovers, err := chatstate.DecodeHandovers(shape.AuthenticatedData)
 	if err != nil {
 		return &chatstate.UnauthorizedCommitError{
@@ -95,7 +96,7 @@ func judgeReceivedSuccession(shape CommitShape, change chatstate.CommitChange) e
 		}
 	}
 	err = judgeSuccession(shape.Removed, shape.Added, change.CommitterAccountID,
-		handovers, change.RolesBefore, false, false)
+		handovers, change.RolesBefore, false, false, at)
 	var refused *chatstate.UnauthorizedCommitError
 	if errors.As(err, &refused) {
 		refused.CommitterDeviceID = change.CommitterDeviceID

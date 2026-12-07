@@ -106,6 +106,15 @@ const (
 	// this code: it is CHAT_MLS_ROW_REFUSED.
 	ErrCodeChatMLSCommitUnauthorized ErrorCode = "CHAT_MLS_COMMIT_UNAUTHORIZED"
 
+	// ErrCodeChatMLSAdmissionTimeAhead — a received Commit (mls_process, or
+	// the winner in mls_commit_confirm), or this device's own accepted Commit
+	// in mls_commit_confirm, hands a leaf over under a handover that is valid
+	// at the server's signed admission time, but that time is still ahead of
+	// this Keeper's clock. Nothing was applied, written or blocked: retry the
+	// same row on a later sync. A handover outside its window at the admission
+	// time is not this code.
+	ErrCodeChatMLSAdmissionTimeAhead ErrorCode = "CHAT_MLS_ADMISSION_TIME_AHEAD"
+
 	// ErrCodeChatMLSRoomRecreateRequired — this device was asked to build a
 	// Commit on a group whose context carries no roles (0.0.58). No Keeper
 	// accepts one, so the conversation takes no Commit any more and the room

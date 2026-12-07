@@ -35,6 +35,19 @@ func verifyCommitAttestation(
 	if err := d.ServerKeyVerifier.Verify(canonical, a.Signature, a.ServerKeyVersion); err != nil {
 		return false
 	}
+	// A signed admission time ahead of this Keeper's clock still verifies:
+	// it is refused only where it judges a handover succession
+	// (mls.Cipher.successionAdmissionAt), so a Keeper clock behind the
+	// database does not stall Commits that carry no handover.
+	if receipt := a.Admission; receipt != nil {
+		if receipt.Validate("admission") != nil {
+			return false
+		}
+		canonical := proto.MLSCommitAdmissionCanonical(conversationID, epoch, hex.EncodeToString(sum[:]), *receipt)
+		if d.ServerKeyVerifier.Verify(canonical, receipt.Signature, receipt.ServerKeyVersion) != nil {
+			return false
+		}
+	}
 	return true
 }
 

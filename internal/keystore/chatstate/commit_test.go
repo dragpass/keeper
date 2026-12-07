@@ -110,6 +110,8 @@ func (c *fakeCommitter) BuildCommit(plan CommitPlan) (BuiltCommit, error) {
 	return out, nil
 }
 
+func (c *fakeCommitter) ValidatePendingCommit([]byte, uint64) error { return nil }
+
 func (c *fakeCommitter) ApplyPending() error {
 	if c.pending == 0 {
 		return errors.New("fake committer: no pending commit")

@@ -100,6 +100,8 @@ func (e evidenceGroup) craftBoth(t *testing.T, ev proto.MLSCommitEvidence) []byt
 // every MLS action sets on its cipher.
 func (e evidenceGroup) carolReceivesWithEvidence(commit []byte) (chatstate.ReceiveResult, error) {
 	cipher := mls.NewCipher(e.carolS, e.carol.verifier())
+	// MLS-layer fixture: signature verification is covered by handlers.
+	cipher.SetVerifiedAdmissionTime(time.Now().Unix())
 	cipher.SetEvidence(handlers.NewStatementEvidence(e.carol.deps,
 		proto.ChatStatePermit{AccountID: accountC, ConversationID: conv}))
 	return e.carolStore.Receive(conv, noWatermark, chatstate.ReceiveRequest{Seq: 10, Message: commit}, cipher)

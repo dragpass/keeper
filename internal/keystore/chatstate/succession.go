@@ -35,12 +35,11 @@
 //
 // # Time
 //
-// A handover is valid for at most HandoverMaxSeconds between issued_at and
-// expires_at, and the old device refuses to sign one for a request that has
-// expired. Nobody checks expires_at against the clock afterwards: a member
-// that was offline for a week still has to be able to build or apply the
-// replacement. What a late use can do is only the succession the old leaf
-// approved, for that exact old leaf and that exact new leaf.
+// A handover is valid for at most HandoverMaxSeconds (7 days) between
+// issued_at and expires_at; the old device signs expires_at = issued_at + 7
+// days and refuses to sign one for a request that has expired. Construction checks the current time. Application checks the
+// verified admission time for the exact Commit, so an offline member may
+// apply timely admitted history without permitting a fresh late replacement.
 
 package chatstate
 
@@ -67,8 +66,12 @@ const (
 	LeafHandoverDomain  = "dragpass.mls.leaf.handover"
 	LeafHandoverVersion = 1
 
-	// HandoverMaxSeconds is the request window design Q1 fixed: ten minutes.
-	HandoverMaxSeconds = 600
+	// HandoverMaxSeconds is the longest a handover is valid after its
+	// issued_at: 7 days (lv97, user decision 2026-12-07). The takeover
+	// request keeps its ten-minute window, which bounds when the old device
+	// signs; the handover itself lets a peer that comes online late still
+	// complete a replacement the server admitted in time.
+	HandoverMaxSeconds = 7 * 24 * 60 * 60
 )
 
 // LeafHandover is the old leaf's approval of one succession.
@@ -123,7 +126,7 @@ func (h LeafHandover) Validate() error {
 	if h.OldDeviceID == h.NewDeviceID || h.OldFingerprint == h.NewFingerprint {
 		return ErrHandoverInvalid
 	}
-	if h.IssuedAt <= 0 || h.ExpiresAt < h.IssuedAt || h.ExpiresAt-h.IssuedAt > HandoverMaxSeconds {
+	if h.IssuedAt <= 0 || h.ExpiresAt <= h.IssuedAt || h.ExpiresAt-h.IssuedAt > HandoverMaxSeconds {
 		return ErrHandoverInvalid
 	}
 	if len(h.Signature) != ed25519.SignatureSize {
@@ -233,6 +236,9 @@ func (l SuccessionLeaf) Fingerprint() string { return leafKeyFingerprint(l.Signa
 // which leaves of the tree before it it removes, what it adds, and the
 // handovers it carries.
 type SuccessionChange struct {
+	// HandoverTime is the local build time, or independently verified server
+	// admission time for received history. Zero never authorizes a handover.
+	HandoverTime       int64
 	CommitterAccountID string
 	Removed            []SuccessionLeaf
 	Added              []SuccessionLeaf
@@ -270,7 +276,7 @@ func JudgeSuccession(c SuccessionChange) error {
 		}) {
 			continue // a re-seat of the same leaf key
 		}
-		if approvedByOldLeaf(c.Handovers, removedOfAccount, added) {
+		if approvedByOldLeaf(c.Handovers, removedOfAccount, added, c.HandoverTime) {
 			continue // H
 		}
 		if recoveredIdentity(removedOfAccount, added) && c.CommitterAccountID != added.AccountID &&
@@ -291,8 +297,11 @@ func maySeatRecovered(roles *Roles, committer string) bool {
 	return roles.Kind != RolesKindRoom || roles.RoleOf(committer) != ""
 }
 
-func approvedByOldLeaf(handovers []LeafHandover, removed []SuccessionLeaf, added SuccessionLeaf) bool {
+func approvedByOldLeaf(handovers []LeafHandover, removed []SuccessionLeaf, added SuccessionLeaf, at int64) bool {
 	for _, h := range handovers {
+		if !h.ValidAt(at) {
+			continue
+		}
 		if h.AccountID != added.AccountID || h.NewDeviceID != added.DeviceID || h.NewFingerprint != added.Fingerprint() {
 			continue
 		}
@@ -318,4 +327,9 @@ func recoveredIdentity(removed []SuccessionLeaf, added SuccessionLeaf) bool {
 		}
 	}
 	return true
+}
+
+// ValidAt applies the exclusive deadline to a trusted admission or build time.
+func (h LeafHandover) ValidAt(at int64) bool {
+	return at > 0 && h.IssuedAt <= at && at < h.ExpiresAt
 }

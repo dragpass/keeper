@@ -236,6 +236,7 @@ func HandleMLSGroupCreate(d Deps, payload json.RawMessage) proto.BaseResponse {
 		return resp
 	}
 	cipher := mls.NewCipher(c.session, v)
+	cipher.SetClock(d.Now)
 	cipher.SetCreateRoles(roles)
 	result, err := c.store.CreateGroup(c.conv, c.wm, chatstate.BeginCommitRequest{
 		ClientCommitID: req.ClientCommitID,
@@ -393,6 +394,7 @@ func HandleMLSCommitBuild(d Deps, payload json.RawMessage) proto.BaseResponse {
 		return resp
 	}
 	cipher := mls.NewCipher(c.session, v)
+	cipher.SetClock(d.Now)
 	evidence := newStatementEvidence(d, c.permit)
 	cipher.SetEvidence(evidence)
 	result, err := c.store.BeginCommit(c.conv, c.wm, chatstate.BeginCommitRequest{
@@ -442,6 +444,7 @@ func HandleMLSCommitConfirm(d Deps, payload json.RawMessage) proto.BaseResponse 
 		}}
 	}
 
+	var admissionCipher *mls.Cipher
 	outcome := chatstate.CommitOutcome{ClientCommitID: req.ClientCommitID, Kind: chatstate.CommitAccepted}
 	if req.Outcome == proto.MLSCommitOutcomeSuperseded {
 		winner, err := base64.StdEncoding.DecodeString(req.WinnerCommitB64)
@@ -456,12 +459,29 @@ func HandleMLSCommitConfirm(d Deps, payload json.RawMessage) proto.BaseResponse 
 				if !verifyCommitAttestation(d, c.conv, epoch, winner, a) {
 					return errAttestationRefused
 				}
+				if a.Admission != nil {
+					admissionCipher.SetVerifiedAdmissionTime(a.Admission.AdmittedAt)
+				}
 				return nil
 			}
 		}
 	}
 	v := c.verifier(d, req.RotationStatements)
 	cipher := mls.NewCipher(c.session, v)
+	cipher.SetClock(d.Now)
+	admissionCipher = cipher
+	if req.Outcome == proto.MLSCommitOutcomeAccepted && req.AcceptedAttestation != nil {
+		a := req.AcceptedAttestation
+		outcome.VerifyAcceptedAttestation = func(epoch uint64, commit []byte) error {
+			if !verifyCommitAttestation(d, c.conv, epoch, commit, a) {
+				return errAttestationRefused
+			}
+			if a.Admission != nil {
+				cipher.SetVerifiedAdmissionTime(a.Admission.AdmittedAt)
+			}
+			return nil
+		}
+	}
 	evidence := newStatementEvidence(d, c.permit)
 	cipher.SetEvidence(evidence)
 	result, err := c.store.ConfirmCommit(c.conv, c.wm, outcome, cipher)
@@ -511,6 +531,10 @@ func HandleMLSProcess(d Deps, payload json.RawMessage) proto.BaseResponse {
 	}
 	v := c.verifier(d, req.RotationStatements)
 	cipher := mls.NewCipher(c.session, v)
+	cipher.SetClock(d.Now)
+	if req.CommitAttestation != nil && req.CommitAttestation.Admission != nil {
+		cipher.SetVerifiedAdmissionTime(req.CommitAttestation.Admission.AdmittedAt)
+	}
 	evidence := newStatementEvidence(d, c.permit)
 	cipher.SetEvidence(evidence)
 	result, err := c.store.Receive(c.conv, c.wm, chatstate.ReceiveRequest{

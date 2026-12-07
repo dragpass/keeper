@@ -510,9 +510,10 @@ type MLSRejoinRequestSignResponseData struct {
 // Keeper verifies it as row metadata; it does not authorize MLS membership
 // changes.
 type MLSCommitAttestation struct {
-	MemberAccountIDs []string `json:"member_account_ids"`
-	ServerKeyVersion uint     `json:"server_key_version"`
-	Signature        string   `json:"signature"`
+	Admission        *MLSCommitAdmission `json:"admission,omitempty"`
+	MemberAccountIDs []string            `json:"member_account_ids"`
+	ServerKeyVersion uint                `json:"server_key_version"`
+	Signature        string              `json:"signature"`
 }
 
 // MLSCommitAttestationDomain / MLSCommitAttestationVersion — the first two
@@ -540,6 +541,11 @@ func MLSCommitAttestationCanonical(conversationID string, epoch uint64, commitSH
 }
 
 func (a MLSCommitAttestation) Validate(field string) error {
+	if a.Admission != nil {
+		if err := a.Admission.Validate(field + ".admission"); err != nil {
+			return err
+		}
+	}
 	if len(a.MemberAccountIDs) == 0 {
 		return newValidationError(field+".member_account_ids", "must hold at least one account id")
 	}
@@ -721,12 +727,13 @@ func validateRemoveAccounts(ids []string) error {
 // and the caller is about to ask the server by client_commit_id). Unknown
 // writes nothing and answers with the bytes to repost.
 type MLSCommitConfirmRequest struct {
-	Permit          ChatStatePermit `json:"permit"`
-	OrgID           string          `json:"org_id"`
-	ConversationID  string          `json:"conversation_id"`
-	ClientCommitID  string          `json:"client_commit_id"`
-	Outcome         string          `json:"outcome"`
-	WinnerCommitB64 string          `json:"winner_commit_b64,omitempty"`
+	AcceptedAttestation *MLSCommitAttestation `json:"accepted_attestation,omitempty"`
+	Permit              ChatStatePermit       `json:"permit"`
+	OrgID               string                `json:"org_id"`
+	ConversationID      string                `json:"conversation_id"`
+	ClientCommitID      string                `json:"client_commit_id"`
+	Outcome             string                `json:"outcome"`
+	WinnerCommitB64     string                `json:"winner_commit_b64,omitempty"`
 
 	// WinnerAttestation is the winning row's commit_attestation, for a
 	// superseded outcome (0.0.55). Absent when the row carried none.
@@ -740,6 +747,15 @@ func (r MLSCommitConfirmRequest) ChatStateContext() (ChatStatePermit, string, st
 }
 
 func (r MLSCommitConfirmRequest) Validate() error {
+	if r.AcceptedAttestation != nil {
+		if r.Outcome != MLSCommitOutcomeAccepted {
+			return newValidationError("accepted_attestation", "is only for an accepted outcome")
+		}
+		if err := r.AcceptedAttestation.Validate("accepted_attestation"); err != nil {
+			return err
+		}
+	}
+
 	if err := validateChatStateContext(r.Permit, r.OrgID, r.ConversationID); err != nil {
 		return err
 	}

@@ -161,8 +161,10 @@ type Processed struct {
 // written by the session once the MLS operation has succeeded, before
 // chatstate writes the state (LeafVerifier); this type writes nothing itself.
 type Cipher struct {
-	session  *Session
-	verifier LeafVerifier
+	verifiedAdmissionAt int64
+	now                 func() time.Time
+	session             *Session
+	verifier            LeafVerifier
 
 	// lastChange is what the last Commit this cipher applied did.
 	lastChange *chatstate.CommitChange
@@ -189,7 +191,34 @@ func (c *Cipher) SetEvidence(e chatstate.RemovalEvidence) { c.evidence = e }
 func (c *Cipher) Evidence() chatstate.RemovalEvidence { return c.evidence }
 
 func (c *Cipher) judgedAuthority() chatstate.CommitAuthority {
-	return chatstate.CommitAuthority{Evidence: c.evidence}
+	return chatstate.CommitAuthority{
+		Evidence: c.evidence, VerifiedAdmissionAt: c.successionAdmissionAt(), AdmissionAheadAt: c.admissionAheadAt(),
+	}
+}
+
+// admissionAheadAt is the verified admission time when this Keeper's clock
+// has not reached it yet, 0 otherwise (also with no clock). A succession that
+// is valid at it is refused as ErrAdmissionTimeAhead, which writes nothing and
+// is judged again on a later sync, rather than as an unauthorized Commit that
+// would block the conversation on an honest committer (lv97 review SF1).
+func (c *Cipher) admissionAheadAt() int64 {
+	if c.now == nil || c.verifiedAdmissionAt <= c.now().Unix() {
+		return 0
+	}
+	return c.verifiedAdmissionAt
+}
+
+// successionAdmissionAt is the verified admission time a handover succession
+// is judged at. A time ahead of this Keeper's clock, or one with no clock to
+// compare it with, is 0, at which no handover is valid: a future admission
+// is refused where it decides a succession (lv97), and only there, so a
+// Commit without a handover is never refused for it. admissionAheadAt
+// decides whether that refusal is retryable.
+func (c *Cipher) successionAdmissionAt() int64 {
+	if c.now == nil || c.verifiedAdmissionAt > c.now().Unix() {
+		return 0
+	}
+	return c.verifiedAdmissionAt
 }
 
 // LastCommitChange is chatstate.ChangeReporter.
@@ -201,7 +230,7 @@ func (c *Cipher) LastCommitChange() (chatstate.CommitChange, bool) {
 }
 
 func NewCipher(s *Session, verifier LeafVerifier) *Cipher {
-	return &Cipher{session: s, verifier: verifier}
+	return &Cipher{session: s, verifier: verifier, now: time.Now}
 }
 
 func (c *Cipher) Load(groupState []byte) error { return c.session.Load(groupState) }
@@ -559,7 +588,7 @@ func (c *Cipher) commitRejoinAccounts(members []chatstate.RejoinMember) (commit,
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	if err := judgeSuccession(removed, entering, committer, nil, roles, true, false); err != nil {
+	if err := judgeSuccession(removed, entering, committer, nil, roles, true, false, c.now().Unix()); err != nil {
 		return nil, nil, 0, err
 	}
 	if err := c.session.approveRemovals(removed); err != nil {
@@ -665,6 +694,9 @@ func (c *Cipher) commitReplaceAccounts(
 			return nil, nil, 0, failed("an account to replace has no other leaf in the group")
 		}
 		if m.Handover != nil {
+			if !m.Handover.ValidAt(c.now().Unix()) {
+				return nil, nil, 0, chatstate.ErrHandoverInvalid
+			}
 			if err := checkHandover(*m.Handover, removed, leaf); err != nil {
 				return nil, nil, 0, err
 			}
@@ -683,7 +715,7 @@ func (c *Cipher) commitReplaceAccounts(
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	if err := judgeSuccession(removed, entering, committer, carried, roles, true, userInitiated); err != nil {
+	if err := judgeSuccession(removed, entering, committer, carried, roles, true, userInitiated, c.now().Unix()); err != nil {
 		return nil, nil, 0, err
 	}
 	if err := c.session.approveRemovals(removed); err != nil {
@@ -1594,3 +1626,10 @@ func (r *leafReader) prefixed() ([]byte, bool) {
 	}
 	return append([]byte(nil), b...), true
 }
+
+// SetVerifiedAdmissionTime is called only after verifying a receipt against the
+// exact bytes this cipher will process. It must not be populated from row metadata.
+func (c *Cipher) SetVerifiedAdmissionTime(at int64) { c.verifiedAdmissionAt = at }
+
+// SetClock shares the handler clock with the fresh handover build check.
+func (c *Cipher) SetClock(now func() time.Time) { c.now = now }

@@ -91,6 +91,14 @@ import (
 // refused and nothing is built; received, it latches the conversation.
 var ErrCommitUnauthorized = errors.New("chat state refused a commit its committer is not authorized to make")
 
+// ErrAdmissionTimeAhead — a handover succession is valid at the Commit's
+// verified admission time, but that time is still ahead of this Keeper's
+// clock, so the succession is not judged yet. It is not a refusal of the row
+// on its merits (no sync_block, nothing written): the same Commit is judged
+// again on a later sync, once the clock has caught up. A handover outside its
+// window at the admission time stays ErrCommitUnauthorized.
+var ErrAdmissionTimeAhead = errors.New("chat state cannot judge a succession admitted ahead of this keeper's clock yet")
+
 // ErrStatementUnverified — a signed statement handed in for a local build does
 // not verify. Nothing is built: a Commit carrying it would be refused by every
 // receiver anyway.
@@ -135,6 +143,13 @@ type RemovalEvidence interface {
 
 // CommitAuthority is the signed evidence a Commit carries.
 type CommitAuthority struct {
+	// VerifiedAdmissionAt is authenticated for these exact Commit bytes.
+	VerifiedAdmissionAt int64
+	// AdmissionAheadAt is the verified admission time when it is still ahead
+	// of this Keeper's clock, and VerifiedAdmissionAt is 0 for it. It only
+	// classifies a refusal: a succession valid at it, and refused only for
+	// being judged early, is ErrAdmissionTimeAhead. Zero otherwise.
+	AdmissionAheadAt int64
 	// Evidence verifies the statements the Commit carries. Nil verifies none.
 	Evidence RemovalEvidence
 }
