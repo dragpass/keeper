@@ -1503,6 +1503,17 @@ partial erase fails closed: the runtime that was working on that state is
 revoked, and the purge is still reported as failed. A client must not
 clear its account records merely because a request answered `purged: false`.
 
+A purge whose erase steps run records that before the first step, in a
+pending-purge marker beside the owner directory, and clears the record only
+after every step succeeded. While the record exists, any action that opens
+that account's chat state first finishes the purge, and fails with
+`CHAT_STATE_STORAGE_FAILURE` while it still cannot; it never opens the state
+under the seal key the purge meant to delete. `reset_device_identity` finds
+owners by their directory and by this record, so a seal key whose directory
+is already gone (a locked Linux collection removes the directory and refuses
+the key deletion) is still deleted by a device reset. This applies to
+`chat_state_purge_unversioned` the same way.
+
 The incarnation guarantee covers successful binding writes, not arbitrary
 App logins: the App currently allows login after an unanswered or failed
 binding write. A profile-wide cached incarnation also does not identify
