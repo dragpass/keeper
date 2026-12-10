@@ -19,6 +19,10 @@ import (
 
 const sealKeyBytes = 32
 
+// sealLockName is the state root's lock file. createSealKey mints under it
+// and every purge runs under it (withPurgeLock).
+const sealLockName = "seal" + lockSuffix
+
 // Labels for the four things the seal key is used for. One key with four
 // labels rather than four keyring entries: the derivation is what separates
 // them, and a second entry would be a second thing to keep in step during a
@@ -89,14 +93,28 @@ func createSealKey(secrets keychain.SecretStore, root, ownerAccountID string) ([
 	// neither would outlive the reset that is supposed to take it. A purge
 	// that removes the directory and fails to delete the key leaves the
 	// marker (purgeOwner).
-	if err := ensureOwnerOnlyDir(root, filepath.Join(root, ownerTag(ownerAccountID))); err != nil {
+	//
+	// It is created under the lock, after any pending purge is finished: a
+	// purge removes it, and one finished here would otherwise leave the new
+	// key without it.
+	if err := ensureOwnerOnlyDir(root); err != nil {
 		return nil, err
 	}
-	release, err := acquireConversationLock(filepath.Join(root, "seal"+lockSuffix), LockTimeout)
+	release, err := acquireConversationLock(filepath.Join(root, sealLockName), LockTimeout)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+
+	// A purge that started after Open looked for its marker may have failed
+	// while this waited for the lock; minting would then adopt the key it
+	// meant to delete.
+	if err := finishPendingPurgeLocked(secrets, root, ownerTag(ownerAccountID)); err != nil {
+		return nil, err
+	}
+	if err := ensureOwnerOnlyDir(filepath.Join(root, ownerTag(ownerAccountID))); err != nil {
+		return nil, err
+	}
 
 	if key, err := loadSealKey(secrets, ownerAccountID); err == nil {
 		return key, nil

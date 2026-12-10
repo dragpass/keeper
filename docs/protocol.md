@@ -1503,16 +1503,26 @@ partial erase fails closed: the runtime that was working on that state is
 revoked, and the purge is still reported as failed. A client must not
 clear its account records merely because a request answered `purged: false`.
 
-A purge whose erase steps run records that before the first step, in a
-pending-purge marker beside the owner directory, and clears the record only
-after every step succeeded. While the record exists, any action that opens
-that account's chat state first finishes the purge, and fails with
-`CHAT_STATE_STORAGE_FAILURE` while it still cannot; it never opens the state
-under the seal key the purge meant to delete. `reset_device_identity` finds
-owners by their directory and by this record, so a seal key whose directory
-is already gone (a locked Linux collection removes the directory and refuses
-the key deletion) is still deleted by a device reset. This applies to
-`chat_state_purge_unversioned` the same way.
+Before its first erase step a purge writes a pending-purge marker beside the
+owner directory, and it clears the marker only after every step succeeded.
+If the marker cannot be written, no erase step runs: the answer is
+`CHAT_STATE_STORAGE_FAILURE` without `erase_incomplete`, and the state is
+untouched. While the marker exists, any action that opens that account's
+chat state (including `mls_leaf_promote`, which drops the old leaf's KeyPackages)
+first finishes the purge, and fails with `CHAT_STATE_STORAGE_FAILURE` while
+it still cannot; it does not open the state under the seal key the purge
+meant to delete. Purges, finishing a pending purge and minting a new seal key
+are serialized by one lock in the chat state root, and a pending purge is
+finished only if its marker is still there once that lock is held.
+`reset_device_identity` finds owners by their directory and by this marker,
+so a seal key whose directory is already gone (a locked Linux collection
+removes the directory and refuses the key deletion) is still deleted by a
+device reset. A purge for an account with no directory, no marker and no
+seal key on this device writes nothing and answers `purged: true` with zero
+conversations. This applies to `chat_state_purge_unversioned` the same way.
+On Windows the marker's creation and removal are not flushed to the
+directory (as for the state files), so a power loss can lose or restore a
+marker.
 
 The incarnation guarantee covers successful binding writes, not arbitrary
 App logins: the App currently allows login after an unanswered or failed
