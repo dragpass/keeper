@@ -1,6 +1,6 @@
 # DragPass Keeper
 
-[DragPass Chrome Extension](https://chromewebstore.google.com/detail/blindfold/cmgjlocmnppfpknaipdfodjhbplnhimk?hl=ko&utm_source=ext_sidebar)(**v1.0.2**)을 위한 오픈소스 네이티브 키 보관 헬퍼입니다. RSA / AES 암호 연산을 수행하고 개인키 자료를 보관해, 키가 브라우저 안으로 들어오지 않도록 합니다. 이것이 바로 DragPass의 종단간 암호화를 검증 가능하게 만드는 핵심입니다.
+[DragPass Chrome Extension](https://chromewebstore.google.com/detail/blindfold/cmgjlocmnppfpknaipdfodjhbplnhimk?hl=ko&utm_source=ext_sidebar)(**v1.0.2**)을 위한 오픈소스 네이티브 키 보관 헬퍼입니다. RSA / AES 암호 연산을 수행하고 개인키 자료를 보관해, 개인키가 브라우저 안으로 들어오지 않도록 합니다. 소스가 공개되어 있어 키 처리 방식을 직접 검토할 수 있습니다.
 
 <sub>[English](README.md) | 한국어 | [日本語](README.ja.md)</sub>
 

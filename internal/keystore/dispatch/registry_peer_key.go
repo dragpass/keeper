@@ -22,10 +22,13 @@ func peerKeyActions() map[string]action {
 		// The key-trust screens are the App's: list, verify, the safety
 		// number and the chain evaluation have no Extension caller. pin_get
 		// and the policy stay for the Extension's wrap callers and options.
+		// pin_forget has no caller and no App route: forgetting a pin lets a
+		// changed key be taken as a first use, so Native Messaging refuses it
+		// (lv143). owner_reset stays for the Extension options page.
 		proto.ActionPeerKeyPinList:   wrap(handlers.HandlePeerKeyPinList).appOnlyAction(),
 		proto.ActionPeerKeyPinGet:    wrap(handlers.HandlePeerKeyPinGet),
 		proto.ActionPeerKeyPinVerify: wrap(handlers.HandlePeerKeyPinVerify).appOnlyAction(),
-		proto.ActionPeerKeyPinForget: wrap(handlers.HandlePeerKeyPinForget),
+		proto.ActionPeerKeyPinForget: wrap(handlers.HandlePeerKeyPinForget).appOnlyAction(),
 		// the pairwise safety number (design Q10)
 		proto.ActionPeerKeySafetyNumber: wrap(handlers.HandlePeerKeySafetyNumber).appOnlyAction(),
 		proto.ActionPeerKeyChainEvaluate: wrapCapped(
