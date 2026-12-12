@@ -17,6 +17,7 @@ package chatstate
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,10 +50,17 @@ type Store struct {
 	lockTimeout time.Duration
 }
 
-// Open returns the owner's store, minting the seal key on first use.
+// Open returns the owner's store, minting the seal key on first use. If a
+// purge of this owner did not finish, Open finishes it before anything else
+// and fails with ErrPurgeIncomplete while it still cannot.
 func Open(secrets keychain.SecretStore, ownerAccountID string) (*Store, error) {
 	root, err := Root()
 	if err != nil {
+		return nil, err
+	}
+	// A purge that did not finish meant to delete the seal key still in the
+	// slot. Finish it first, or refuse: opening would adopt that key again.
+	if err := finishPendingPurge(secrets, root, ownerTag(ownerAccountID)); err != nil {
 		return nil, err
 	}
 	master, err := loadSealKey(secrets, ownerAccountID)
@@ -169,41 +177,103 @@ func (s *Store) LoadGroupState(conversationID string, wm ServerWatermark) ([]byt
 
 // Purge erases every trace of one owner's chat state: the files, the anchors,
 // and the seal key.
+//
+// An owner with nothing on this device (no directory, no pending-purge marker,
+// no seal key) is answered without touching the filesystem, so a sign-out of
+// an account that never chatted here neither creates the state root nor fails
+// because it cannot be created.
 func Purge(secrets keychain.SecretStore, ownerAccountID string) (int, error) {
 	root, err := Root()
 	if err != nil {
 		return 0, err
 	}
-	return purgeOwner(secrets, root, ownerTag(ownerAccountID))
+	tag := ownerTag(ownerAccountID)
+	if nothingToPurge(secrets, root, tag) {
+		return 0, nil
+	}
+	removed := 0
+	err = withPurgeLock(root, func() error {
+		var err error
+		removed, err = purgeOwner(secrets, root, tag)
+		return err
+	})
+	return removed, err
 }
 
 // PurgeAll erases the chat state of every owner on this device. It starts from
 // the directory listing rather than from an owner the caller names, because a
 // device reset has no account to name: it is what a user reaches for once the
-// server-side account is gone.
+// server-side account is gone. The listing has two kinds of owner entry: a
+// directory, and the pending-purge marker of an earlier purge that did not
+// finish, which may be all that is left of an owner whose seal key survived.
 func PurgeAll(secrets keychain.SecretStore) (int, error) {
 	root, err := Root()
 	if err != nil {
 		return 0, err
 	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return 0, nil
-		}
-		return 0, err
+	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
 	}
 	removed := 0
-	var failures []error
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+	err = withPurgeLock(root, func() error {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			return err
 		}
-		count, err := purgeOwner(secrets, root, entry.Name())
-		removed += count
-		failures = append(failures, err)
+		var failures []error
+		seen := make(map[string]bool, len(entries))
+		for _, entry := range entries {
+			tag, ok := entry.Name(), entry.IsDir()
+			if !ok {
+				tag, ok = pendingPurgeTag(entry.Name())
+			}
+			if !ok || seen[tag] {
+				continue
+			}
+			seen[tag] = true
+			count, err := purgeOwner(secrets, root, tag)
+			removed += count
+			failures = append(failures, err)
+		}
+		return errors.Join(failures...)
+	})
+	return removed, err
+}
+
+// nothingToPurge reports an owner with no directory, no marker and no seal
+// key. Anything it cannot establish (an unreadable path, a keyring error)
+// counts as something to purge.
+func nothingToPurge(secrets keychain.SecretStore, root, tag string) bool {
+	for _, path := range []string{filepath.Join(root, tag), purgePendingPath(root, tag)} {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
 	}
-	return removed, errors.Join(failures...)
+	_, err := secrets.Get(config.Service, sealKeyAccountForTag(tag))
+	return errors.Is(err, keychain.ErrSecretNotFound)
+}
+
+// withPurgeLock runs fn under the state root's seal lock, the one createSealKey
+// mints under. A purge, the purge Open finishes and the minting of a new key
+// are therefore serialized: the marker's lifecycle (write, erase, clear) can
+// never interleave with a new key being minted or with another purge of the
+// same owner.
+//
+// Not the keychain process lock the purge handlers hold: Open and
+// DropKeyPackagesExcept run inside it on the key package and promote paths
+// (WithMLSLeafLock is the same lock), and neither half of it is reentrant.
+// The order is always keychain process lock, then seal lock; nothing under
+// the seal lock takes the keychain process lock.
+func withPurgeLock(root string, fn func() error) error {
+	if err := ensureOwnerOnlyDir(root); err != nil {
+		return err
+	}
+	release, err := acquireConversationLock(filepath.Join(root, sealLockName), LockTimeout)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return fn()
 }
 
 // purgeOwner erases one owner's directory, the anchors of every conversation in
@@ -229,10 +299,26 @@ func PurgeAll(secrets keychain.SecretStore) (int, error) {
 // stopping early leaves more behind than carrying on does: it would skip the
 // seal key, which is the step that makes whatever survived unopenable. The
 // caller is told what failed and every step is idempotent, so a retry costs
-// nothing. Any failure here is wrapped in ErrPurgeIncomplete: by the time it
-// is reported the other steps have run, so the caller must treat the state as
-// already broken, not as untouched.
+// nothing. Any failure of an erase step is wrapped in ErrPurgeIncomplete: by
+// the time it is reported the other steps have run, so the caller must treat
+// the state as already broken, not as untouched.
+//
+// The purge is recorded before any erase step, by a pending-purge marker in
+// the state root, and the record is cleared only once every step has
+// succeeded. The steps can fail independently: a locked Linux collection lets
+// the directory go and refuses to delete the seal key. Without the record
+// that key would be adopted by the next Open and, with its directory gone, be
+// out of reach of a device reset. With it, Open finishes the purge or
+// refuses, and PurgeAll finds the owner from the marker. A marker that cannot
+// be written stops the purge before any erase step, with a plain error: the
+// state is untouched, and erasing part of it with no record would leave a key
+// the next Open adopts beside whatever the failed steps left.
+//
+// The caller holds the purge lock (withPurgeLock).
 func purgeOwner(secrets keychain.SecretStore, root, tag string) (int, error) {
+	if err := markPurgePending(root, tag); err != nil {
+		return 0, err
+	}
 	dir := filepath.Join(root, tag)
 	conversations, err := conversationTagsIn(dir)
 	failures := []error{err}
@@ -252,7 +338,115 @@ func purgeOwner(secrets keychain.SecretStore, root, tag string) (int, error) {
 	if err := errors.Join(failures...); err != nil {
 		return removed, fmt.Errorf("%w: %w", ErrPurgeIncomplete, err)
 	}
+	// A marker left behind would make a later Open purge the state that
+	// owner builds next, so failing to clear it fails the purge.
+	if err := clearPurgePending(root, tag); err != nil {
+		return removed, fmt.Errorf("%w: %w", ErrPurgeIncomplete, err)
+	}
 	return removed, nil
+}
+
+// purgePendingSuffix names an owner's pending-purge marker, <owner tag> plus
+// this suffix, in the state root. It sits beside the owner directory rather
+// than in it because removing the directory is one of the steps it outlives.
+// It is empty: its name is the whole record.
+const purgePendingSuffix = ".purge-pending"
+
+// Seams for the tests: removing a marker, and the moment after Open has seen
+// one and before it acts on it.
+var (
+	removePurgeMarker    = os.Remove
+	pendingPurgeObserved = func() {}
+)
+
+func purgePendingPath(root, tag string) string {
+	return filepath.Join(root, tag+purgePendingSuffix)
+}
+
+// pendingPurgeTag returns the owner tag a marker file name records. Only a
+// name an ownerTag could have produced counts: the tag is joined to the root
+// and handed to the purge, so an empty or foreign name must not reach it.
+func pendingPurgeTag(name string) (string, bool) {
+	tag, ok := strings.CutSuffix(name, purgePendingSuffix)
+	if !ok || len(tag) != 32 {
+		return "", false
+	}
+	if _, err := hex.DecodeString(tag); err != nil || strings.ToLower(tag) != tag {
+		return "", false
+	}
+	return tag, true
+}
+
+// purgePending reports whether this owner's marker exists. An unreadable
+// marker is not taken as absent: that would open the state the purge meant
+// to delete.
+func purgePending(root, tag string) (bool, error) {
+	if _, err := os.Lstat(purgePendingPath(root, tag)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("%w: read pending purge: %w", ErrPurgeIncomplete, err)
+	}
+	return true, nil
+}
+
+// markPurgePending records durably that this owner's purge has started: the
+// file is synced and so is the root that names it, before any erase step.
+// The caller holds the purge lock, which created the root.
+func markPurgePending(root, tag string) error {
+	path := purgePendingPath(root, tag)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("record pending chat state purge: %w", err)
+	}
+	if err := restrictFileToOwner(path); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return syncDir(root)
+}
+
+// clearPurgePending removes the marker once the purge has finished, and syncs
+// the root so a crash cannot bring the marker back over state built later.
+func clearPurgePending(root, tag string) error {
+	if err := removePurgeMarker(purgePendingPath(root, tag)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("clear pending chat state purge: %w", err)
+	}
+	return syncDir(root)
+}
+
+// finishPendingPurge runs the purge a marker records for this owner, if any.
+// The first look is unlocked, so the common case (no marker) costs one stat.
+// What was seen there is stale by the time the lock is held: the purge may
+// have finished and a new sign-in minted a new key. So the marker is looked
+// at again under the lock, and only a marker still there is acted on.
+func finishPendingPurge(secrets keychain.SecretStore, root, tag string) error {
+	pending, err := purgePending(root, tag)
+	if err != nil || !pending {
+		return err
+	}
+	pendingPurgeObserved()
+	return withPurgeLock(root, func() error {
+		return finishPendingPurgeLocked(secrets, root, tag)
+	})
+}
+
+// finishPendingPurgeLocked is finishPendingPurge for a caller that already
+// holds the purge lock.
+func finishPendingPurgeLocked(secrets keychain.SecretStore, root, tag string) error {
+	pending, err := purgePending(root, tag)
+	if err != nil || !pending {
+		return err
+	}
+	_, err = purgeOwner(secrets, root, tag)
+	return err
 }
 
 // ────────────────────────────────────────────────────────────────────────

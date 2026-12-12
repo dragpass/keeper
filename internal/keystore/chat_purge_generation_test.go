@@ -85,6 +85,13 @@ func TestChatPurgeThatFailsPartwayRevokesTheRuntime(t *testing.T) {
 	store := sealKeyUndeletableStore{SecretStore: testdouble.NewMemorySecretStore()}
 	app := NewApp(Deps{Store: store, Clock: clock.Now})
 	generation := bindPurgeOwner(t, store)
+	// The owner has chat state (a seal key and its directory): a purge of an
+	// owner with nothing on this device erases nothing and succeeds.
+	owned, err := chatstate.Open(store, purgeOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned.Close()
 	epoch := claimed(t, app, clock, holderA, sessionA, "")
 
 	response := app.HandleRequest(purgeFrameWith(t, generation))

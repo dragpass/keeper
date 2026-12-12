@@ -214,6 +214,16 @@ func DropKeyPackagesExcept(secrets keychain.SecretStore, ownerAccountID, leaf st
 	if !validLeafFingerprint(leaf) {
 		return 0, errors.New("key package pool leaf is not a fingerprint")
 	}
+	// A purge that did not finish is finished first, so the leftover seal key
+	// it meant to delete neither opens the pool nor stands in for "has a seal
+	// key" below.
+	root, err := Root()
+	if err != nil {
+		return 0, err
+	}
+	if err := finishPendingPurge(secrets, root, ownerTag(ownerAccountID)); err != nil {
+		return 0, err
+	}
 	master, err := loadSealKey(secrets, ownerAccountID)
 	if errors.Is(err, keychain.ErrSecretNotFound) {
 		return 0, nil

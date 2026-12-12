@@ -19,6 +19,10 @@ import (
 
 const sealKeyBytes = 32
 
+// sealLockName is the state root's lock file. createSealKey mints under it
+// and every purge runs under it (withPurgeLock).
+const sealLockName = "seal" + lockSuffix
+
 // Labels for the four things the seal key is used for. One key with four
 // labels rather than four keyring entries: the derivation is what separates
 // them, and a second entry would be a second thing to keep in step during a
@@ -85,16 +89,32 @@ func loadSealKey(secrets keychain.SecretStore, ownerAccountID string) ([]byte, e
 func createSealKey(secrets keychain.SecretStore, root, ownerAccountID string) ([]byte, error) {
 	// The owner's directory is created with the key, before any conversation
 	// needs it, so that a seal key always has a directory. A device reset finds
-	// owners by listing directories; a key with none would outlive the reset
-	// that is supposed to take it.
-	if err := ensureOwnerOnlyDir(root, filepath.Join(root, ownerTag(ownerAccountID))); err != nil {
+	// owners by listing directories and pending-purge markers; a key with
+	// neither would outlive the reset that is supposed to take it. A purge
+	// that removes the directory and fails to delete the key leaves the
+	// marker (purgeOwner).
+	//
+	// It is created under the lock, after any pending purge is finished: a
+	// purge removes it, and one finished here would otherwise leave the new
+	// key without it.
+	if err := ensureOwnerOnlyDir(root); err != nil {
 		return nil, err
 	}
-	release, err := acquireConversationLock(filepath.Join(root, "seal"+lockSuffix), LockTimeout)
+	release, err := acquireConversationLock(filepath.Join(root, sealLockName), LockTimeout)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+
+	// A purge that started after Open looked for its marker may have failed
+	// while this waited for the lock; minting would then adopt the key it
+	// meant to delete.
+	if err := finishPendingPurgeLocked(secrets, root, ownerTag(ownerAccountID)); err != nil {
+		return nil, err
+	}
+	if err := ensureOwnerOnlyDir(filepath.Join(root, ownerTag(ownerAccountID))); err != nil {
+		return nil, err
+	}
 
 	if key, err := loadSealKey(secrets, ownerAccountID); err == nil {
 		return key, nil
@@ -133,12 +153,12 @@ func (s *Store) conversationTag(conversationID string) string {
 
 // ownerTag names one owner's directory and their seal key slot. Unlike
 // conversationTag it is keyed by nothing, and that is what a device reset
-// depends on: it enumerates the directories under the state root and has to
-// name the seal key slot of each one, without having been told which accounts
-// exist — SecretStore offers Get / Set / Delete and no listing, and the action
-// a user reaches for when the server-side account is gone has no account id to
-// pass. A keyed tag would make those slots unreachable from that sweep. The
-// hygiene is unchanged: neither form can be walked back to an account id, and
+// depends on: it enumerates the directories and pending-purge markers under
+// the state root and has to name the seal key slot of each one, without having
+// been told which accounts exist — SecretStore offers Get / Set / Delete and
+// no listing, and the action a user reaches for when the server-side account
+// is gone has no account id to pass. A keyed tag would make those slots
+// unreachable from that sweep. The hygiene is unchanged: neither form can be walked back to an account id, and
 // both are visible only to the user who can already read the keyring.
 func ownerTag(ownerAccountID string) string {
 	sum := sha256.Sum256([]byte(ownerTagDomain + ownerAccountID))
