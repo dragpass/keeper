@@ -1,6 +1,6 @@
 # DragPass Keeper
 
-The open-source native key-custody helper for the [DragPass Chrome Extension](https://chromewebstore.google.com/detail/blindfold/cmgjlocmnppfpknaipdfodjhbplnhimk?hl=ko&utm_source=ext_sidebar) (**v1.0.2**). It performs the RSA / AES crypto and holds private key material so that keys never enter the browser, which is what makes DragPass's end-to-end encryption verifiable.
+The open-source native key-custody helper for the [DragPass Chrome Extension](https://chromewebstore.google.com/detail/blindfold/cmgjlocmnppfpknaipdfodjhbplnhimk?hl=ko&utm_source=ext_sidebar) (**v1.0.2**). It performs the RSA / AES crypto and holds private key material so that private keys never enter the browser. Its source is open so the key handling can be reviewed.
 
 <sub>English | [한국어](README.ko.md) | [日本語](README.ja.md)</sub>
 

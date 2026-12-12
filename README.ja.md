@@ -1,6 +1,6 @@
 # DragPass Keeper
 
-[DragPass Chrome Extension](https://chromewebstore.google.com/detail/blindfold/cmgjlocmnppfpknaipdfodjhbplnhimk?hl=ko&utm_source=ext_sidebar)（**v1.0.2**）向けの、オープンソースなネイティブ鍵カストディ用ヘルパーです。RSA / AES の暗号処理を実行し、秘密鍵のマテリアルを保持することで、鍵がブラウザに一切入らないようにします。これが DragPass のエンドツーエンド暗号化を検証可能にしている仕組みです。
+[DragPass Chrome Extension](https://chromewebstore.google.com/detail/blindfold/cmgjlocmnppfpknaipdfodjhbplnhimk?hl=ko&utm_source=ext_sidebar)（**v1.0.2**）向けの、オープンソースなネイティブ鍵カストディ用ヘルパーです。RSA / AES の暗号処理を実行し、秘密鍵のマテリアルを保持することで、秘密鍵がブラウザに入らないようにします。ソースが公開されているため、鍵の扱いを確認できます。
 
 <sub>[English](README.md) | [한국어](README.ko.md) | 日本語</sub>
 
