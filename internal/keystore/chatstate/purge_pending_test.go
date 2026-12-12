@@ -221,6 +221,9 @@ func TestPurgeWithNothingToEraseSucceedsInAnUnwritableConfigDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory mode bits do not restrict writes on Windows")
 	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory mode bits, so the config dir cannot be made unwritable")
+	}
 	config := t.TempDir()
 	t.Setenv(RootEnvVar, filepath.Join(config, "chat-state"))
 	if err := os.Chmod(config, 0o500); err != nil {
@@ -237,6 +240,9 @@ func TestPurgeWithNothingToEraseSucceedsInAnUnwritableConfigDir(t *testing.T) {
 func TestAFailedDirectoryRemovalKeepsThePurgePending(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory mode bits do not restrict writes on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory mode bits, so the removal cannot be made to fail")
 	}
 	store, secrets := newTestStore(t)
 	if _, err := store.Reserve(testConvA, 1, noWatermark); err != nil {
