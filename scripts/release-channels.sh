@@ -23,9 +23,10 @@
 # Anything else fails, CRLF line endings included, so a broken file stops the
 # release instead of publishing a guess.
 #
-# files and prune classify every file by its basename. A file that belongs to
-# no channel, or a selected channel that is on but has no file, fails the
-# command before anything is printed or deleted.
+# files and prune classify every file by its basename. An entry that is not a
+# regular file, a file that belongs to no channel, or a selected channel that
+# is on but does not have exactly its expected files fails the command before
+# anything is printed or deleted.
 set -eu
 
 usage() {
@@ -101,14 +102,40 @@ channel_of() {
   esac
 }
 
+# expected_files CHANNEL prints the basename of every file a complete channel
+# has, one line per file. The Windows installer and the bare Windows binary
+# share one name, so that name appears twice.
+expected_files() {
+  case "$1" in
+    linux)
+      printf '%s\n' dragpass-keeper-linux-x86_64 dragpass-keeper-linux-arm64 \
+        dragpass-keeper-linux-x86_64.deb dragpass-keeper-linux-arm64.deb
+      ;;
+    macos)
+      printf '%s\n' dragpass-keeper-macos-x86_64 dragpass-keeper-macos-arm64 \
+        dragpass-keeper-macos-x86_64.pkg dragpass-keeper-macos-arm64.pkg
+      ;;
+    windows)
+      printf '%s\n' dragpass-keeper.exe dragpass-keeper.exe
+      ;;
+  esac
+}
+
 # classify DIR... writes "<channel> <path>" for every regular file under the
-# dirs to $work/classified. It fails, before anything is deleted, when a file
-# belongs to no channel or when a channel that is on and selected has no file.
+# dirs to $work/classified. It fails, before anything is deleted, when an entry
+# is neither a directory nor a regular file (a symbolic link, say), when a file
+# belongs to no channel, or when a channel that is on and selected does not
+# have exactly its expected files.
 classify() {
   [ "$#" -gt 0 ] || die "no directory given"
   for dir in "$@"; do
     [ -d "$dir" ] || die "$dir: not a directory"
   done
+  find "$@" ! -type d ! -type f >"$work/other"
+  if [ -s "$work/other" ]; then
+    sed 's/^/release-channels: not a regular file: /' "$work/other" >&2
+    die "release directories hold entries that are not regular files; nothing was changed"
+  fi
   find "$@" -type f >"$work/found"
   LC_ALL=C sort "$work/found" >"$work/sorted"
   : >"$work/classified"
@@ -125,8 +152,17 @@ classify() {
   [ "$unknown" -eq 0 ] || die "unrecognized release files; nothing was changed"
   for channel in linux macos windows; do
     selected "$channel" || continue
-    grep -q "^$channel " "$work/classified" ||
-      die "channel $channel is on but has no file under: $*"
+    expected_files "$channel" | LC_ALL=C sort >"$work/want"
+    : >"$work/have"
+    while read -r owner path; do
+      if [ "$owner" = "$channel" ]; then
+        echo "${path##*/}" >>"$work/have"
+      fi
+    done <"$work/classified"
+    LC_ALL=C sort "$work/have" >"$work/have.sorted"
+    if ! cmp -s "$work/want" "$work/have.sorted"; then
+      die "channel $channel is on but its files under $* are not exactly: $(tr '\n' ' ' <"$work/want")(found: $(tr '\n' ' ' <"$work/have.sorted"))"
+    fi
   done
 }
 

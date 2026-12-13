@@ -358,11 +358,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           channels="$(scripts/release-channels.sh names release-channels.txt)"
+          channel_state="$(scripts/release-channels.sh check release-channels.txt)"
+          channel_line="Channels in this release: ${channels}."
+          case "$channel_state" in
+            *=false*) channel_line="${channel_line} Packages for the other platforms are not published in this release." ;;
+          esac
           {
             echo "DragPass Keeper ${GITHUB_REF_NAME}."
             echo ""
             # Outside the checksum table, so the release-hash parser skips it.
-            echo "Channels in this release: ${channels}. Packages for other platforms are not published in this release."
+            echo "$channel_line"
             echo ""
             echo "## Changes"
             echo ""

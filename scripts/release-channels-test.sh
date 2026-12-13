@@ -242,10 +242,45 @@ expect_ok "names fixed order" "linux windows" names "$tmp/reordered.txt"
 expect_ok "names linux only" "linux" names "$tmp/linux-only.txt"
 expect_ok "names all on" "linux macos windows" names "$tmp/all-on.txt"
 
-# Case 16: the checked-in channel file enables linux only.
-expect_ok "checked-in release-channels.txt is linux only" \
-  "linux=true${nl}macos=false${nl}windows=false" \
-  check "$repo/release-channels.txt"
+# Case 13b: every enabled channel needs its full set of files. A missing
+# Linux package fails prune and deletes nothing; a missing Windows bare
+# binary fails files, although the installer of the same name is present.
+fixture "$tmp/p13b"
+rm "$tmp/p13b/pkgs/dragpass-keeper-linux-arm64.deb"
+before="$(remaining "$tmp/p13b")"
+expect_fail "prune enabled channel missing one file fails" \
+  prune "$tmp/linux-only.txt" "$tmp/p13b/pkgs" "$tmp/p13b/bins"
+status=0
+expect_remaining "prune enabled channel missing one file deletes nothing" \
+  "$tmp/p13b" "$before"
+fixture "$tmp/p13c"
+rm "$tmp/p13c/bins/dragpass-keeper.exe"
+expect_fail "files enabled channel missing one file fails" \
+  files "$tmp/all-on.txt" --channel linux --channel windows \
+  "$tmp/p13c/pkgs" "$tmp/p13c/bins"
+
+# Case 13c: a symbolic link among the release files fails instead of being
+# skipped, and prune deletes nothing.
+fixture "$tmp/p13d"
+ln -s dragpass-keeper-linux-x86_64.deb "$tmp/p13d/pkgs/dragpass-keeper-linux-link.deb"
+before="$(remaining "$tmp/p13d")"
+expect_fail "prune symbolic link fails" \
+  prune "$tmp/linux-only.txt" "$tmp/p13d/pkgs" "$tmp/p13d/bins"
+status=0
+expect_remaining "prune symbolic link deletes nothing" "$tmp/p13d" "$before"
+
+# Case 16: the checked-in channel file passes check. It does not pin which
+# channels are on, so opening a channel stays a one-line change to that file.
+rc check "$repo/release-channels.txt"
+if [ "$status" -eq 0 ] &&
+  printf '%s\n' "$out" | grep -Eq '^linux=(true|false)$' &&
+  printf '%s\n' "$out" | grep -Eq '^macos=(true|false)$' &&
+  printf '%s\n' "$out" | grep -Eq '^windows=(true|false)$' &&
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 3 ]; then
+  pass "checked-in release-channels.txt passes check"
+else
+  fail "checked-in release-channels.txt passes check"
+fi
 
 echo "passed=$passed failed=$failed"
 [ "$failed" -eq 0 ]
