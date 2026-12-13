@@ -1524,6 +1524,16 @@ On Windows the marker's creation and removal are not flushed to the
 directory (as for the state files), so a power loss can lose or restore a
 marker.
 
+Limits on Linux (Secret Service). Until a pending purge finishes, another
+process of the same OS account can read the leftover seal key from an
+unlocked collection without a prompt, as it can read the current seal key;
+Keeper does not finish pending purges when it starts, only when a later
+action opens that account's chat state, a purge is retried, or the device is
+reset. A seal key left by a Keeper before 0.0.60 whose purge failed, with its
+directory gone and no marker, is not found by a device reset and is adopted
+by the next open of that account's chat state; the state directory it could
+open is already gone.
+
 The incarnation guarantee covers successful binding writes, not arbitrary
 App logins: the App currently allows login after an unanswered or failed
 binding write. A profile-wide cached incarnation also does not identify
