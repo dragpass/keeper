@@ -18,6 +18,10 @@ Download the latest release from the [Releases page](https://github.com/dragpass
 
 ### Available Packages
 
+A release lists only the platforms whose channel is on in
+[`release-channels.txt`](release-channels.txt). The packages of a platform
+whose channel is off are not published.
+
 - **macOS**:
   - `dragpass-keeper-macos-x86_64.pkg` (Intel)
   - `dragpass-keeper-macos-arm64.pkg` (Apple Silicon)

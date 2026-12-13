@@ -19,6 +19,7 @@ on:
       - Makefile
       - .goreleaser.yml
       - setup.iss
+      - release-channels.txt
       - scripts/**
       - .github/workflows/release*.yml
       - mls/Cargo.toml
@@ -127,4 +128,50 @@ jobs:
               pct=$(awk "BEGIN { printf \"%+.1f%%\", $delta * 100 / $base }")
               echo "| $name | $base | $mls | $delta | $pct |"
             done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  channels:
+    name: release channels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: release-channels.sh tests under sh and bash
+        run: |
+          sh scripts/release-channels-test.sh
+          RC_SHELL=bash bash scripts/release-channels-test.sh
+      - name: the checked-in release-channels.txt is valid
+        run: scripts/release-channels.sh check release-channels.txt
+
+  # Runs the selection release.yml uses on the real artifacts of this build,
+  # so a renamed artifact or a broken channel file shows before a tag does.
+  channel-preview:
+    name: release channel preview
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: '*-packages'
+          path: pkgs
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: '*-binaries'
+          path: bins
+          merge-multiple: true
+      - name: files a tag would publish
+        run: |
+          set -eu
+          scripts/release-channels.sh prune release-channels.txt pkgs bins
+          channels="$(scripts/release-channels.sh names release-channels.txt)"
+          find pkgs bins -type f | LC_ALL=C sort >"$RUNNER_TEMP/published"
+          {
+            echo "### Release channels on: ${channels}"
+            echo ""
+            echo "Packages and bare binaries a v* tag would publish from this build:"
+            echo ""
+            while IFS= read -r f; do
+              echo "- $f"
+            done <"$RUNNER_TEMP/published"
           } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,7 @@
+# Channels a v* tag publishes (.github/workflows/release.yml).
+# One line per known channel: "<name> <on|off>". Every known channel appears
+# exactly once. A channel that is off is still built and checked, but none
+# of its files is published, signed or attested.
+linux on
+macos off
+windows off
