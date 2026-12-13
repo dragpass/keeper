@@ -11,6 +11,10 @@
 # The vX.Y.Z tag must match internal/keystore/version/version.go. Package
 # metadata receives the tag version through make VERSION=.
 #
+# Every platform is built and checked, but only the channels turned on in
+# release-channels.txt are published, signed and attested
+# (scripts/release-channels.sh).
+#
 # GPG_PRIVATE_KEY and optional GPG_PASSPHRASE enable detached signatures.
 # Checksums remain available when signing is not configured.
 #
@@ -36,6 +40,9 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      linux: ${{ steps.channels.outputs.linux }}
+      macos: ${{ steps.channels.outputs.macos }}
+      windows: ${{ steps.channels.outputs.windows }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - name: check version consistency
@@ -49,6 +56,14 @@ jobs:
             exit 1
           fi
           echo "version=$TAG_VER" >> "$GITHUB_OUTPUT"
+      # An invalid channel file fails here, so nothing is built or published.
+      - name: read release channels
+        id: channels
+        run: |
+          set -eu
+          channels="$(scripts/release-channels.sh check release-channels.txt)"
+          echo "$channels"
+          echo "$channels" >> "$GITHUB_OUTPUT"
 
   sbom:
     name: generate SPDX SBOM
@@ -92,9 +107,12 @@ jobs:
   # Attestation runs in this workflow, not in release-build.yml, so the signer
   # identity stays release.yml (the README's verify commands name it) and the
   # PR-time check needs no id-token permission.
+  #
+  # The attest jobs gate each step on the channels instead of the whole job:
+  # release needs both jobs, and a skipped job would skip release too.
   attest-macos:
     name: attest macOS artifacts
-    needs: build
+    needs: [verify, build]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -102,34 +120,53 @@ jobs:
       attestations: write
       artifact-metadata: write
     steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: needs.verify.outputs.macos == 'true'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.verify.outputs.macos == 'true'
         with:
           name: macos-packages
           path: pkgs
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.verify.outputs.macos == 'true'
         with:
           name: macos-binaries
           path: bins
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.verify.outputs.macos == 'true'
         with:
           name: release-sbom
           path: supply-chain
+      # actions/attest falls back to other subjects when subject-path is empty,
+      # so an empty list fails here.
+      - name: list macOS subjects
+        id: subjects
+        if: needs.verify.outputs.macos == 'true'
+        run: |
+          set -eu
+          paths="$(scripts/release-channels.sh files release-channels.txt --channel macos pkgs bins)"
+          test -n "$paths"
+          echo "$paths"
+          {
+            echo 'paths<<SUBJECT_PATHS_END'
+            echo "$paths"
+            echo 'SUBJECT_PATHS_END'
+          } >> "$GITHUB_OUTPUT"
       - name: attest macOS build provenance
         id: macos_provenance
+        if: needs.verify.outputs.macos == 'true'
         uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6
         with:
-          subject-path: |
-            pkgs/*.pkg
-            bins/dragpass-keeper-macos-*
+          subject-path: ${{ steps.subjects.outputs.paths }}
       - name: attest macOS SBOM
         id: macos_sbom
+        if: needs.verify.outputs.macos == 'true'
         uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6
         with:
-          subject-path: |
-            pkgs/*.pkg
-            bins/dragpass-keeper-macos-*
+          subject-path: ${{ steps.subjects.outputs.paths }}
           sbom-path: supply-chain/dragpass-keeper.spdx.json
       - name: collect offline attestation bundles
+        if: needs.verify.outputs.macos == 'true'
         run: |
           mkdir -p attestations
           cp "${{ steps.macos_provenance.outputs.bundle-path }}" \
@@ -137,14 +174,17 @@ jobs:
           cp "${{ steps.macos_sbom.outputs.bundle-path }}" \
             attestations/macos-sbom.sigstore.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: needs.verify.outputs.macos == 'true'
         with:
           name: macos-attestations
           path: attestations/*.sigstore.json
           if-no-files-found: error
 
+  # One attest step makes one statement over all its subjects, so the subject
+  # list holds only the files of the channels that are on.
   attest-linux-windows:
     name: attest Linux and Windows artifacts
-    needs: build
+    needs: [verify, build]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -152,40 +192,55 @@ jobs:
       attestations: write
       artifact-metadata: write
     steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: needs.verify.outputs.linux == 'true' || needs.verify.outputs.windows == 'true'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.verify.outputs.linux == 'true' || needs.verify.outputs.windows == 'true'
         with:
           pattern: '*-packages'
           path: pkgs
           merge-multiple: true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.verify.outputs.linux == 'true' || needs.verify.outputs.windows == 'true'
         with:
           pattern: '*-binaries'
           path: bins
           merge-multiple: true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.verify.outputs.linux == 'true' || needs.verify.outputs.windows == 'true'
         with:
           name: release-sbom
           path: supply-chain
+      # actions/attest falls back to other subjects when subject-path is empty,
+      # so an empty list fails here.
+      - name: list Linux and Windows subjects
+        id: subjects
+        if: needs.verify.outputs.linux == 'true' || needs.verify.outputs.windows == 'true'
+        run: |
+          set -eu
+          paths="$(scripts/release-channels.sh files release-channels.txt --channel linux --channel windows pkgs bins)"
+          test -n "$paths"
+          echo "$paths"
+          {
+            echo 'paths<<SUBJECT_PATHS_END'
+            echo "$paths"
+            echo 'SUBJECT_PATHS_END'
+          } >> "$GITHUB_OUTPUT"
       - name: attest Linux and Windows build provenance
         id: linux_windows_provenance
+        if: needs.verify.outputs.linux == 'true' || needs.verify.outputs.windows == 'true'
         uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6
         with:
-          subject-path: |
-            pkgs/*.deb
-            pkgs/*.exe
-            bins/dragpass-keeper-linux-*
-            bins/dragpass-keeper.exe
+          subject-path: ${{ steps.subjects.outputs.paths }}
       - name: attest Linux and Windows SBOM
         id: linux_windows_sbom
+        if: needs.verify.outputs.linux == 'true' || needs.verify.outputs.windows == 'true'
         uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6
         with:
-          subject-path: |
-            pkgs/*.deb
-            pkgs/*.exe
-            bins/dragpass-keeper-linux-*
-            bins/dragpass-keeper.exe
+          subject-path: ${{ steps.subjects.outputs.paths }}
           sbom-path: supply-chain/dragpass-keeper.spdx.json
       - name: collect offline attestation bundles
+        if: needs.verify.outputs.linux == 'true' || needs.verify.outputs.windows == 'true'
         run: |
           mkdir -p attestations
           cp "${{ steps.linux_windows_provenance.outputs.bundle-path }}" \
@@ -193,6 +248,7 @@ jobs:
           cp "${{ steps.linux_windows_sbom.outputs.bundle-path }}" \
             attestations/linux-windows-sbom.sigstore.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: needs.verify.outputs.linux == 'true' || needs.verify.outputs.windows == 'true'
         with:
           name: linux-windows-attestations
           path: attestations/*.sigstore.json
@@ -200,7 +256,7 @@ jobs:
 
   release:
     name: sign + checksums + publish
-    needs: [build, attest-macos, attest-linux-windows]
+    needs: [verify, build, attest-macos, attest-linux-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -233,6 +289,11 @@ jobs:
           pattern: '*-attestations'
           path: supply-chain
           merge-multiple: true
+      # Deletes the files of channels that are off before anything is hashed,
+      # signed or uploaded: the checksum table, SHA256SUMS, the .sig files and
+      # the release assets all follow from the pruned directories.
+      - name: drop channels that are off
+        run: scripts/release-channels.sh prune release-channels.txt pkgs bins
       - name: flatten assets
         run: |
           mkdir -p dist
@@ -296,8 +357,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          channels="$(scripts/release-channels.sh names release-channels.txt)"
           {
             echo "DragPass Keeper ${GITHUB_REF_NAME}."
+            echo ""
+            # Outside the checksum table, so the release-hash parser skips it.
+            echo "Channels in this release: ${channels}. Packages for other platforms are not published in this release."
             echo ""
             echo "## Changes"
             echo ""
@@ -327,14 +392,16 @@ jobs:
             --notes-file /tmp/notes.md \
             dist/*
 
-  # Homebrew tap 채널 — GoReleaser 가 darwin tar.gz 를 릴리스에 append 하고
-  # dragpass/homebrew-tap 의 Formula/keeper.rb 를 자동 갱신한다 (.goreleaser.yml).
+  # Homebrew tap: GoReleaser appends the darwin tar.gz to the release and
+  # updates Casks/keeper.rb in dragpass/homebrew-tap (.goreleaser.yml). The job
+  # runs only when the macos channel is on.
   # The post-build hook in .goreleaser.yml runs the release check on each
   # binary before it is archived, so a failing binary stops GoReleaser before
   # it publishes the archive or updates the tap.
   brew:
     name: goreleaser brew tap
-    needs: release
+    needs: [verify, release]
+    if: ${{ needs.verify.outputs.macos == 'true' }}
     runs-on: macos-15
     env:
       # Same minimum macOS as the release-build.yml macOS job.
@@ -442,7 +509,8 @@ jobs:
 
   winget:
     name: submit WinGet update
-    needs: release
+    needs: [verify, release]
+    if: ${{ needs.verify.outputs.windows == 'true' }}
     runs-on: windows-latest
     env:
       WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
