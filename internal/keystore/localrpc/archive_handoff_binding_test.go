@@ -1,10 +1,12 @@
 package localrpc
 
 import (
+	"context"
 	"encoding/json"
+	"testing"
+
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
-	"testing"
 )
 
 func TestArchiveHandoffRouteBindsNamedArchiveRecipient(t *testing.T) {
@@ -18,7 +20,7 @@ func TestArchiveHandoffRouteBindsNamedArchiveRecipient(t *testing.T) {
 	if err := json.Unmarshal(body, &request); err != nil {
 		t.Fatal(err)
 	}
-	bound, err := bindArchiveRewrap(server, &request)
+	bound, err := bindArchiveRewrap(server, context.Background(), &request)
 	if err != nil {
 		t.Fatalf("named handoff binding refused: %v", err)
 	}
@@ -34,7 +36,7 @@ func TestArchiveRotationRouteBindsNamedOwnerAndStage(t *testing.T) {
 	if err := keychain.OrgArchiveStagingSlot(routeOwner).SavePublic(server.app.Store, key.PublicKey); err != nil {
 		t.Fatal(err)
 	}
-	bound, err := bindArchiveRewrap(server, &appArchiveRewrap{OrgID: routeOwner, OwnerAccountID: routeOwner, ToStagedArchiveKey: true, WrappedForArchiveB64: "AA=="})
+	bound, err := bindArchiveRewrap(server, context.Background(), &appArchiveRewrap{OrgID: routeOwner, OwnerAccountID: routeOwner, ToStagedArchiveKey: true, WrappedForArchiveB64: "AA=="})
 	if err != nil {
 		t.Fatalf("named rotation binding refused: %v", err)
 	}

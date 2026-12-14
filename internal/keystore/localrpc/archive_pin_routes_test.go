@@ -1,6 +1,7 @@
 package localrpc
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -32,7 +33,7 @@ func TestArchiveQuorumCombineRouteTakesOnlyPinnedRecipients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	begun := server.app.HandleAppRequest(session, "", []byte(`{"action":"archive_session_begin","payload":{"org_id":"`+routeOnlyOrg+`","app_login":{"account_id":"`+binding.AccountID+`","generation":"`+binding.ChatStateGeneration+`"}}}`))
+	begun := server.app.HandleAppRequest(context.Background(), session, "", []byte(`{"action":"archive_session_begin","payload":{"org_id":"`+routeOnlyOrg+`","app_login":{"account_id":"`+binding.AccountID+`","generation":"`+binding.ChatStateGeneration+`"}}}`))
 	var sessionData proto.ArchiveSessionBeginResponseData
 	if !begun.Success {
 		t.Fatal("session begin:", begun.ErrorCode)

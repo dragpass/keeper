@@ -34,7 +34,7 @@ func runPasswordRewrap(s *Server, request appRequest, input any) (proto.BaseResp
 	if in.NewPassword == "" {
 		return proto.BaseResponse{}, errAppRouteRefused
 	}
-	return s.handleSteps(request.token, request.epoch, func(step stepFunc) (proto.BaseResponse, error) {
+	return s.handleSteps(request, func(step stepFunc) (proto.BaseResponse, error) {
 		restore, err := json.Marshal(proto.DEKRotateToDeviceKeyRequest{
 			Password:        in.Password,
 			EncryptedDEKB64: in.EncryptedDEKB64,

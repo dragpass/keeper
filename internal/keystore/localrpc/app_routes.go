@@ -2,6 +2,7 @@ package localrpc
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,7 +20,7 @@ type appRoute struct {
 	input  func() any
 	// bind turns the decoded input into the action payload. It runs after
 	// the strict decode and may consult this Keeper's own state.
-	bind func(s *Server, input any) (any, error)
+	bind func(s *Server, ctx context.Context, input any) (any, error)
 	// plainLimit caps the opened request. Zero means maxRequestBytes.
 	plainLimit int
 	// run replaces the single action for a route Keeper composes itself
@@ -162,16 +163,16 @@ type appManyRecipient struct {
 	OrgArchive         bool                           `json:"org_archive,omitempty"`
 }
 
-func bindGenerateToOwnKey(s *Server, input any) (any, error) {
+func bindGenerateToOwnKey(s *Server, ctx context.Context, input any) (any, error) {
 	in := input.(*appGenerate)
-	own, err := s.ownPublicKey()
+	own, err := s.ownPublicKey(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return proto.GroupDEKGenerateAndOpenRequest{MyPublicKey: own, GrantContext: in.GrantContext}, nil
 }
 
-func bindMemberRewrap(_ *Server, input any) (any, error) {
+func bindMemberRewrap(_ *Server, _ context.Context, input any) (any, error) {
 	in := input.(*appMemberRewrap)
 	if in.OwnerAccountID == "" || in.OtherAccountID == "" {
 		return nil, errAppRouteRefused
@@ -190,7 +191,7 @@ func bindMemberRewrap(_ *Server, input any) (any, error) {
 	}, nil
 }
 
-func bindManyRewrap(s *Server, input any) (any, error) {
+func bindManyRewrap(s *Server, ctx context.Context, input any) (any, error) {
 	in := input.(*appManyRewrap)
 	if in.OwnerAccountID == "" || len(in.Recipients) == 0 {
 		return nil, errAppRouteRefused
@@ -211,7 +212,7 @@ func bindManyRewrap(s *Server, input any) (any, error) {
 			}
 		default:
 			if own == "" {
-				key, err := s.ownPublicKey()
+				key, err := s.ownPublicKey(ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -245,9 +246,9 @@ func bindManyRewrap(s *Server, input any) (any, error) {
 // ownPublicKey is this Keeper's active account public key, read through the
 // same action the App could call, so the route holds no keychain access of
 // its own.
-func (s *Server) ownPublicKey() (string, error) {
+func (s *Server) ownPublicKey(ctx context.Context) (string, error) {
 	return readOwnPublicKey(func(action string, payload []byte) (proto.BaseResponse, error) {
-		return s.handle("", action, payload)
+		return s.handle(ctx, "", action, payload)
 	})
 }
 
@@ -285,7 +286,7 @@ func (s *Server) serveAppRoute(w http.ResponseWriter, r *http.Request, route app
 		response, err = route.run(s, request, input)
 	case route.bind != nil:
 		var bound any
-		if bound, err = route.bind(s, input); err == nil {
+		if bound, err = route.bind(s, request.ctx, input); err == nil {
 			var encoded []byte
 			if encoded, err = json.Marshal(bound); err == nil {
 				response, err = s.handleRequest(request, route.action, encoded)

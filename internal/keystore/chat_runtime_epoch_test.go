@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -63,7 +64,7 @@ func TestChatRuntimeEpochIsStableWithoutARevocation(t *testing.T) {
 func TestChatRuntimeAppGatedCallWithoutAnEpochNeedsTheLease(t *testing.T) {
 	app, clock, _ := newLeaseApp(t)
 	claimed(t, app, clock, holderA, sessionA, "")
-	if response := app.HandleAppRequest(sessionA, "", []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app.HandleAppRequest(context.Background(), sessionA, "", []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("a gated call without an epoch: %+v", response)
 	}
 }
@@ -84,7 +85,7 @@ func TestChatRuntimeExtensionRevocationWinsOverALiveAppLease(t *testing.T) {
 				frame = string(purgeFrameWith(t, bindPurgeOwner(t, store)))
 			}
 			epoch := claimed(t, app, clock, holderA, sessionA, "")
-			if response := app.HandleAppRequest(sessionA, epoch, []byte(gatedFrame)); !gatedActionRan(response) {
+			if response := app.HandleAppRequest(context.Background(), sessionA, epoch, []byte(gatedFrame)); !gatedActionRan(response) {
 				t.Fatalf("the holder's gated call: %+v", response)
 			}
 			if response := app.HandleRequest([]byte(gatedFrame)); response.ErrorCode != ErrCodeChatAppCallerRequired {
@@ -96,7 +97,7 @@ func TestChatRuntimeExtensionRevocationWinsOverALiveAppLease(t *testing.T) {
 			}
 
 			before := store.calls.Load()
-			if reason := revokedReason(t, app.HandleAppRequest(sessionA, epoch, []byte(gatedFrame))); reason != tc.reason {
+			if reason := revokedReason(t, app.HandleAppRequest(context.Background(), sessionA, epoch, []byte(gatedFrame))); reason != tc.reason {
 				t.Fatalf("reason = %q, want %q", reason, tc.reason)
 			}
 			if store.calls.Load() != before {
@@ -105,7 +106,7 @@ func TestChatRuntimeExtensionRevocationWinsOverALiveAppLease(t *testing.T) {
 			if claim := app.ClaimChatRuntime(holderA, sessionA, farSession(clock), epoch); claim.Granted || claim.Revoked != tc.reason {
 				t.Fatalf("re-claim with the revoked epoch: %+v", claim)
 			}
-			if response := app.HandleAppChatWrite(sessionA, epoch, []byte(`{"action":"ping"}`)); revokedReason(t, response) != tc.reason {
+			if response := app.HandleAppChatWrite(context.Background(), sessionA, epoch, []byte(`{"action":"ping"}`)); revokedReason(t, response) != tc.reason {
 				t.Fatalf("chat write with the revoked epoch: %+v", response)
 			}
 
@@ -118,7 +119,7 @@ func TestChatRuntimeExtensionRevocationWinsOverALiveAppLease(t *testing.T) {
 			if fresh == epoch {
 				t.Fatal("the revocation did not move the epoch")
 			}
-			if response := app.HandleAppRequest(sessionB, fresh, []byte(gatedFrame)); !gatedActionRan(response) {
+			if response := app.HandleAppRequest(context.Background(), sessionB, fresh, []byte(gatedFrame)); !gatedActionRan(response) {
 				t.Fatalf("the new runtime's gated call: %+v", response)
 			}
 
@@ -140,13 +141,13 @@ func TestChatRuntimeAppPurgeRevokesItsOwnEpoch(t *testing.T) {
 	app, clock, store := newLeaseApp(t)
 	frame := purgeFrameWith(t, bindPurgeOwner(t, store))
 	epoch := claimed(t, app, clock, holderA, sessionA, "")
-	if response := app.HandleAppRequest(sessionA, epoch, frame); !response.Success {
+	if response := app.HandleAppRequest(context.Background(), sessionA, epoch, frame); !response.Success {
 		t.Fatalf("App purge: %+v", response)
 	}
-	if reason := revokedReason(t, app.HandleAppRequest(sessionA, epoch, []byte(gatedFrame))); reason != ChatRuntimeRevokedPurged {
+	if reason := revokedReason(t, app.HandleAppRequest(context.Background(), sessionA, epoch, []byte(gatedFrame))); reason != ChatRuntimeRevokedPurged {
 		t.Fatalf("reason = %q", reason)
 	}
-	if response := app.HandleAppRequest(sessionA, epoch, []byte(resetFrame)); revokedReason(t, response) != ChatRuntimeRevokedPurged {
+	if response := app.HandleAppRequest(context.Background(), sessionA, epoch, []byte(resetFrame)); revokedReason(t, response) != ChatRuntimeRevokedPurged {
 		t.Fatalf("reset from the revoked App: %+v", response)
 	}
 }
@@ -155,7 +156,7 @@ func TestChatRuntimeAppPurgeRevokesItsOwnEpoch(t *testing.T) {
 func TestChatRuntimeAppResetNeedsTheLease(t *testing.T) {
 	app, _, store := newLeaseApp(t)
 	before := store.calls.Load()
-	if response := app.HandleAppRequest(sessionA, "", []byte(resetFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app.HandleAppRequest(context.Background(), sessionA, "", []byte(resetFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("App reset without the lease: %+v", response)
 	}
 	if store.calls.Load() != before {
@@ -168,18 +169,18 @@ func TestChatRuntimeAppResetNeedsTheLease(t *testing.T) {
 func TestChatRuntimeChatWriteNeedsTheLeaseAndTheEpoch(t *testing.T) {
 	app, clock, _ := newLeaseApp(t)
 	ping := []byte(`{"action":"ping"}`)
-	if response := app.HandleAppChatWrite(sessionA, "", ping); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app.HandleAppChatWrite(context.Background(), sessionA, "", ping); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("chat write without a lease: %+v", response)
 	}
 	epoch := claimed(t, app, clock, holderA, sessionA, "")
-	if response := app.HandleAppChatWrite(sessionA, epoch, ping); !response.Success {
+	if response := app.HandleAppChatWrite(context.Background(), sessionA, epoch, ping); !response.Success {
 		t.Fatalf("chat write with the lease: %+v", response)
 	}
-	if response := app.HandleAppChatWrite(sessionB, epoch, ping); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app.HandleAppChatWrite(context.Background(), sessionB, epoch, ping); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("chat write from another session: %+v", response)
 	}
 	clock.advance(ChatRuntimeLeaseTTL)
-	if response := app.HandleAppChatWrite(sessionA, epoch, ping); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app.HandleAppChatWrite(context.Background(), sessionA, epoch, ping); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("chat write after the lease lapsed: %+v", response)
 	}
 }

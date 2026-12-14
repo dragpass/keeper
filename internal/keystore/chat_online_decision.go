@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"crypto/hmac"
 	"encoding/base64"
 	"encoding/json"
@@ -135,9 +136,12 @@ type chatOnlineScope struct {
 // PrepareChatOnline mints a challenge for one protected call of the App
 // (lv78 K2). It is answered before the App asks the API, so the challenge
 // deadline starts before the API's check.
-func (a *App) PrepareChatOnline(loginGeneration string, in proto.ChatOnlinePrepareRequest) proto.BaseResponse {
+func (a *App) PrepareChatOnline(ctx context.Context, loginGeneration string, in proto.ChatOnlinePrepareRequest) proto.BaseResponse {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	if !dispatch.OnlineDecisionRequired(in.Action) || in.SessionIssuedAtNanos <= 0 || !proto.ChatOnlineUUID(in.TokenID) {
 		return onlineDecisionRefused()
 	}
@@ -169,6 +173,10 @@ func (a *App) PrepareChatOnline(loginGeneration string, in proto.ChatOnlinePrepa
 	copy(c.commitmentKey[:], random[32:])
 	c.commitment = proto.ChatOnlineRequestCommitment(c.commitmentKey[:], in.Action, in.Request)
 	challenge := base64.RawURLEncoding.EncodeToString(random[:32])
+	// The reads above may have waited on the keyring (lv173).
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	if !a.chatOnline.put(challenge, c, a.Clock()) {
 		return onlineDecisionRefused()
 	}
@@ -190,9 +198,12 @@ func (a *App) PrepareChatOnline(loginGeneration string, in proto.ChatOnlinePrepa
 // passed, the answer is withheld as chat_online_output_withheld, not as a
 // refusal: state the action wrote is not rolled back, so the App must read it
 // again.
-func (a *App) ExecuteChatOnline(session, epoch, loginGeneration string, in proto.ChatOnlineExecuteRequest) proto.BaseResponse {
+func (a *App) ExecuteChatOnline(ctx context.Context, session, epoch, loginGeneration string, in proto.ChatOnlineExecuteRequest) proto.BaseResponse {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	if in.Decision == nil || in.Decision.Validate() != nil || a.ServerKeyVerifier == nil {
 		return onlineDecisionRefused()
 	}
@@ -216,6 +227,11 @@ func (a *App) ExecuteChatOnline(session, epoch, loginGeneration string, in proto
 	device, found, err := keychain.GetDeviceID(a.Store)
 	if err != nil || !found || device != c.deviceID {
 		return onlineDecisionRefused()
+	}
+	// The sign-in re-read may have waited on the keyring; a caller that left
+	// meanwhile keeps its challenge unconsumed (lv173).
+	if callerLeft(ctx) {
+		return callerGone()
 	}
 	now = a.Clock()
 	consumed, ok := a.chatOnline.consume(decision.Challenge, now)

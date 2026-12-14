@@ -1,6 +1,7 @@
 package localrpc
 
 import (
+	"context"
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -16,7 +17,7 @@ func TestGroupRewrapPrepareUsesPairedAppRoute(t *testing.T) {
 func TestQuorumCombineRoutePreservesDecisionAndSession(t *testing.T) {
 	decision := &proto.GroupRewrapDecision{Operation: "quorum_combine"}
 	input := &appQuorumCombine{OwnerAccountID: routeOwner, Recipients: []proto.DEKRewrapRecipient{{AccountID: routePeer}}, RecoverySessionID: "99999999-9999-4999-8999-999999999999", Decision: decision}
-	bound, err := bindQuorumCombine(nil, input)
+	bound, err := bindQuorumCombine(nil, context.Background(), input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +30,7 @@ func TestQuorumCombineRoutePreservesDecisionAndSession(t *testing.T) {
 func TestArchiveMemberRoutePreservesAuthority(t *testing.T) {
 	decision := &proto.GroupRewrapDecision{Operation: "archive_member_regrant"}
 	input := &appArchiveRewrap{OwnerAccountID: routeOwner, RecipientAccountID: routePeer, RecipientPublicKey: "test", Decision: decision}
-	bound, err := bindArchiveRewrap(nil, input)
+	bound, err := bindArchiveRewrap(nil, context.Background(), input)
 	if err != nil {
 		t.Fatal(err)
 	}

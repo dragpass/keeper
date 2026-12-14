@@ -52,21 +52,21 @@ type chatLoginCommit struct {
 	Alias     string `json:"alias"`
 }
 
-func runChatLoginStatus(s *Server, _ appRequest, _ any) (proto.BaseResponse, error) {
-	return s.app.ChatLoginStatus(), nil
+func runChatLoginStatus(s *Server, request appRequest, _ any) (proto.BaseResponse, error) {
+	return s.app.ChatLoginStatus(request.ctx), nil
 }
-func runChatLoginPrepare(s *Server, _ appRequest, input any) (proto.BaseResponse, error) {
+func runChatLoginPrepare(s *Server, request appRequest, input any) (proto.BaseResponse, error) {
 	in := input.(*chatLoginPrepare)
 	if !leaseIDPattern.MatchString(in.IntentID) || (in.Predecessor != "" && !leaseIDPattern.MatchString(in.Predecessor)) {
 		return proto.BaseResponse{}, errAppRouteRefused
 	}
-	return s.app.PrepareChatLogin(in.IntentID, in.Predecessor, in.AfterSequence), nil
+	return s.app.PrepareChatLogin(request.ctx, in.IntentID, in.Predecessor, in.AfterSequence), nil
 }
-func runChatLoginCommit(s *Server, _ appRequest, input any) (proto.BaseResponse, error) {
+func runChatLoginCommit(s *Server, request appRequest, input any) (proto.BaseResponse, error) {
 	in := input.(*chatLoginCommit)
 	validation := proto.AccountBindingSetRequest{AccountID: in.AccountID, Alias: in.Alias}
 	if !leaseIDPattern.MatchString(in.IntentID) || validation.Validate() != nil {
 		return proto.BaseResponse{}, errAppRouteRefused
 	}
-	return s.app.CommitChatLogin(in.IntentID, in.AccountID, in.Alias), nil
+	return s.app.CommitChatLogin(request.ctx, in.IntentID, in.AccountID, in.Alias), nil
 }

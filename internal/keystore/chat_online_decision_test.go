@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -28,7 +29,7 @@ func TestProtectedMLSActionWithoutADecisionIsRefused(t *testing.T) {
 			app, clock, _ := newLeaseApp(t)
 			epoch := claimed(t, app, clock, holderA, sessionA, "")
 			frame, _ := json.Marshal(map[string]any{"action": action, "request_id": "r-1", "payload": map[string]any{}})
-			response := app.HandleAppFencedRequest(sessionA, epoch, "", true, frame)
+			response := app.HandleAppFencedRequest(context.Background(), sessionA, epoch, "", true, frame)
 			if response.Success || response.ErrorCode != ErrCodeChatOnlineDecisionRequired {
 				t.Fatalf("%s without a decision: %+v", action, response)
 			}
@@ -97,7 +98,7 @@ func onlineRequest(conversation string) json.RawMessage {
 
 func (f *onlineFixture) prepare(t *testing.T, action string, request json.RawMessage) proto.ChatOnlinePrepareResponseData {
 	t.Helper()
-	response := f.app.PrepareChatOnline("", proto.ChatOnlinePrepareRequest{
+	response := f.app.PrepareChatOnline(context.Background(), "", proto.ChatOnlinePrepareRequest{
 		Action: action, Request: request, TokenID: onlineToken, SessionIssuedAtNanos: onlineSession,
 	})
 	if !response.Success {
@@ -135,7 +136,7 @@ func (f *onlineFixture) sign(t *testing.T, d proto.ChatOnlineDecision) proto.Cha
 }
 
 func (f *onlineFixture) execute(action string, request json.RawMessage, d proto.ChatOnlineDecision) proto.BaseResponse {
-	return f.app.ExecuteChatOnline(sessionA, f.epoch, "", proto.ChatOnlineExecuteRequest{Action: action, Request: request, Decision: &d})
+	return f.app.ExecuteChatOnline(context.Background(), sessionA, f.epoch, "", proto.ChatOnlineExecuteRequest{Action: action, Request: request, Decision: &d})
 }
 
 // admitted reports whether the online gate let the call reach its handler:
@@ -334,7 +335,7 @@ func TestOnlineDecisionAfterTheDeviceIDChangedIsRefused(t *testing.T) {
 func TestOnlineDecisionPreparedUnderAnotherChatSignInIsRefused(t *testing.T) {
 	f := newOnlineFixture(t)
 	request := onlineRequest(onlineConv)
-	response := f.app.PrepareChatOnline("an-earlier-chat-sign-in", proto.ChatOnlinePrepareRequest{
+	response := f.app.PrepareChatOnline(context.Background(), "an-earlier-chat-sign-in", proto.ChatOnlinePrepareRequest{
 		Action: "mls_encrypt", Request: request, TokenID: onlineToken, SessionIssuedAtNanos: onlineSession,
 	})
 	prepared, ok := response.Data.(proto.ChatOnlinePrepareResponseData)
@@ -415,7 +416,7 @@ func TestPrepareRefusesACallNoDecisionCouldAdmit(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			response := f.app.PrepareChatOnline("", proto.ChatOnlinePrepareRequest{
+			response := f.app.PrepareChatOnline(context.Background(), "", proto.ChatOnlinePrepareRequest{
 				Action: tc.action, Request: tc.request, TokenID: onlineToken, SessionIssuedAtNanos: onlineSession,
 			})
 			refusedByDecision(t, response)

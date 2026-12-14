@@ -1,6 +1,7 @@
 package localrpc
 
 import (
+	"context"
 	"encoding/base64"
 
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -49,7 +50,7 @@ const (
 	messageMaxExpiry     = 99999999999
 )
 
-func bindMessageSeal(_ *Server, input any) (any, error) {
+func bindMessageSeal(_ *Server, _ context.Context, input any) (any, error) {
 	in := input.(*appMessageSeal)
 	for _, id := range []string{in.OrgID, in.GroupID} {
 		if !validUUID(id) || id == nilUUID {

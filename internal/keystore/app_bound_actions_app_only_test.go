@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -52,7 +53,7 @@ func TestAppBoundActionsAreRefusedOnNativeMessagingAndRunNothing(t *testing.T) {
 func TestAppBoundActionsReachTheirHandlerFromTheApp(t *testing.T) {
 	app, _, _ := newLeaseApp(t)
 	for _, action := range appBoundActions {
-		response := app.HandleAppRequest(sessionA, "", []byte(`{"action":"`+action+`","request_id":"x","payload":{}}`))
+		response := app.HandleAppRequest(context.Background(), sessionA, "", []byte(`{"action":"`+action+`","request_id":"x","payload":{}}`))
 		if response.ErrorCode == ErrCodeChatAppCallerRequired || response.ErrorCode == ErrCodeChatRuntimeLeaseRequired {
 			t.Fatalf("%s from the App was refused at the gate: %+v", action, response)
 		}

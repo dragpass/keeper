@@ -39,6 +39,7 @@
 package keystore
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -273,6 +274,10 @@ type chatRuntimeCaller struct {
 	// accountOnlineDecision is the same for the account-level MLS actions
 	// (lv78 A1b); neither decision admits an action of the other set.
 	accountOnlineDecision bool
+	// ctx ends when the caller stopped waiting (callerLeft, lv173). Nil
+	// for the Native Messaging stdio loop and for the steps of a composed
+	// route, which check once before their first step.
+	ctx context.Context
 }
 
 func leaseRequired() proto.BaseResponse {
@@ -306,6 +311,11 @@ func onlineDecisionRequired() proto.BaseResponse {
 
 func (a *App) chatRuntimeGate(caller chatRuntimeCaller) dispatch.Gate {
 	return func(action string) (proto.BaseResponse, bool) {
+		// The gate runs right after requestMu is taken: a request that
+		// waited for the lock past its caller is refused before anything.
+		if callerLeft(caller.ctx) {
+			return callerGone(), false
+		}
 		if !caller.app && !nativeFramesDriveChat && dispatch.AppOnly(action) {
 			return appCallerRequired(), false
 		}
@@ -324,7 +334,7 @@ func (a *App) chatRuntimeGate(caller chatRuntimeCaller) dispatch.Gate {
 		gated, revocation := dispatch.ChatRuntimeClass(action)
 		if !gated && !caller.chatWrite {
 			if caller.app && caller.chatWork {
-				return a.chatLoginAdmission(caller.loginGeneration)
+				return a.chatLoginAdmissionWaiting(caller)
 			}
 			return proto.BaseResponse{}, true
 		}
@@ -344,7 +354,7 @@ func (a *App) chatRuntimeGate(caller chatRuntimeCaller) dispatch.Gate {
 			if !live || caller.session == "" || l.session != caller.session {
 				return leaseRequired(), false
 			}
-			if refusal, ok := a.chatLoginAdmission(caller.loginGeneration); !ok {
+			if refusal, ok := a.chatLoginAdmissionWaiting(caller); !ok {
 				return refusal, false
 			}
 			if revokes && !dispatch.ChatRuntimeRevocationDeferred(action) {

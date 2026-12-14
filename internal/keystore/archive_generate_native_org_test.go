@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -31,7 +32,7 @@ func TestNativeArchiveKeyGenerateWithOrgIsRefused(t *testing.T) {
 	if device := app.HandleRequest(frame(`{}`)); !device.Success {
 		t.Fatalf("device-wide generate over Native Messaging: %+v", device)
 	}
-	if org := app.HandleAppRequest(sessionA, "", frame(`{"org_id":"33333333-3333-4333-8333-333333333333"}`)); !org.Success {
+	if org := app.HandleAppRequest(context.Background(), sessionA, "", frame(`{"org_id":"33333333-3333-4333-8333-333333333333"}`)); !org.Success {
 		t.Fatalf("org generate from the App: %+v", org)
 	}
 }

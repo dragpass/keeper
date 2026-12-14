@@ -2,6 +2,7 @@ package localrpc
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -51,7 +52,7 @@ func TestArchiveSplitRoutesForwardTheWholeRequest(t *testing.T) {
 		}
 		payload := any(input)
 		if route.bind != nil {
-			if payload, err = route.bind(nil, input); err != nil {
+			if payload, err = route.bind(nil, context.Background(), input); err != nil {
 				t.Fatal(err)
 			}
 		}

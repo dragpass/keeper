@@ -26,6 +26,8 @@ type testAppClient struct {
 	sessionKey []byte
 	// epoch is the chat runtime epoch last granted, sent on every request.
 	epoch string
+	// timeout is how long a request waits for its answer (5 s when zero).
+	timeout time.Duration
 }
 
 func (c *testAppClient) do(method, path string, body []byte, withSession bool) (*http.Response, error) {
@@ -46,7 +48,11 @@ func (c *testAppClient) do(method, path string, body []byte, withSession bool) (
 			request.Header.Set(chatRuntimeEpochHeader, c.epoch)
 		}
 	}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	timeout := c.timeout
+	if timeout == 0 {
+		timeout = 5 * time.Second
+	}
+	client := &http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
 	return client.Do(request)
 }
 

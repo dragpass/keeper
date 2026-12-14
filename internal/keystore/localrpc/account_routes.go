@@ -1,6 +1,7 @@
 package localrpc
 
 import (
+	"context"
 	"encoding/json"
 
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -46,7 +47,7 @@ var accountRoutes = map[string]appRoute{
 // revocation failed after the local wipe went through. The check and the
 // delete run as one unit, so no other caller's delete lands between them.
 func runDeviceForget(s *Server, request appRequest, _ any) (proto.BaseResponse, error) {
-	return s.handleSteps(request.token, request.epoch, func(step stepFunc) (proto.BaseResponse, error) {
+	return s.handleSteps(request, func(step stepFunc) (proto.BaseResponse, error) {
 		status, err := step(proto.ActionDeviceKeyStatus, nil)
 		if err != nil || !status.Success {
 			return status, err
@@ -73,9 +74,9 @@ type appRotationRewrap struct {
 // bindRotationRewrap wraps to this Keeper's own pending key. A self-wrap is
 // not a peer wrap, so no account ids travel and no pin applies, as on the
 // Native Messaging path; without a pending key there is nothing to rewrap to.
-func bindRotationRewrap(s *Server, input any) (any, error) {
+func bindRotationRewrap(s *Server, ctx context.Context, input any) (any, error) {
 	in := input.(*appRotationRewrap)
-	pending, err := s.pendingPublicKey()
+	pending, err := s.pendingPublicKey(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -86,8 +87,8 @@ func bindRotationRewrap(s *Server, input any) (any, error) {
 	}, nil
 }
 
-func (s *Server) pendingPublicKey() (string, error) {
-	response, err := s.handle("", proto.ActionRotateUserKeypairStatus, nil)
+func (s *Server) pendingPublicKey(ctx context.Context) (string, error) {
+	response, err := s.handle(ctx, "", proto.ActionRotateUserKeypairStatus, nil)
 	if err != nil || !response.Success {
 		return "", errAppRouteRefused
 	}
