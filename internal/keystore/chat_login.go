@@ -1,9 +1,11 @@
 package keystore
 
 import (
+	"context"
 	"errors"
 	"time"
 
+	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -18,9 +20,12 @@ func chatLoginFailure(err error) proto.BaseResponse {
 	return proto.BaseResponse{Error: "chat session storage failed", ErrorCode: "storage_failure"}
 }
 
-func (a *App) ChatLoginStatus() proto.BaseResponse {
+func (a *App) ChatLoginStatus(ctx context.Context) proto.BaseResponse {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	state, err := keychain.ReadChatLogin(a.Store)
 	if err != nil {
 		return chatLoginFailure(err)
@@ -28,9 +33,12 @@ func (a *App) ChatLoginStatus() proto.BaseResponse {
 	return proto.BaseResponse{Success: true, Data: map[string]any{"generation": state.Generation, "ended": state.Ended, "session_binding": true, "preparation_sequence": state.PreparationSequence}}
 }
 
-func (a *App) PrepareChatLogin(id, predecessor string, after uint64) proto.BaseResponse {
+func (a *App) PrepareChatLogin(ctx context.Context, id, predecessor string, after uint64) proto.BaseResponse {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	if err := keychain.PrepareChatLogin(a.Store, id, predecessor, after); err != nil {
 		return chatLoginFailure(err)
 	}
@@ -39,9 +47,12 @@ func (a *App) PrepareChatLogin(id, predecessor string, after uint64) proto.BaseR
 
 // Commit waits for admitted Keeper work before fencing it. It does not undo
 // plaintext already returned, permits issued by the API, or signed API work.
-func (a *App) CommitChatLogin(id, accountID, alias string) proto.BaseResponse {
+func (a *App) CommitChatLogin(ctx context.Context, id, accountID, alias string) proto.BaseResponse {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	if key, err := keychain.GetPublicKey(a.Store); err != nil || key == "" {
 		return proto.BaseResponse{Error: "no active account key", ErrorCode: "not_found"}
 	}
@@ -79,11 +90,31 @@ func (a *App) chatLoginAdmission(generation string) (proto.BaseResponse, bool) {
 	return proto.BaseResponse{}, true
 }
 
-func (a *App) ClaimChatRuntimeBound(holder, session string, remaining time.Duration, epoch, generation string, sequence uint64) (ChatRuntimeClaim, string) {
+// chatLoginAdmissionWaiting is chatLoginAdmission for a gated request: its
+// keyring read may wait on a prompt, so a caller that left meanwhile is
+// refused before the gate does anything else (a revocation included).
+func (a *App) chatLoginAdmissionWaiting(caller chatRuntimeCaller) (proto.BaseResponse, bool) {
+	refusal, ok := a.chatLoginAdmission(caller.loginGeneration)
+	if ok && callerLeft(caller.ctx) {
+		return callerGone(), false
+	}
+	return refusal, ok
+}
+
+// ClaimChatRuntimeBound refuses a claim whose App stopped waiting, both
+// after the lock and after the sign-in read (which may wait on the keyring),
+// before it consumes the claim record or grants the lease (lv173).
+func (a *App) ClaimChatRuntimeBound(ctx context.Context, holder, session string, remaining time.Duration, epoch, generation string, sequence uint64) (ChatRuntimeClaim, string) {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		return ChatRuntimeClaim{}, string(errs.ErrCodeInternal)
+	}
 	if refusal, ok := a.chatLoginAdmission(generation); !ok {
 		return ChatRuntimeClaim{}, refusal.ErrorCode
+	}
+	if callerLeft(ctx) {
+		return ChatRuntimeClaim{}, string(errs.ErrCodeInternal)
 	}
 	if err := keychain.ConsumeChatClaim(a.Store, generation, holder, sequence); err != nil {
 		if errors.Is(err, keychain.ErrChatLoginStale) {
@@ -100,13 +131,13 @@ func (a *App) ClaimChatRuntimeBound(holder, session string, remaining time.Durat
 	return claim, ""
 }
 
-func (a *App) HandleAppFencedRequest(session, epoch, generation string, chatWork bool, msg []byte) proto.BaseResponse {
+func (a *App) HandleAppFencedRequest(ctx context.Context, session, epoch, generation string, chatWork bool, msg []byte) proto.BaseResponse {
 	return a.handleAs(chatRuntimeCaller{app: true, session: session, epoch: epoch,
-		loginGeneration: generation, chatWork: chatWork}, msg)
+		loginGeneration: generation, chatWork: chatWork, ctx: ctx}, msg)
 }
 
 // Kept separate from the ordinary dispatch entry point for signing routes.
-func (a *App) HandleAppFencedChatWrite(session, epoch, generation string, msg []byte) proto.BaseResponse {
+func (a *App) HandleAppFencedChatWrite(ctx context.Context, session, epoch, generation string, msg []byte) proto.BaseResponse {
 	return a.handleAs(chatRuntimeCaller{app: true, session: session, epoch: epoch,
-		loginGeneration: generation, chatWrite: true, chatWork: true}, msg)
+		loginGeneration: generation, chatWrite: true, chatWork: true, ctx: ctx}, msg)
 }

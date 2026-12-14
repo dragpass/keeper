@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"crypto/hmac"
 	"encoding/base64"
 	"encoding/json"
@@ -127,9 +128,12 @@ func accountOnlineTarget(action string, request []byte, takeover, account, devic
 // PrepareMLSAccountOnline mints a challenge for one account-level MLS call of
 // the App (lv78 A1b), with the target Keeper derived from the request. Its
 // challenges live apart from the chat ones.
-func (a *App) PrepareMLSAccountOnline(loginGeneration string, in proto.MLSAccountOnlinePrepareRequest) proto.BaseResponse {
+func (a *App) PrepareMLSAccountOnline(ctx context.Context, loginGeneration string, in proto.MLSAccountOnlinePrepareRequest) proto.BaseResponse {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	if !dispatch.AccountOnlineDecisionRequired(in.Action) || in.SessionIssuedAtNanos <= 0 || !proto.ChatOnlineUUID(in.TokenID) {
 		return onlineDecisionRefused()
 	}
@@ -167,6 +171,10 @@ func (a *App) PrepareMLSAccountOnline(loginGeneration string, in proto.MLSAccoun
 	copy(c.commitmentKey[:], random[32:])
 	c.commitment = proto.MLSAccountOnlineRequestCommitment(c.commitmentKey[:], in.Action, target, in.Request)
 	challenge := base64.RawURLEncoding.EncodeToString(random[:32])
+	// The reads above may have waited on the keyring (lv173).
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	if !a.accountOnline.put(challenge, c, a.Clock()) {
 		return onlineDecisionRefused()
 	}
@@ -181,9 +189,12 @@ func (a *App) PrepareMLSAccountOnline(loginGeneration string, in proto.MLSAccoun
 // the one-shot consume; (b) the action through the ordinary chat gate,
 // marked as admitted by an account decision; (c) the challenge deadline and
 // expiry again, withholding the output if either passed.
-func (a *App) ExecuteMLSAccountOnline(session, epoch, loginGeneration string, in proto.MLSAccountOnlineExecuteRequest) proto.BaseResponse {
+func (a *App) ExecuteMLSAccountOnline(ctx context.Context, session, epoch, loginGeneration string, in proto.MLSAccountOnlineExecuteRequest) proto.BaseResponse {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	if in.Decision == nil || in.Decision.Validate() != nil || a.ServerKeyVerifier == nil {
 		return onlineDecisionRefused()
 	}
@@ -215,6 +226,11 @@ func (a *App) ExecuteMLSAccountOnline(session, epoch, loginGeneration string, in
 			return onlineDecisionRefused()
 		}
 	}
+	// The sign-in re-read may have waited on the keyring; a caller that left
+	// meanwhile keeps its challenge unconsumed (lv173).
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	now = a.Clock()
 	consumed, ok := a.accountOnline.consume(decision.Challenge, now)
 	if !ok || consumed.context != c || !accountOnlineWindowHolds(decision, now) {
@@ -230,7 +246,7 @@ func (a *App) ExecuteMLSAccountOnline(session, epoch, loginGeneration string, in
 	}
 	defer secure.Zeroize(frame)
 	caller := chatRuntimeCaller{app: true, session: session, epoch: epoch,
-		loginGeneration: loginGeneration, chatWork: true, accountOnlineDecision: true}
+		loginGeneration: loginGeneration, chatWork: true, accountOnlineDecision: true, ctx: ctx}
 	response := dispatch.HandleRequestGatedAfter(a.Logger, a.HandlersDeps(), frame, a.chatRuntimeGate(caller), a.chatRuntimeAfter(caller))
 	if chatOnlineAfterWork != nil {
 		chatOnlineAfterWork()

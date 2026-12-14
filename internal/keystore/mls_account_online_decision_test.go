@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -113,7 +114,7 @@ func (f *onlineFixture) prepareAccount(t *testing.T, call accountCall) proto.MLS
 	if call.action == proto.ActionMLSLeafHandoverSign {
 		ensureActiveLeaf(t, f.store)
 	}
-	response := f.app.PrepareMLSAccountOnline("", proto.MLSAccountOnlinePrepareRequest{
+	response := f.app.PrepareMLSAccountOnline(context.Background(), "", proto.MLSAccountOnlinePrepareRequest{
 		Action: call.action, Request: call.request, TokenID: onlineToken,
 		SessionIssuedAtNanos: onlineSession, TakeoverRequestID: call.takeover,
 	})
@@ -156,7 +157,7 @@ func (f *onlineFixture) pss(t *testing.T, canonical string) string {
 }
 
 func (f *onlineFixture) executeAccount(call accountCall, request json.RawMessage, d proto.MLSAccountOnlineDecision) proto.BaseResponse {
-	return f.app.ExecuteMLSAccountOnline(sessionA, f.epoch, "", proto.MLSAccountOnlineExecuteRequest{Action: call.action, Request: request, Decision: &d})
+	return f.app.ExecuteMLSAccountOnline(context.Background(), sessionA, f.epoch, "", proto.MLSAccountOnlineExecuteRequest{Action: call.action, Request: request, Decision: &d})
 }
 
 // accountRan executes and reports whether the action's handler ran, with
@@ -355,7 +356,7 @@ func TestAccountPrepareRefusesACallNoDecisionCouldAdmit(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			response := f.app.PrepareMLSAccountOnline("", proto.MLSAccountOnlinePrepareRequest{
+			response := f.app.PrepareMLSAccountOnline(context.Background(), "", proto.MLSAccountOnlinePrepareRequest{
 				Action: tc.call.action, Request: tc.call.request, TokenID: onlineToken,
 				SessionIssuedAtNanos: onlineSession, TakeoverRequestID: tc.call.takeover,
 			})
@@ -432,7 +433,7 @@ func TestAccountDecisionAfterTheSignInChangedIsRefused(t *testing.T) {
 	}
 	t.Run("another chat sign-in", func(t *testing.T) {
 		f := newOnlineFixture(t)
-		response := f.app.PrepareMLSAccountOnline("an-earlier-chat-sign-in", proto.MLSAccountOnlinePrepareRequest{
+		response := f.app.PrepareMLSAccountOnline(context.Background(), "an-earlier-chat-sign-in", proto.MLSAccountOnlinePrepareRequest{
 			Action: call.action, Request: call.request, TokenID: onlineToken, SessionIssuedAtNanos: onlineSession,
 		})
 		prepared, ok := response.Data.(proto.MLSAccountOnlinePrepareResponseData)

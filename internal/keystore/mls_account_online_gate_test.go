@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 )
@@ -18,7 +19,7 @@ func TestAccountMLSActionWithoutADecisionIsRefused(t *testing.T) {
 			epoch := claimed(t, app, clock, holderA, sessionA, "")
 			frame, _ := json.Marshal(map[string]any{"action": action, "request_id": "r-1", "payload": map[string]any{}})
 			before := store.calls.Load()
-			response := app.HandleAppFencedRequest(sessionA, epoch, "", true, frame)
+			response := app.HandleAppFencedRequest(context.Background(), sessionA, epoch, "", true, frame)
 			if response.Success || response.ErrorCode != ErrCodeChatOnlineDecisionRequired {
 				t.Fatalf("%s without a decision: %+v", action, response)
 			}

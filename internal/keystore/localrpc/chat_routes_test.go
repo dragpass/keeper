@@ -2,6 +2,7 @@ package localrpc
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/base64"
@@ -686,7 +687,7 @@ func TestArchiveUnwrapAndRewrapBindsTheRotationTarget(t *testing.T) {
 	if code != http.StatusOK || result.Success || result.ErrorCode != "not_found" {
 		t.Fatalf("rotation rewrap: %d %s", code, body)
 	}
-	bound, err := bindArchiveRewrap(server, &appArchiveRewrap{WrappedForArchiveB64: wrapped, ToStagedArchiveKey: true, OwnerAccountID: routeOwner})
+	bound, err := bindArchiveRewrap(server, context.Background(), &appArchiveRewrap{WrappedForArchiveB64: wrapped, ToStagedArchiveKey: true, OwnerAccountID: routeOwner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -895,7 +896,7 @@ func TestArchiveRotationRoutesAreOrgScoped(t *testing.T) {
 	if code != http.StatusOK || result.Success || result.ErrorCode != "not_found" {
 		t.Fatalf("unsigned rotation rewrap A: %d %s", code, body)
 	}
-	bound, err := bindArchiveRewrap(server, &appArchiveRewrap{OrgID: orgA, WrappedForArchiveB64: wrapped, ToStagedArchiveKey: true, OwnerAccountID: routeOwner})
+	bound, err := bindArchiveRewrap(server, context.Background(), &appArchiveRewrap{OrgID: orgA, WrappedForArchiveB64: wrapped, ToStagedArchiveKey: true, OwnerAccountID: routeOwner})
 	if err != nil {
 		t.Fatal(err)
 	}

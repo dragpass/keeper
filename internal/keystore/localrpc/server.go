@@ -213,6 +213,15 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && longWriteRoute(r.URL.Path) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.longWriteTimeout))
 	}
+	// The request's context ends when its client leaves or when its answer
+	// can no longer be written; Keeper then refuses it instead of running it
+	// late (lv173). A proxied frame gets its own wait in
+	// serveNativeProxyMessage.
+	if r.URL.Path != "/v1/native-proxy/message" {
+		ctx, cancel := context.WithTimeout(r.Context(), s.requestWriteWait(r))
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 	if r.Method == http.MethodPost {
 		if r.Header.Get("Content-Type") != "application/json" {
 			http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
@@ -276,6 +285,17 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// requestWriteWait is the write deadline net/http and serveHTTP gave this
+// request. It is measured from a moment no earlier than the one the server
+// measured from, so a request refused for passing it could not have been
+// answered.
+func (s *Server) requestWriteWait(r *http.Request) time.Duration {
+	if r.Method == http.MethodPost && longWriteRoute(r.URL.Path) {
+		return s.longWriteTimeout
+	}
+	return s.writeTimeout
+}
+
 // appRequest is one opened, authenticated App request. epoch is the chat
 // runtime epoch the App presented ("" for none).
 type appRequest struct {
@@ -286,6 +306,8 @@ type appRequest struct {
 	plain      []byte
 	epoch      string
 	generation string
+	// ctx ends when the App stopped waiting for the answer (lv173).
+	ctx context.Context
 }
 
 // chatRuntimeEpochHeader carries the epoch the App's chat runtime was granted
@@ -367,7 +389,7 @@ func (s *Server) openAppRequest(w http.ResponseWriter, r *http.Request) (appRequ
 		return appRequest{}, false
 	}
 	current.sealed[envelope.Nonce] = struct{}{}
-	return appRequest{session: current, token: token, path: r.URL.Path, nonce: envelope.Nonce, plain: plain, epoch: epoch, generation: generation}, true
+	return appRequest{session: current, token: token, path: r.URL.Path, nonce: envelope.Nonce, plain: plain, epoch: epoch, generation: generation, ctx: r.Context()}, true
 }
 
 // writeSealed answers under the session key, bound to the request it answers.
@@ -396,7 +418,7 @@ func (s *Server) serveStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
-	response, err := s.handle(request.token, "request_key_status", nil)
+	response, err := s.handle(request.ctx, request.token, "request_key_status", nil)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -422,10 +444,14 @@ func (s *Server) serveNativeProxyMessage(w http.ResponseWriter, r *http.Request)
 	}
 	// A credential sink may run longer than the server-wide write deadline;
 	// the proxy waits for it (nativeProxyWait), so the owner must too.
-	if wait := nativeProxyWait(message); wait > s.writeTimeout {
+	wait := s.writeTimeout
+	if actionWait := nativeProxyWait(message); actionWait > wait {
+		wait = actionWait
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait))
 	}
-	response, err := json.Marshal(s.app.HandleRequest(message))
+	ctx, cancel := context.WithTimeout(r.Context(), wait)
+	defer cancel()
+	response, err := json.Marshal(s.app.HandleProxiedRequest(ctx, message))
 	secure.Zeroize(message)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -597,11 +623,13 @@ func (s *Server) signRequest(w http.ResponseWriter, r *http.Request) {
 		input.Nonce, input.BodySHA256, input.AccountID, input.TokenID, input.DeviceID,
 	}, "\n")
 	body, _ := json.Marshal(map[string]string{"canonical_request": canonical})
-	sign := s.handle
+	sign := func(session, action string, payload []byte) (proto.BaseResponse, error) {
+		return s.handle(request.ctx, session, action, payload)
+	}
 	if isChatWrite(input.Method, input.Path) {
 		sign = func(session, action string, payload []byte) (proto.BaseResponse, error) {
 			return s.dispatch(action, payload, func(msg []byte) proto.BaseResponse {
-				return s.app.HandleAppFencedChatWrite(session, request.epoch, request.generation, msg)
+				return s.app.HandleAppFencedChatWrite(request.ctx, session, request.epoch, request.generation, msg)
 			})
 		}
 	}
@@ -610,7 +638,7 @@ func (s *Server) signRequest(w http.ResponseWriter, r *http.Request) {
 			strings.Contains(input.Path, "/chat/") || strings.Contains(input.Path, "/mls")) {
 		sign = func(session, action string, payload []byte) (proto.BaseResponse, error) {
 			return s.dispatch(action, payload, func(msg []byte) proto.BaseResponse {
-				return s.app.HandleAppFencedRequest(session, request.epoch, request.generation, true, msg)
+				return s.app.HandleAppFencedRequest(request.ctx, session, request.epoch, request.generation, true, msg)
 			})
 		}
 	}
@@ -677,7 +705,7 @@ func (s *Server) signAppSessionRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, _ := json.Marshal(fields)
-	response, err := s.handle(request.token, proto.ActionSignAppSessionRefresh, body)
+	response, err := s.handle(request.ctx, request.token, proto.ActionSignAppSessionRefresh, body)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -760,17 +788,18 @@ func isChatWrite(method, path string) bool {
 
 // handle runs one action as the App caller bound to session ("" for Keeper's
 // own reads, which no lease-gated action accepts), presenting no chat runtime
-// epoch. The payload travels as the exact bytes given.
-func (s *Server) handle(session, action string, payload []byte) (proto.BaseResponse, error) {
+// epoch. The payload travels as the exact bytes given. ctx is the App
+// request's (appRequest.ctx).
+func (s *Server) handle(ctx context.Context, session, action string, payload []byte) (proto.BaseResponse, error) {
 	return s.dispatch(action, payload, func(msg []byte) proto.BaseResponse {
-		return s.app.HandleAppRequest(session, "", msg)
+		return s.app.HandleAppRequest(ctx, session, "", msg)
 	})
 }
 
 // handleRequest is handle for an opened App request, presenting its epoch.
 func (s *Server) handleRequest(request appRequest, action string, payload []byte) (proto.BaseResponse, error) {
 	return s.dispatch(action, payload, func(msg []byte) proto.BaseResponse {
-		return s.app.HandleAppFencedRequest(request.token, request.epoch, request.generation, strings.HasPrefix(request.path, "/v1/chat/"), msg)
+		return s.app.HandleAppFencedRequest(request.ctx, request.token, request.epoch, request.generation, strings.HasPrefix(request.path, "/v1/chat/"), msg)
 	})
 }
 
@@ -780,8 +809,8 @@ type stepFunc func(action string, payload []byte) (proto.BaseResponse, error)
 // handleSteps runs a composed route as one unit (keystore.App.HandleAppSteps):
 // no other request lands between its steps. steps reaches Keeper only through
 // step; s.handle inside it would wait on the lock the steps hold.
-func (s *Server) handleSteps(session, epoch string, steps func(step stepFunc) (proto.BaseResponse, error)) (proto.BaseResponse, error) {
-	return s.app.HandleAppSteps(session, epoch, func(run func([]byte) proto.BaseResponse) (proto.BaseResponse, error) {
+func (s *Server) handleSteps(request appRequest, steps func(step stepFunc) (proto.BaseResponse, error)) (proto.BaseResponse, error) {
+	return s.app.HandleAppSteps(request.ctx, request.token, request.epoch, func(run func([]byte) proto.BaseResponse) (proto.BaseResponse, error) {
 		return steps(func(action string, payload []byte) (proto.BaseResponse, error) {
 			return s.dispatch(action, payload, run)
 		})
@@ -789,7 +818,7 @@ func (s *Server) handleSteps(session, epoch string, steps func(step stepFunc) (p
 }
 
 func (s *Server) handleFencedSteps(request appRequest, epoch string, steps func(step stepFunc) (proto.BaseResponse, error)) (proto.BaseResponse, error) {
-	return s.app.HandleAppFencedSteps(request.token, epoch, request.generation, func(run func([]byte) proto.BaseResponse) (proto.BaseResponse, error) {
+	return s.app.HandleAppFencedSteps(request.ctx, request.token, epoch, request.generation, func(run func([]byte) proto.BaseResponse) (proto.BaseResponse, error) {
 		return steps(func(action string, payload []byte) (proto.BaseResponse, error) {
 			return s.dispatch(action, payload, run)
 		})

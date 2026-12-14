@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -102,10 +103,10 @@ func TestChatRuntimeClaimRenewRebindAndRelease(t *testing.T) {
 	if !rebound.Granted || rebound.LeaseID == "" || rebound.LeaseID == renewed.LeaseID {
 		t.Fatalf("rebind: %+v", rebound)
 	}
-	if response := app.HandleAppRequest(sessionA, claim.Epoch, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app.HandleAppRequest(context.Background(), sessionA, claim.Epoch, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("the old session still holds the lease: %+v", response)
 	}
-	if response := app.HandleAppRequest(sessionA2, claim.Epoch, []byte(gatedFrame)); !gatedActionRan(response) {
+	if response := app.HandleAppRequest(context.Background(), sessionA2, claim.Epoch, []byte(gatedFrame)); !gatedActionRan(response) {
 		t.Fatalf("the rebound session cannot run a gated action: %+v", response)
 	}
 
@@ -212,24 +213,24 @@ func TestChatRuntimeAppOnlyActionListIsPinned(t *testing.T) {
 func TestChatRuntimeAppCallerNeedsTheLeaseForGatedActions(t *testing.T) {
 	app, clock, store := newLeaseApp(t)
 	before := store.calls.Load()
-	response := app.HandleAppRequest(sessionA, "", []byte(gatedFrame))
+	response := app.HandleAppRequest(context.Background(), sessionA, "", []byte(gatedFrame))
 	if response.Success || response.ErrorCode != ErrCodeChatRuntimeLeaseRequired || response.RequestID != "r-1" {
 		t.Fatalf("gated action without a lease: %+v", response)
 	}
 	if store.calls.Load() != before {
 		t.Fatal("a refused App request ran")
 	}
-	if response := app.HandleAppRequest(sessionA, "", []byte(`{"action":"ping"}`)); !response.Success {
+	if response := app.HandleAppRequest(context.Background(), sessionA, "", []byte(`{"action":"ping"}`)); !response.Success {
 		t.Fatalf("ping needs no lease: %+v", response)
 	}
-	if response := app.HandleAppRequest("", "", []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app.HandleAppRequest(context.Background(), "", "", []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("a caller with no session ran a gated action: %+v", response)
 	}
 	epoch := app.ClaimChatRuntime(holderA, sessionA, farSession(clock), "").Epoch
-	if response := app.HandleAppRequest(sessionA, epoch, []byte(gatedFrame)); !gatedActionRan(response) {
+	if response := app.HandleAppRequest(context.Background(), sessionA, epoch, []byte(gatedFrame)); !gatedActionRan(response) {
 		t.Fatalf("gated action with the lease: %+v", response)
 	}
-	if response := app.HandleAppRequest(sessionB, epoch, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app.HandleAppRequest(context.Background(), sessionB, epoch, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("another session used the lease: %+v", response)
 	}
 }
@@ -275,7 +276,7 @@ func TestChatRuntimeLeaseExpiresAndDiesWithItsSession(t *testing.T) {
 		t.Fatalf("another holder claimed before the lease expired: %+v", claim)
 	}
 	clock.advance(time.Second)
-	if response := app.HandleAppRequest(sessionA, epoch, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app.HandleAppRequest(context.Background(), sessionA, epoch, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("an expired lease still admits the App: %+v", response)
 	}
 	if claim := app.ClaimChatRuntime(holderB, sessionB, farSession(clock), ""); !claim.Granted {
@@ -289,7 +290,7 @@ func TestChatRuntimeLeaseExpiresAndDiesWithItsSession(t *testing.T) {
 		t.Fatalf("lease past its session: %+v", claim)
 	}
 	clock2.advance(20 * time.Second)
-	if response := app2.HandleAppRequest(sessionA, claim.Epoch, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app2.HandleAppRequest(context.Background(), sessionA, claim.Epoch, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("the lease outlived its session: %+v", response)
 	}
 
@@ -297,16 +298,16 @@ func TestChatRuntimeLeaseExpiresAndDiesWithItsSession(t *testing.T) {
 	app3, clock3, _ := newLeaseApp(t)
 	epoch3 := app3.ClaimChatRuntime(holderA, sessionA, farSession(clock3), "").Epoch
 	app3.DropChatRuntimeSession(sessionB)
-	if response := app3.HandleAppRequest(sessionA, epoch3, []byte(gatedFrame)); !gatedActionRan(response) {
+	if response := app3.HandleAppRequest(context.Background(), sessionA, epoch3, []byte(gatedFrame)); !gatedActionRan(response) {
 		t.Fatalf("dropping another session dropped the lease: %+v", response)
 	}
 	app3.DropChatRuntimeSession(sessionA)
-	if response := app3.HandleAppRequest(sessionA, epoch3, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app3.HandleAppRequest(context.Background(), sessionA, epoch3, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("the lease survived its session: %+v", response)
 	}
 	epoch3 = app3.ClaimChatRuntime(holderB, sessionB, farSession(clock3), "").Epoch
 	app3.DropAllChatRuntimeSessions()
-	if response := app3.HandleAppRequest(sessionB, epoch3, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
+	if response := app3.HandleAppRequest(context.Background(), sessionB, epoch3, []byte(gatedFrame)); response.ErrorCode != ErrCodeChatRuntimeLeaseRequired {
 		t.Fatalf("the lease survived dropping every session: %+v", response)
 	}
 }

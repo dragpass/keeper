@@ -2,6 +2,7 @@ package localrpc
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -378,7 +379,7 @@ func TestAppGroupDEKRoutesForwardEnrollmentEvidence(t *testing.T) {
 		StatementB64: "c3RhdGVtZW50", SaltB64: "c2FsdA==", CheckpointB64: "Y2hlY2twb2ludA==",
 		LeafIndex: 3, InclusionProofB64: []string{}, PreviousTreeSize: 2, ConsistencyProofB64: []string{},
 	}
-	bound, err := bindMemberRewrap(nil, &appMemberRewrap{
+	bound, err := bindMemberRewrap(nil, context.Background(), &appMemberRewrap{
 		WrappedForMeB64: "d3JhcHBlZA==", OtherPublicKey: "peer", OwnerAccountID: routeOwner,
 		OtherAccountID: routePeer, EnrollmentEvidence: evidence,
 	})
@@ -388,7 +389,7 @@ func TestAppGroupDEKRoutesForwardEnrollmentEvidence(t *testing.T) {
 	if got := bound.(proto.DEKRewrapForMemberRequest).EnrollmentEvidence; got != evidence {
 		t.Fatalf("member rewrap evidence = %v, want the App's", got)
 	}
-	bound, err = bindManyRewrap(nil, &appManyRewrap{
+	bound, err = bindManyRewrap(nil, context.Background(), &appManyRewrap{
 		WrappedForMeB64: "d3JhcHBlZA==", SourceHandle: "generated-handle", OwnerAccountID: routeOwner,
 		Recipients: []appManyRecipient{{AccountID: routePeer, PublicKey: "peer", EnrollmentEvidence: evidence}},
 	})
@@ -402,7 +403,7 @@ func TestAppGroupDEKRoutesForwardEnrollmentEvidence(t *testing.T) {
 		t.Fatal("App route dropped the generated Group DEK source handle")
 	}
 	// Only an account recipient is pinned; the org archive key takes no proof.
-	if _, err := bindManyRewrap(nil, &appManyRewrap{
+	if _, err := bindManyRewrap(nil, context.Background(), &appManyRewrap{
 		WrappedForMeB64: "d3JhcHBlZA==", OwnerAccountID: routeOwner,
 		Recipients: []appManyRecipient{{PublicKey: "archive", OrgArchive: true, EnrollmentEvidence: evidence}},
 	}); !errors.Is(err, errAppRouteRefused) {

@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func TestArchiveRotationRegrantWaitsForConcurrentRotateBegin(t *testing.T) {
 
 	begun := make(chan bool, 1)
 	go func() {
-		r := app.HandleAppRequest(sessionA, "", []byte(`{"action":"archive_key_rotate_begin","payload":{"org_id":"`+org+`"}}`))
+		r := app.HandleAppRequest(context.Background(), sessionA, "", []byte(`{"action":"archive_key_rotate_begin","payload":{"org_id":"`+org+`"}}`))
 		begun <- r.Success
 	}()
 	select {
@@ -66,7 +67,7 @@ func TestArchiveRotationRegrantWaitsForConcurrentRotateBegin(t *testing.T) {
 
 	regranted := make(chan struct{})
 	go func() {
-		app.HandleAppRequest(sessionA, "", []byte(`{"action":"archive_unwrap_and_rewrap","payload":{"org_id":"`+org+
+		app.HandleAppRequest(context.Background(), sessionA, "", []byte(`{"action":"archive_unwrap_and_rewrap","payload":{"org_id":"`+org+
 			`","to_staged_archive_key":true,"owner_account_id":"11111111-1111-4111-8111-111111111111",`+
 			`"wrapped_for_archive_b64":"AA==","recipient_public_key":"x"}}`))
 		close(regranted)

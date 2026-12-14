@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -130,7 +131,7 @@ func TestHandoverDecisionIsBoundToTheActiveLeafThatSigns(t *testing.T) {
 		if err := keychain.SaveMLSLeafKey(w.store, record); err != nil {
 			t.Fatal(err)
 		}
-		response := w.app.PrepareMLSAccountOnline("", proto.MLSAccountOnlinePrepareRequest{
+		response := w.app.PrepareMLSAccountOnline(context.Background(), "", proto.MLSAccountOnlinePrepareRequest{
 			Action: w.call.action, Request: w.request, TokenID: onlineToken,
 			SessionIssuedAtNanos: onlineSession, TakeoverRequestID: w.call.takeover,
 		})
@@ -141,7 +142,7 @@ func TestHandoverDecisionIsBoundToTheActiveLeafThatSigns(t *testing.T) {
 	t.Run("prepare refuses a request naming another leaf than the active one", func(t *testing.T) {
 		w := newHandoverWorld(t)
 		seedActiveLeaf(t, w.store, onlineAccount, onlineDevice)
-		response := w.app.PrepareMLSAccountOnline("", proto.MLSAccountOnlinePrepareRequest{
+		response := w.app.PrepareMLSAccountOnline(context.Background(), "", proto.MLSAccountOnlinePrepareRequest{
 			Action: w.call.action, Request: w.request, TokenID: onlineToken,
 			SessionIssuedAtNanos: onlineSession, TakeoverRequestID: w.call.takeover,
 		})

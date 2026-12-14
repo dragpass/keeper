@@ -6,13 +6,15 @@ package keystore
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"testing"
+
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 
 	"golang.org/x/crypto/pbkdf2"
 
@@ -28,7 +30,7 @@ func TestHandleAppRequest_GroupDEKGenerateAndOpen_JSONDispatch(t *testing.T) {
 	pubPEM, _ := setupAppKeyPair(t, app)
 	pubJSON, _ := json.Marshal(pubPEM)
 	msg := fmt.Sprintf(`{"action":"group_dek_generate_and_open","request_id":"r-gen","payload":{"my_public_key":%s}}`, pubJSON)
-	resp := app.HandleAppRequest("facade-session", "", []byte(msg))
+	resp := app.HandleAppRequest(context.Background(), "facade-session", "", []byte(msg))
 	if !resp.Success {
 		t.Fatalf("dispatch failed: %s", resp.Error)
 	}
@@ -71,7 +73,7 @@ func TestHandleAppRequest_DEKRewrapForMember_JSONDispatch(t *testing.T) {
 			`"owner_account_id":"11111111-1111-4111-8111-111111111111","other_account_id":"33333333-3333-4333-8333-333333333333"}}`,
 		wrappedJSON, pubJSON,
 	)
-	resp := app.HandleAppRequest("facade-session", "", []byte(msg))
+	resp := app.HandleAppRequest(context.Background(), "facade-session", "", []byte(msg))
 	if resp.Success || resp.ErrorCode != "not_found" || resp.Data != nil {
 		t.Fatalf("unsigned dispatch was not refused: success=%t code=%s", resp.Success, resp.ErrorCode)
 	}
@@ -194,7 +196,7 @@ func TestHandleRequest_DEKRotateToDeviceKey_FullFlow(t *testing.T) {
 		signupData.PasswordWrappedDEKB64,
 	)
 	// dek_rotate_to_device_key is App-only (the App's sign-in restore route).
-	rotateResp := app.HandleAppRequest("session", "", []byte(rotateMsg))
+	rotateResp := app.HandleAppRequest(context.Background(), "session", "", []byte(rotateMsg))
 	if !rotateResp.Success {
 		t.Fatalf("rotate: %s", rotateResp.Error)
 	}
@@ -226,7 +228,7 @@ func TestHandleAppRequest_DEKRewrapForMember_NoAccountForeignKeyRefused(t *testi
 		`{"action":"dek_rewrap_for_member","request_id":"r-foreign","payload":{"wrapped_for_me_b64":%s,"other_public_key":%s}}`,
 		wrappedJSON, pubJSON,
 	)
-	resp := app.HandleAppRequest("facade-session", "", []byte(msg))
+	resp := app.HandleAppRequest(context.Background(), "facade-session", "", []byte(msg))
 	if resp.Success || resp.Data != nil {
 		t.Fatalf("an account-less rewrap to a foreign key was not refused: %+v", resp)
 	}

@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -37,7 +38,7 @@ func TestAccountEntryActionsAreRefusedOnNativeMessagingAndRunNothing(t *testing.
 func TestAccountEntryActionsReachTheirHandlerFromTheApp(t *testing.T) {
 	app, _, _ := newLeaseApp(t)
 	for _, action := range accountEntryActions {
-		response := app.HandleAppRequest(sessionA, "", []byte(`{"action":"`+action+`","request_id":"x","payload":{}}`))
+		response := app.HandleAppRequest(context.Background(), sessionA, "", []byte(`{"action":"`+action+`","request_id":"x","payload":{}}`))
 		if response.ErrorCode == ErrCodeChatAppCallerRequired || response.ErrorCode == ErrCodeChatRuntimeLeaseRequired {
 			t.Fatalf("%s from the App was refused at the gate: %+v", action, response)
 		}

@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -101,7 +102,7 @@ func (w *leafBindingWorld) call(t *testing.T, action string, payload map[string]
 	if err != nil {
 		t.Fatal(err)
 	}
-	return w.app.HandleAppFencedRequest(sessionA, w.epoch, "", true, frame)
+	return w.app.HandleAppFencedRequest(context.Background(), sessionA, w.epoch, "", true, frame)
 }
 
 func (w *leafBindingWorld) abort(t *testing.T, account string, generation uint64, pendingFP string) proto.BaseResponse {
@@ -164,10 +165,10 @@ func TestMLSLeafAbortDeletesOnlyTheNamedPendingOfTheCurrentBinding(t *testing.T)
 		fp := w.seedPending(t, onlineAccount, onlineDevice)
 		generation := w.bindingGeneration(t)
 		pendingRaw := w.slot(t, config.MLSLeafSignatureKeyPending)
-		if r := w.app.PrepareChatLogin("intent-2", "", 0); !r.Success {
+		if r := w.app.PrepareChatLogin(context.Background(), "intent-2", "", 0); !r.Success {
 			t.Fatalf("prepare chat login: %+v", r)
 		}
-		if r := w.app.CommitChatLogin("intent-2", onlineAccount, "alice"); !r.Success {
+		if r := w.app.CommitChatLogin(context.Background(), "intent-2", onlineAccount, "alice"); !r.Success {
 			t.Fatalf("commit chat login: %+v", r)
 		}
 		response := w.abort(t, onlineAccount, generation, fp)

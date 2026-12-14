@@ -2,6 +2,7 @@ package localrpc
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -168,7 +169,7 @@ func runChatOnlinePrepare(s *Server, request appRequest, input any) (proto.BaseR
 	if !admitsActionRequest(in.Action, in.Request) {
 		return proto.BaseResponse{}, errAppRouteRefused
 	}
-	return s.app.PrepareChatOnline(request.generation, *in), nil
+	return s.app.PrepareChatOnline(request.ctx, request.generation, *in), nil
 }
 
 // runChatOnlineExecute hands the action the request bytes the App sent
@@ -179,7 +180,7 @@ func runChatOnlineExecute(s *Server, request appRequest, input any) (proto.BaseR
 	if !admitsActionRequest(in.Action, in.Request) {
 		return proto.BaseResponse{}, errAppRouteRefused
 	}
-	response := s.app.ExecuteChatOnline(request.token, request.epoch, request.generation, *in)
+	response := s.app.ExecuteChatOnline(request.ctx, request.token, request.epoch, request.generation, *in)
 	if s.onAction != nil {
 		s.onAction(in.Action, in.Request, response)
 	}
@@ -198,7 +199,7 @@ func runMLSAccountOnlinePrepare(s *Server, request appRequest, input any) (proto
 	if !admitsAccountActionRequest(in.Action, in.Request) {
 		return proto.BaseResponse{}, errAppRouteRefused
 	}
-	return s.app.PrepareMLSAccountOnline(request.generation, *in), nil
+	return s.app.PrepareMLSAccountOnline(request.ctx, request.generation, *in), nil
 }
 
 // runMLSAccountOnlineExecute hands the action the request bytes the App sent
@@ -209,7 +210,7 @@ func runMLSAccountOnlineExecute(s *Server, request appRequest, input any) (proto
 	if !admitsAccountActionRequest(in.Action, in.Request) {
 		return proto.BaseResponse{}, errAppRouteRefused
 	}
-	response := s.app.ExecuteMLSAccountOnline(request.token, request.epoch, request.generation, *in)
+	response := s.app.ExecuteMLSAccountOnline(request.ctx, request.token, request.epoch, request.generation, *in)
 	if s.onAction != nil {
 		s.onAction(in.Action, in.Request, response)
 	}
@@ -219,7 +220,7 @@ func runMLSAccountOnlineExecute(s *Server, request appRequest, input any) (proto
 // runChatCapability is ping without the binary path, which the App does not
 // need and /v1/health keeps to itself as well.
 func runChatCapability(s *Server, request appRequest, _ any) (proto.BaseResponse, error) {
-	response, err := s.handle(request.token, proto.ActionPing, nil)
+	response, err := s.handle(request.ctx, request.token, proto.ActionPing, nil)
 	if err != nil || !response.Success {
 		return response, err
 	}
@@ -275,7 +276,7 @@ func runChatRuntimeClaim(s *Server, request appRequest, input any) (proto.BaseRe
 		s.mu.Unlock()
 		return proto.BaseResponse{}, errSessionGone
 	}
-	claim, bindingFailure := s.app.ClaimChatRuntimeBound(holder.HolderID, request.token, current.expires.Sub(now), holder.Epoch, request.generation, holder.Sequence)
+	claim, bindingFailure := s.app.ClaimChatRuntimeBound(request.ctx, holder.HolderID, request.token, current.expires.Sub(now), holder.Epoch, request.generation, holder.Sequence)
 	s.mu.Unlock()
 	if bindingFailure != "" {
 		return proto.BaseResponse{Error: "chat session admission refused", ErrorCode: bindingFailure}, nil
@@ -436,12 +437,12 @@ var peerKeyRoutes = map[string]appRoute{
 	},
 }
 
-func runKeyTransparencyMonitor(s *Server, _ appRequest, input any) (proto.BaseResponse, error) {
+func runKeyTransparencyMonitor(s *Server, request appRequest, input any) (proto.BaseResponse, error) {
 	monitorRequest := input.(*proto.KeyTransparencyMonitorRequest)
 	if err := monitorRequest.Validate(); err != nil {
 		return proto.BaseResponse{}, errAppRouteRefused
 	}
-	return s.app.VerifyKeyTransparencyAccountEvents(*monitorRequest), nil
+	return s.app.VerifyKeyTransparencyAccountEvents(request.ctx, *monitorRequest), nil
 }
 
 // archiveRoutes is the org archive key, break-glass and quorum surface.
@@ -562,7 +563,7 @@ type appArchiveRewrap struct {
 	GrantContext              *proto.GrantContext            `json:"grant_context,omitempty"`
 }
 
-func bindArchiveRewrap(s *Server, input any) (any, error) {
+func bindArchiveRewrap(s *Server, ctx context.Context, input any) (any, error) {
 	in := input.(*appArchiveRewrap)
 	member := in.RecipientPublicKey != ""
 	handoff := in.AccountArchivePublicKey != ""
@@ -629,7 +630,7 @@ type appQuorumCombine struct {
 	GrantContext      *proto.GrantContext         `json:"grant_context,omitempty"`
 }
 
-func bindQuorumCombine(_ *Server, input any) (any, error) {
+func bindQuorumCombine(_ *Server, _ context.Context, input any) (any, error) {
 	in := input.(*appQuorumCombine)
 	if in.OwnerAccountID == "" || len(in.Recipients) == 0 {
 		return nil, errAppRouteRefused

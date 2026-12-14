@@ -1,6 +1,7 @@
 package keystore
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 
@@ -23,6 +24,16 @@ func (a *App) HandleRequest(msg []byte) proto.BaseResponse {
 		return refused
 	}
 	return a.handleAs(chatRuntimeCaller{}, msg)
+}
+
+// HandleProxiedRequest is HandleRequest for a frame another Native Messaging
+// host proxied to this owner. ctx ends when the proxy stopped waiting; the
+// frame is then refused instead of run late (lv173).
+func (a *App) HandleProxiedRequest(ctx context.Context, msg []byte) proto.BaseResponse {
+	if refused, ok := nativeOrgArchiveGenerate(msg); ok {
+		return refused
+	}
+	return a.handleAs(chatRuntimeCaller{ctx: ctx}, msg)
 }
 
 // nativeOrgArchiveGenerate refuses an archive_key_generate frame that names an
@@ -48,15 +59,16 @@ func nativeOrgArchiveGenerate(msg []byte) (proto.BaseResponse, bool) {
 
 // HandleAppRequest runs one App request; epoch is the chat runtime epoch the
 // App was granted ("" when it holds none).
-func (a *App) HandleAppRequest(session, epoch string, msg []byte) proto.BaseResponse {
-	return a.handleAs(chatRuntimeCaller{app: true, session: session, epoch: epoch}, msg)
+// ctx ends when the App stopped waiting (callerLeft).
+func (a *App) HandleAppRequest(ctx context.Context, session, epoch string, msg []byte) proto.BaseResponse {
+	return a.handleAs(chatRuntimeCaller{app: true, session: session, epoch: epoch, ctx: ctx}, msg)
 }
 
 // HandleAppChatWrite runs msg only for the session holding a live lease at
 // the current epoch, whatever the action: it signs a chat write the App is
 // about to send to the server, so a revoked runtime cannot post one.
-func (a *App) HandleAppChatWrite(session, epoch string, msg []byte) proto.BaseResponse {
-	return a.handleAs(chatRuntimeCaller{app: true, session: session, epoch: epoch, chatWrite: true}, msg)
+func (a *App) HandleAppChatWrite(ctx context.Context, session, epoch string, msg []byte) proto.BaseResponse {
+	return a.handleAs(chatRuntimeCaller{app: true, session: session, epoch: epoch, chatWrite: true, ctx: ctx}, msg)
 }
 
 // HandleAppSteps runs a flow Keeper composes for the App from several actions
@@ -64,12 +76,21 @@ func (a *App) HandleAppChatWrite(session, epoch string, msg []byte) proto.BaseRe
 // request lands between its steps. run dispatches one action message as the
 // App caller and is valid only until steps returns; steps must not call any
 // other App entry point, which would wait on the lock it holds.
+//
+// A flow whose App stopped waiting before it got the lock is refused before
+// its first step. Once the first step runs, the flow runs to its end: its
+// steps were not written to be abandoned halfway.
 func (a *App) HandleAppSteps(
+	ctx context.Context,
 	session, epoch string,
 	steps func(run func(msg []byte) proto.BaseResponse) (proto.BaseResponse, error),
 ) (proto.BaseResponse, error) {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		a.Logger.Printf("composed request refused before its first step: caller left")
+		return callerGone(), nil
+	}
 	caller := chatRuntimeCaller{app: true, session: session, epoch: epoch}
 	return steps(func(msg []byte) proto.BaseResponse {
 		return dispatch.HandleRequestGatedAfter(a.Logger, a.HandlersDeps(), msg, a.chatRuntimeGate(caller), a.chatRuntimeAfter(caller))
@@ -77,11 +98,15 @@ func (a *App) HandleAppSteps(
 }
 
 // HandleAppFencedSteps carries the same captured generation through a composed chat route.
-func (a *App) HandleAppFencedSteps(session, epoch, generation string,
+func (a *App) HandleAppFencedSteps(ctx context.Context, session, epoch, generation string,
 	steps func(run func(msg []byte) proto.BaseResponse) (proto.BaseResponse, error),
 ) (proto.BaseResponse, error) {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		a.Logger.Printf("composed request refused before its first step: caller left")
+		return callerGone(), nil
+	}
 	caller := chatRuntimeCaller{app: true, session: session, epoch: epoch, loginGeneration: generation, chatWork: true}
 	return steps(func(msg []byte) proto.BaseResponse {
 		return dispatch.HandleRequestGatedAfter(a.Logger, a.HandlersDeps(), msg, a.chatRuntimeGate(caller), a.chatRuntimeAfter(caller))
@@ -120,9 +145,12 @@ func (a *App) HandlersDeps() handlers.Deps {
 	}
 }
 
-func (a *App) VerifyKeyTransparencyAccountEvents(request proto.KeyTransparencyMonitorRequest) proto.BaseResponse {
+func (a *App) VerifyKeyTransparencyAccountEvents(ctx context.Context, request proto.KeyTransparencyMonitorRequest) proto.BaseResponse {
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		return callerGone()
+	}
 	return handlers.HandleKeyTransparencyMonitor(a.HandlersDeps(), request)
 }
 
