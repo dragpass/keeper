@@ -201,3 +201,173 @@ func TestRequestsWithAWaitingOrUnknownCallerStillRun(t *testing.T) {
 		t.Fatalf("a composed route whose caller waits did not run: %v", err)
 	}
 }
+
+// leaveOnGet stands in for a keyring read that waits until the caller has
+// left: once armed, the first Get of account (any account when empty) ends
+// the caller's context before it returns.
+type leaveOnGet struct {
+	SecretStore
+	account string
+	cancel  context.CancelFunc
+	armed   atomic.Bool
+}
+
+func leaveDuringRead(store SecretStore, account string) (*leaveOnGet, context.Context) {
+	ctx, cancel := context.WithCancel(context.Background())
+	l := &leaveOnGet{SecretStore: store, account: account, cancel: cancel}
+	l.armed.Store(true)
+	return l, ctx
+}
+
+func (s *leaveOnGet) Get(service, account string) (string, error) {
+	if (s.account == "" || s.account == account) && s.armed.CompareAndSwap(true, false) {
+		s.cancel()
+	}
+	return s.SecretStore.Get(service, account)
+}
+
+// chatLoginRecord is the keychain account the chat sign-in admission reads
+// (keychain.ReadChatLogin).
+const chatLoginRecord = "chat_login_fence_v1"
+
+func isCallerGone(response proto.BaseResponse) bool {
+	gone := callerGone()
+	return !response.Success && response.ErrorCode == gone.ErrorCode && response.Error == gone.Error
+}
+
+// A gated revoking action (reset_device_identity) whose App left while the
+// gate's sign-in read waited is refused before the gate revokes: the
+// runtime epoch does not move and the reset does not run.
+func TestGatedAdmissionWaitThenCallerGoneDoesNotRevoke(t *testing.T) {
+	t.Setenv(chatstate.RootEnvVar, filepath.Join(t.TempDir(), "chat-state"))
+	app, clock, store := newLeaseApp(t)
+	epoch := claimed(t, app, clock, holderA, sessionA, "")
+	if err := store.Set("dragpass-keeper-test", "sentinel", "kept"); err != nil {
+		t.Fatal(err)
+	}
+	leaving, ctx := leaveDuringRead(store, chatLoginRecord)
+	app.Store = leaving
+	logs := testdouble.NewMemoryLogger()
+	app.Logger = logs
+
+	response := app.HandleAppFencedRequest(ctx, sessionA, epoch, "", true, []byte(`{"action":"reset_device_identity","payload":{}}`))
+	if !isCallerGone(response) {
+		t.Fatalf("a reset whose App left during admission: %+v", response)
+	}
+	app.chatRuntime.mu.Lock()
+	current := app.currentEpochLocked().token()
+	app.chatRuntime.mu.Unlock()
+	if current != epoch {
+		t.Fatal("the runtime epoch moved for a request whose App had left")
+	}
+	if logs.Contains("reset device identity request processing") {
+		t.Fatal("the reset ran for a caller that had left")
+	}
+}
+
+// A claim whose App left while its sign-in read waited neither consumes the
+// claim record nor takes the lease.
+func TestClaimWhoseCallerLeftDuringAdmissionIsNotGranted(t *testing.T) {
+	app, clock, store := newLeaseApp(t)
+	leaving, ctx := leaveDuringRead(store, chatLoginRecord)
+	app.Store = leaving
+	claim, failure := app.ClaimChatRuntimeBound(ctx, holderA, sessionA, farSession(clock), "", "", 0)
+	if claim.Granted || failure != string(errs.ErrCodeInternal) {
+		t.Fatalf("a claim whose App left during admission: %+v, %q", claim, failure)
+	}
+	app.Store = store
+	if other, failure := app.ClaimChatRuntimeBound(context.Background(), holderB, sessionB, farSession(clock), "", "", 0); !other.Granted || failure != "" {
+		t.Fatalf("the abandoned claim kept the lease: %+v, %q", other, failure)
+	}
+}
+
+// Prepare reads the sign-in and device before it mints a challenge; a
+// caller that left meanwhile gets no challenge.
+func TestPrepareWhoseCallerLeftDuringItsReadsMintsNoChallenge(t *testing.T) {
+	t.Run("chat", func(t *testing.T) {
+		f := newOnlineFixture(t)
+		leaving, ctx := leaveDuringRead(f.store, "")
+		f.app.Store = leaving
+		response := f.app.PrepareChatOnline(ctx, "", proto.ChatOnlinePrepareRequest{
+			Action: "mls_encrypt", Request: onlineRequest(onlineConv), TokenID: onlineToken, SessionIssuedAtNanos: onlineSession,
+		})
+		if !isCallerGone(response) {
+			t.Fatalf("prepare for a caller that left: %+v", response)
+		}
+	})
+	t.Run("account", func(t *testing.T) {
+		f := newOnlineFixture(t)
+		call := accountCalls()["mls_device_revoke_sign"]
+		leaving, ctx := leaveDuringRead(f.store, "")
+		f.app.Store = leaving
+		response := f.app.PrepareMLSAccountOnline(ctx, "", proto.MLSAccountOnlinePrepareRequest{
+			Action: call.action, Request: call.request, TokenID: onlineToken, SessionIssuedAtNanos: onlineSession,
+		})
+		if !isCallerGone(response) {
+			t.Fatalf("account prepare for a caller that left: %+v", response)
+		}
+	})
+}
+
+// Execute re-reads the sign-in before it consumes the challenge; a caller
+// that left meanwhile leaves the challenge for a later valid execution.
+func TestExecuteWhoseCallerLeftBeforeTheConsumeKeepsTheChallenge(t *testing.T) {
+	t.Run("chat", func(t *testing.T) {
+		f := newOnlineFixture(t)
+		request := onlineRequest(onlineConv)
+		decision := f.decide(t, "mls_encrypt", f.prepare(t, "mls_encrypt", request))
+		leaving, ctx := leaveDuringRead(f.store, "")
+		f.app.Store = leaving
+		response := f.app.ExecuteChatOnline(ctx, sessionA, f.epoch, "", proto.ChatOnlineExecuteRequest{Action: "mls_encrypt", Request: request, Decision: &decision})
+		if !isCallerGone(response) {
+			t.Fatalf("execute for a caller that left: %+v", response)
+		}
+		f.app.Store = f.store
+		if response := f.execute("mls_encrypt", request, decision); !admitted(response) {
+			t.Fatalf("the challenge was consumed for a caller that left: %+v", response)
+		}
+	})
+	t.Run("account", func(t *testing.T) {
+		f := newOnlineFixture(t)
+		call := accountCalls()["mls_device_revoke_sign"]
+		decision := f.decideAccount(t, call, f.prepareAccount(t, call))
+		leaving, ctx := leaveDuringRead(f.store, "")
+		f.app.Store = leaving
+		response := f.app.ExecuteMLSAccountOnline(ctx, sessionA, f.epoch, "", proto.MLSAccountOnlineExecuteRequest{Action: call.action, Request: call.request, Decision: &decision})
+		if !isCallerGone(response) {
+			t.Fatalf("account execute for a caller that left: %+v", response)
+		}
+		f.app.Store = f.store
+		if response := f.executeAccount(call, call.request, decision); response.ErrorCode == ErrCodeChatOnlineDecisionRefused {
+			t.Fatalf("the account challenge was consumed for a caller that left: %+v", response)
+		}
+	})
+}
+
+// After the consume, the protected action still passes the chat gate, whose
+// sign-in read may wait on the keyring. A caller that left during that read
+// is refused there; the action does not run.
+func TestExecuteWhoseCallerLeftDuringTheActionAdmissionDoesNotRunIt(t *testing.T) {
+	t.Run("chat", func(t *testing.T) {
+		f := newOnlineFixture(t)
+		request := onlineRequest(onlineConv)
+		decision := f.decide(t, "mls_encrypt", f.prepare(t, "mls_encrypt", request))
+		leaving, ctx := leaveDuringRead(f.store, chatLoginRecord)
+		f.app.Store = leaving
+		response := f.app.ExecuteChatOnline(ctx, sessionA, f.epoch, "", proto.ChatOnlineExecuteRequest{Action: "mls_encrypt", Request: request, Decision: &decision})
+		if !isCallerGone(response) {
+			t.Fatalf("the protected action ran after its caller left: %+v", response)
+		}
+	})
+	t.Run("account", func(t *testing.T) {
+		f := newOnlineFixture(t)
+		call := accountCalls()["mls_device_revoke_sign"]
+		decision := f.decideAccount(t, call, f.prepareAccount(t, call))
+		leaving, ctx := leaveDuringRead(f.store, chatLoginRecord)
+		f.app.Store = leaving
+		response := f.app.ExecuteMLSAccountOnline(ctx, sessionA, f.epoch, "", proto.MLSAccountOnlineExecuteRequest{Action: call.action, Request: call.request, Decision: &decision})
+		if !isCallerGone(response) {
+			t.Fatalf("the account action ran after its caller left: %+v", response)
+		}
+	})
+}

@@ -248,7 +248,7 @@ func (a *App) ExecuteChatOnline(ctx context.Context, session, epoch, loginGenera
 	}
 	defer secure.Zeroize(frame)
 	caller := chatRuntimeCaller{app: true, session: session, epoch: epoch,
-		loginGeneration: loginGeneration, chatWork: true, onlineDecision: true}
+		loginGeneration: loginGeneration, chatWork: true, onlineDecision: true, ctx: ctx}
 	response := dispatch.HandleRequestGatedAfter(a.Logger, a.HandlersDeps(), frame, a.chatRuntimeGate(caller), a.chatRuntimeAfter(caller))
 	if chatOnlineAfterWork != nil {
 		chatOnlineAfterWork()

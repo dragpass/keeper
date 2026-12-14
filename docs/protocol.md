@@ -3392,22 +3392,24 @@ are not the authentication.
 **Requests whose caller left.** The owner runs requests one at a time, so a
 request can wait behind another (for example one whose keyring read waits on
 an unanswered unlock prompt). An App request or a proxied Native Messaging
-frame is refused, without running and without any state change, when by the
-time it is admitted its client has closed the connection (the App aborted
-its fetch, the proxy host's wait ran out) or its write deadline has passed
-(8 s, 60 s on the long routes, the proxy wait for a proxied frame), since no
-answer can reach the caller then. The check runs when the request gets its
-turn and again after the chat sign-in read that admission may wait on; a
-chat runtime claim is checked the same way before it consumes the claim
-record. A composed route is checked once, before its first step, and then
-runs to its end. A request already running is not stopped. The refusal is
-the generic `internal_error`, and the caller never receives it: it has
-already seen its own failure (the App's timeout or abort; `Keeper owner
-request failed` or `credential_outcome_unknown` from a proxy host), so a
-failure the caller saw is never followed by the request running later. The
-Native Messaging stdio loop of the owner has no such signal per frame: a
-frame the Extension stopped waiting for (its own 5 s timeout) still runs when
-its turn comes.
+frame whose client closed the connection (the App aborted its fetch, the
+proxy host's wait ran out) or whose write deadline passed (8 s, 60 s on the
+long routes, the proxy wait for a proxied frame) before it was admitted is
+not run and changes no state. Admission is checked when the request gets its
+turn and again after any chat sign-in read it waits on, before the chat
+runtime is revoked or a claim record, online decision challenge or lease is
+used. An online decision execution whose caller leaves during the protected
+action's own sign-in read is refused there, after its one-use challenge was
+consumed. A composed route is checked once, before its first step, and then
+runs to its end. A request already running is not stopped when its caller leaves,
+and a keyring wait inside a running request is not bounded. The refusal is
+the generic `internal_error`; the caller does not receive it, having already
+seen its own failure (the App's timeout or abort; `Keeper owner request
+failed` or `credential_outcome_unknown` from a proxy host). Known gaps: the
+owner's own Native Messaging stdio loop has no signal per frame, so a frame
+the Extension stopped waiting for (its own 5 s timeout) still runs when its
+turn comes; and a frame proxied by another host is still admitted between
+the Extension's 5 s timeout and the proxy's 10 s wait.
 
 **Local secret.** `<UserConfigDir>/dragpass-keeper/local-rpc/local-rpc.key`
 (directory `0700`, file `0600`, owner-checked on POSIX;

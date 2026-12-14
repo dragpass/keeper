@@ -246,7 +246,7 @@ func (a *App) ExecuteMLSAccountOnline(ctx context.Context, session, epoch, login
 	}
 	defer secure.Zeroize(frame)
 	caller := chatRuntimeCaller{app: true, session: session, epoch: epoch,
-		loginGeneration: loginGeneration, chatWork: true, accountOnlineDecision: true}
+		loginGeneration: loginGeneration, chatWork: true, accountOnlineDecision: true, ctx: ctx}
 	response := dispatch.HandleRequestGatedAfter(a.Logger, a.HandlersDeps(), frame, a.chatRuntimeGate(caller), a.chatRuntimeAfter(caller))
 	if chatOnlineAfterWork != nil {
 		chatOnlineAfterWork()
