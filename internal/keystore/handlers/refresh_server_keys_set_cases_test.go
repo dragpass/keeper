@@ -283,3 +283,34 @@ func caseRecordReadErrorRefusesRefresh(t *testing.T, root *rsa.PrivateKey) {
 	deps.Store = recordReadFailingStore{mem}
 	refusedUnchanged(t, deps, mem, setRequest(t, root, 1, 1, setKey{version: 1, pem: serverKeyForTest(t, 1).pem}), string(errs.ErrCodeStorageFailure))
 }
+
+// caseRefusesARetiredVersionComingBack: a version the installed set no
+// longer names cannot return with another key. New versions only grow on the
+// server, so an entry not in the installed record must be above its highest
+// version.
+func caseRefusesARetiredVersionComingBack(t *testing.T, root *rsa.PrivateKey) {
+	deps, _, store := newTestDeps(t)
+	k1, k2, k3 := serverKeyForTest(t, 1), serverKeyForTest(t, 2), serverKeyForTest(t, 3)
+	refreshOK(t, deps, setRequest(t, root, 1, 2, setKey{version: 1, pem: k1.pem}, setKey{version: 2, pem: k2.pem}))
+	refreshOK(t, deps, setRequest(t, root, 2, 2, setKey{version: 2, pem: k2.pem}))
+
+	refusedUnchanged(t, deps, store, setRequest(t, root, 3, 2, setKey{version: 1, pem: k3.pem}, setKey{version: 2, pem: k2.pem}), string(errs.ErrCodeCryptoFailure))
+	if _, err := resolve(t, store, 1); !errors.Is(err, keychain.ErrServerKeyVersionNotFound) {
+		t.Fatalf("v1 err = %v, want version not found", err)
+	}
+}
+
+// caseAcceptsASkipAhead: a newer set may add several versions above the
+// installed ones at once.
+func caseAcceptsASkipAhead(t *testing.T, root *rsa.PrivateKey) {
+	deps, _, store := newTestDeps(t)
+	k1, k2, k3 := serverKeyForTest(t, 1), serverKeyForTest(t, 2), serverKeyForTest(t, 3)
+	refreshOK(t, deps, setRequest(t, root, 1, 1, setKey{version: 1, pem: k1.pem}))
+	data := refreshOK(t, deps, setRequest(t, root, 2, 3, setKey{version: 2, pem: k2.pem}, setKey{version: 3, pem: k3.pem}))
+	if !reflect.DeepEqual(data.UpdatedVersions, []uint{2, 3}) || data.ActiveVersion != 3 {
+		t.Fatalf("response %+v", data)
+	}
+	if got, err := resolve(t, store, 0); err != nil || got != k3.pem {
+		t.Fatalf("v0 = %q, %v; want v3", got, err)
+	}
+}

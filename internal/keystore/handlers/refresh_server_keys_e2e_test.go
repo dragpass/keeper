@@ -86,3 +86,11 @@ func TestE2EEnvironmentRootIdenticalResendRepairsSlots(t *testing.T) {
 func TestE2EUnsignedRecordReadErrorRefusesRefresh(t *testing.T) {
 	caseRecordReadErrorRefusesRefresh(t, withoutRoot(t))
 }
+
+func TestE2EUnsignedRefusesARetiredVersionComingBack(t *testing.T) {
+	caseRefusesARetiredVersionComingBack(t, withoutRoot(t))
+}
+
+func TestE2EUnsignedAcceptsASkipAhead(t *testing.T) {
+	caseAcceptsASkipAhead(t, withoutRoot(t))
+}

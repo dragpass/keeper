@@ -230,10 +230,19 @@ func installServerKeySet(d Deps, req RefreshServerKeysRequest, set anchor.Server
 
 	// A version keeps its public key for good: a newer set that gives an
 	// installed version another key is not a rotation but a substitution.
+	// The server only adds versions above every existing one, so the
+	// highest installed version is a high-water mark: a version the
+	// installed set does not name must be above it, or it is a retired
+	// version coming back, possibly with another key.
 	if stored != nil {
+		highest := stored.Keys[len(stored.Keys)-1].Version
 		for _, e := range set.Entries {
-			if prev, ok := stored.Entry(e.Version); ok && prev.PEMSHA256 != e.PEMSHA256 {
+			prev, ok := stored.Entry(e.Version)
+			if ok && prev.PEMSHA256 != e.PEMSHA256 {
 				return errs.CodeResponse(errs.ErrCodeCryptoFailure, fmt.Sprintf("key set gives installed version v%d another public key", e.Version))
+			}
+			if !ok && e.Version <= highest {
+				return errs.CodeResponse(errs.ErrCodeCryptoFailure, fmt.Sprintf("key set adds v%d, not above the highest installed version v%d", e.Version, highest))
 			}
 		}
 	}

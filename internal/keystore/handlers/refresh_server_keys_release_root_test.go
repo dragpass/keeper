@@ -184,3 +184,11 @@ func TestReleaseRootGetServerPublicKeyUsesTheInstalledSet(t *testing.T) {
 func TestReleaseRootRecordReadErrorRefusesRefresh(t *testing.T) {
 	caseRecordReadErrorRefusesRefresh(t, releaseRoot(t))
 }
+
+func TestReleaseRootRefusesARetiredVersionComingBack(t *testing.T) {
+	caseRefusesARetiredVersionComingBack(t, releaseRoot(t))
+}
+
+func TestReleaseRootAcceptsASkipAhead(t *testing.T) {
+	caseAcceptsASkipAhead(t, releaseRoot(t))
+}
