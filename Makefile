@@ -423,7 +423,7 @@ KEEPER_KEYCHAIN_ACCOUNTS := \
 	pending_recovery_keeper_private_key pending_recovery_keeper_public_key \
 	pending_signup_prepare_input pending_signup_personal_device_wrapped_dek \
 	personal_device_wrapped_dek pending_personal_key_bundle \
-	server_public_key_active_version server_public_key_root_fingerprint \
+	server_public_key_set server_public_key_active_version server_public_key_root_fingerprint \
 	request_signing_private_key request_signing_public_key \
 	pending_request_signing_private_key pending_request_signing_public_key \
 	mls_leaf_signature_key mls_leaf_signature_key_pending \
