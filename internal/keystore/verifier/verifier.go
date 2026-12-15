@@ -2,11 +2,15 @@
 
 package verifier
 
-import "github.com/dragpass/keeper/internal/keystore/keychain"
+import (
+	"time"
+
+	"github.com/dragpass/keeper/internal/keystore/keychain"
+)
 
 // ServerKeyVerifier is the contract for verifying a signature over a
-// challenge_token using a server public key. server_key_version=0 falls
-// back to the active key.
+// challenge_token using a server public key. server_key_version=0 means the
+// active version of the installed set.
 //
 // Return errors:
 //   - nil: verification succeeded
@@ -18,9 +22,12 @@ type ServerKeyVerifier interface {
 	Verify(token string, sigB64 string, serverKeyVersion uint) error
 }
 
-// DefaultServerKeyVerifier reads versioned keys from the secret store.
+// DefaultServerKeyVerifier reads versioned keys from the secret store and
+// judges each entry's window at Now (nil means time.Now; tests inject a
+// clock).
 type DefaultServerKeyVerifier struct {
 	Store keychain.SecretStore
+	Now   func() time.Time
 }
 
 func NewDefaultServerKeyVerifier(store keychain.SecretStore) DefaultServerKeyVerifier {
@@ -28,5 +35,9 @@ func NewDefaultServerKeyVerifier(store keychain.SecretStore) DefaultServerKeyVer
 }
 
 func (v DefaultServerKeyVerifier) Verify(token string, sigB64 string, serverKeyVersion uint) error {
-	return VerifyServerSig(v.Store, token, sigB64, serverKeyVersion)
+	now := time.Now
+	if v.Now != nil {
+		now = v.Now
+	}
+	return VerifyServerSig(v.Store, token, sigB64, serverKeyVersion, now())
 }

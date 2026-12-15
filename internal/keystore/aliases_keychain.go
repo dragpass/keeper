@@ -12,5 +12,4 @@ type (
 var (
 	ErrSecretNotFound           = keychain.ErrSecretNotFound
 	ErrServerKeyVersionNotFound = keychain.ErrServerKeyVersionNotFound
-	ErrNoActiveServerKey        = keychain.ErrNoActiveServerKey
 )

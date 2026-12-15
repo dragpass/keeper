@@ -1,11 +1,13 @@
 package anchor
 
 // root_sign_bundle_test.go: cross-repository check of ariadne's offline root
-// signing (ariadne cmd/root-sign, lv126) against Keeper's verifier. The
-// fixture holds what a real ariadne release build served and exported and
-// what cmd/root-sign produced with a test root key. Keeper must accept it with
-// that root key in the -ldflags slot, and refuse any changed field or another
-// root.
+// signing (cmd/root-sign) against Keeper's verifier. The fixture
+// (testdata/root-sign-bundle-set-v2.json, public data only) holds two set
+// signing requests built with ariadne rootsig.NewSetRequest, the bundles
+// cmd/root-sign produced for them with a throwaway root key (OpenSSL 3,
+// RSA-PSS), and each set in the served wire shape. Keeper must rebuild the
+// exact payload the tool signed and accept the signature with that root in
+// the -ldflags slot, and refuse any changed field or another root.
 
 import (
 	"bytes"
@@ -16,31 +18,39 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
+
+type rootSignSetKey struct {
+	Version       uint   `json:"version"`
+	PublicKeyPEM  string `json:"public_key_pem"`
+	NotBeforeUnix int64  `json:"not_before_unix"`
+	NotAfterUnix  int64  `json:"not_after_unix"`
+}
 
 type rootSignBundleFixture struct {
 	RootPublicKeyPEM      string `json:"root_public_key_pem"`
 	OtherRootPublicKeyPEM string `json:"other_root_public_key_pem"`
-	ServerKeys            struct {
-		Keys []struct {
-			Version       uint      `json:"version"`
-			PublicKeyPEM  string    `json:"public_key_pem"`
-			IssuedAt      time.Time `json:"issued_at"`
-			ExpiresAt     time.Time `json:"expires_at"`
-			Status        string    `json:"status"`
-			RootSignature string    `json:"root_signature"`
-		} `json:"keys"`
+	ServerKeys            []struct {
 		RootPublicKeyFingerprint string `json:"root_public_key_fingerprint"`
+		KeySet                   struct {
+			Format        string           `json:"format"`
+			Sequence      uint64           `json:"sequence"`
+			IssuedAtUnix  int64            `json:"issued_at_unix"`
+			ActiveVersion uint             `json:"active_version"`
+			Keys          []rootSignSetKey `json:"keys"`
+			RootSignature string           `json:"root_signature"`
+		} `json:"key_set"`
 	} `json:"server_keys"`
 	SigningRequests []struct {
-		Version                  uint   `json:"version"`
+		Format                   string `json:"format"`
+		Sequence                 uint64 `json:"sequence"`
 		PayloadBase64            string `json:"payload_base64"`
 		PayloadSHA256            string `json:"payload_sha256"`
 		RootPublicKeyFingerprint string `json:"root_public_key_fingerprint"`
 	} `json:"signing_requests"`
 	Bundles []struct {
-		Version                  uint   `json:"version"`
+		Format                   string `json:"format"`
+		Sequence                 uint64 `json:"sequence"`
 		PayloadSHA256            string `json:"payload_sha256"`
 		RootPublicKeyFingerprint string `json:"root_public_key_fingerprint"`
 		RootSignature            string `json:"root_signature"`
@@ -49,7 +59,7 @@ type rootSignBundleFixture struct {
 
 func loadRootSignBundleFixture(t *testing.T) rootSignBundleFixture {
 	t.Helper()
-	raw, err := os.ReadFile("../testdata/root-sign-bundle-v1.json")
+	raw, err := os.ReadFile("../testdata/root-sign-bundle-set-v2.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,98 +67,104 @@ func loadRootSignBundleFixture(t *testing.T) rootSignBundleFixture {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.ServerKeys.Keys) != 2 || len(f.SigningRequests) != 2 || len(f.Bundles) != 2 {
-		t.Fatalf("fixture shape: %d keys, %d requests, %d bundles", len(f.ServerKeys.Keys), len(f.SigningRequests), len(f.Bundles))
+	if len(f.ServerKeys) != 2 || len(f.SigningRequests) != 2 || len(f.Bundles) != 2 {
+		t.Fatalf("fixture shape: %d sets, %d requests, %d bundles", len(f.ServerKeys), len(f.SigningRequests), len(f.Bundles))
 	}
 	return f
 }
 
-// The payload Keeper rebuilds from the served entry is byte for byte the one
-// the server exported for signing, the fingerprint forms agree, and the
-// tool's signature verifies with the root key in the release (-ldflags) slot.
+func fixtureSetPayload(t *testing.T, keys []rootSignSetKey, sequence uint64, issuedAt int64, active uint) []byte {
+	t.Helper()
+	set := ServerKeySet{Sequence: sequence, IssuedAt: issuedAt, ActiveVersion: active}
+	for _, k := range keys {
+		sum := sha256.Sum256([]byte(k.PublicKeyPEM))
+		set.Entries = append(set.Entries, ServerKeySetEntry{Version: k.Version, PEMSHA256: hex.EncodeToString(sum[:]), NotBefore: k.NotBeforeUnix, NotAfter: k.NotAfterUnix})
+	}
+	payload, err := BuildServerKeySetPayload(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return payload
+}
+
+// The payload Keeper rebuilds from each served set is byte for byte the one
+// the request carried for signing, the hashes and fingerprint forms agree,
+// and the tool's signature verifies with the root in the -ldflags slot.
 func TestRootSignToolBundleVerifiesWithEmbeddedRoot(t *testing.T) {
 	f := loadRootSignBundleFixture(t)
 	withTempRootPublicKey(t, f.RootPublicKeyPEM)
-
 	fp, err := ComputeRootKeyFingerprint()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fp != f.ServerKeys.RootPublicKeyFingerprint {
-		t.Fatalf("embedded fingerprint %s, served %s", fp, f.ServerKeys.RootPublicKeyFingerprint)
-	}
 
-	for _, k := range f.ServerKeys.Keys {
-		payload := BuildServerKeyRootSigPayload(k.Version, k.PublicKeyPEM, k.IssuedAt.Unix(), k.ExpiresAt.Unix())
+	for i, served := range f.ServerKeys {
+		s, r, b := served.KeySet, f.SigningRequests[i], f.Bundles[i]
+		if s.Format != ServerKeySetFormat || r.Format != "dragpass-server-key-set-signing-request-v2" || b.Format != "dragpass-server-key-set-root-signature-v2" {
+			t.Fatalf("set %d formats: %s, %s, %s", i, s.Format, r.Format, b.Format)
+		}
+		if r.Sequence != s.Sequence || b.Sequence != s.Sequence {
+			t.Fatalf("set %d: sequences disagree", i)
+		}
+		payload := fixtureSetPayload(t, s.Keys, s.Sequence, s.IssuedAtUnix, s.ActiveVersion)
+		exported, err := base64.StdEncoding.DecodeString(r.PayloadBase64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(exported, payload) {
+			t.Fatalf("set %d: Keeper payload %q differs from the exported %q", i, payload, exported)
+		}
 		sum := sha256.Sum256(payload)
 		payloadSHA := hex.EncodeToString(sum[:])
-		matched := 0
-		for _, r := range f.SigningRequests {
-			if r.Version != k.Version {
-				continue
-			}
-			matched++
-			exported, err := base64.StdEncoding.DecodeString(r.PayloadBase64)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(exported, payload) {
-				t.Fatalf("v%d: Keeper payload %q differs from the exported %q", k.Version, payload, exported)
-			}
-			if r.PayloadSHA256 != payloadSHA || r.RootPublicKeyFingerprint != fp {
-				t.Fatalf("v%d: request payload_sha256/fingerprint disagree with Keeper", k.Version)
-			}
+		if r.PayloadSHA256 != payloadSHA || b.PayloadSHA256 != payloadSHA {
+			t.Fatalf("set %d: payload_sha256 disagrees with Keeper", i)
 		}
-		for _, b := range f.Bundles {
-			if b.Version != k.Version {
-				continue
-			}
-			matched++
-			if b.PayloadSHA256 != payloadSHA || b.RootPublicKeyFingerprint != fp || b.RootSignature != k.RootSignature {
-				t.Fatalf("v%d: bundle disagrees with the served entry or Keeper's payload", k.Version)
-			}
+		if served.RootPublicKeyFingerprint != fp || r.RootPublicKeyFingerprint != fp || b.RootPublicKeyFingerprint != fp {
+			t.Fatalf("set %d: root fingerprints disagree with the embedded root", i)
 		}
-		if matched != 2 {
-			t.Fatalf("v%d: want one request and one bundle, got %d", k.Version, matched)
+		if b.RootSignature != s.RootSignature {
+			t.Fatalf("set %d: served signature is not the bundle's", i)
 		}
-
-		sig, err := base64.StdEncoding.DecodeString(k.RootSignature)
+		sig, err := base64.StdEncoding.DecodeString(s.RootSignature)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := VerifyServerKeyRootSignature(payload, sig); err != nil {
-			t.Fatalf("v%d (%s): tool signature refused: %v", k.Version, k.Status, err)
+			t.Fatalf("set %d: tool signature refused: %v", i, err)
 		}
 	}
 }
 
 func TestRootSignToolBundleRefusesChangedFieldsAndOtherRoot(t *testing.T) {
 	f := loadRootSignBundleFixture(t)
-	k := f.ServerKeys.Keys[0]
-	sig, err := base64.StdEncoding.DecodeString(k.RootSignature)
+	s := f.ServerKeys[1].KeySet
+	sig, err := base64.StdEncoding.DecodeString(s.RootSignature)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pemByte := strings.Replace(k.PublicKeyPEM, "MIIB", "MIIC", 1)
-	if pemByte == k.PublicKeyPEM {
+	keys := func(mutate func([]rootSignSetKey)) []rootSignSetKey {
+		out := append([]rootSignSetKey(nil), s.Keys...)
+		mutate(out)
+		return out
+	}
+	pemByte := strings.Replace(s.Keys[1].PublicKeyPEM, "MIIB", "MIIC", 1)
+	if pemByte == s.Keys[1].PublicKeyPEM {
 		t.Fatal("fixture PEM has no MIIB prefix to alter")
 	}
 	cases := map[string]struct {
 		root    string
 		payload []byte
 	}{
-		"expires_at plus one second": {f.RootPublicKeyPEM,
-			BuildServerKeyRootSigPayload(k.Version, k.PublicKeyPEM, k.IssuedAt.Unix(), k.ExpiresAt.Unix()+1)},
-		"issued_at minus one second": {f.RootPublicKeyPEM,
-			BuildServerKeyRootSigPayload(k.Version, k.PublicKeyPEM, k.IssuedAt.Unix()-1, k.ExpiresAt.Unix())},
-		"one PEM byte changed": {f.RootPublicKeyPEM,
-			BuildServerKeyRootSigPayload(k.Version, pemByte, k.IssuedAt.Unix(), k.ExpiresAt.Unix())},
-		"PEM trailing newline dropped": {f.RootPublicKeyPEM,
-			BuildServerKeyRootSigPayload(k.Version, strings.TrimSuffix(k.PublicKeyPEM, "\n"), k.IssuedAt.Unix(), k.ExpiresAt.Unix())},
-		"other version": {f.RootPublicKeyPEM,
-			BuildServerKeyRootSigPayload(k.Version+1, k.PublicKeyPEM, k.IssuedAt.Unix(), k.ExpiresAt.Unix())},
-		"other root": {f.OtherRootPublicKeyPEM,
-			BuildServerKeyRootSigPayload(k.Version, k.PublicKeyPEM, k.IssuedAt.Unix(), k.ExpiresAt.Unix())},
+		"sequence plus one":          {f.RootPublicKeyPEM, fixtureSetPayload(t, s.Keys, s.Sequence+1, s.IssuedAtUnix, s.ActiveVersion)},
+		"issued_at minus one second": {f.RootPublicKeyPEM, fixtureSetPayload(t, s.Keys, s.Sequence, s.IssuedAtUnix-1, s.ActiveVersion)},
+		"active version swapped":     {f.RootPublicKeyPEM, fixtureSetPayload(t, s.Keys, s.Sequence, s.IssuedAtUnix, 1)},
+		"not_after plus one second":  {f.RootPublicKeyPEM, fixtureSetPayload(t, keys(func(k []rootSignSetKey) { k[0].NotAfterUnix++ }), s.Sequence, s.IssuedAtUnix, s.ActiveVersion)},
+		"one PEM byte changed":       {f.RootPublicKeyPEM, fixtureSetPayload(t, keys(func(k []rootSignSetKey) { k[1].PublicKeyPEM = pemByte }), s.Sequence, s.IssuedAtUnix, s.ActiveVersion)},
+		"PEM trailing newline dropped": {f.RootPublicKeyPEM, fixtureSetPayload(t, keys(func(k []rootSignSetKey) {
+			k[1].PublicKeyPEM = strings.TrimSuffix(k[1].PublicKeyPEM, "\n")
+		}), s.Sequence, s.IssuedAtUnix, s.ActiveVersion)},
+		"entry dropped": {f.RootPublicKeyPEM, fixtureSetPayload(t, s.Keys[1:], s.Sequence, s.IssuedAtUnix, s.ActiveVersion)},
+		"other root":    {f.OtherRootPublicKeyPEM, fixtureSetPayload(t, s.Keys, s.Sequence, s.IssuedAtUnix, s.ActiveVersion)},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -162,7 +178,7 @@ func TestRootSignToolBundleRefusesChangedFieldsAndOtherRoot(t *testing.T) {
 	// Fingerprint is over the PEM text: a CRLF copy of the same root key is
 	// a different root to Keeper.
 	withTempRootPublicKey(t, strings.ReplaceAll(f.RootPublicKeyPEM, "\n", "\r\n"))
-	if fp, _ := ComputeRootKeyFingerprint(); fp == f.ServerKeys.RootPublicKeyFingerprint {
+	if fp, _ := ComputeRootKeyFingerprint(); fp == f.ServerKeys[1].RootPublicKeyFingerprint {
 		t.Fatal("a CRLF root PEM produced the served fingerprint")
 	}
 }

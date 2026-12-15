@@ -188,41 +188,6 @@ func TestApp_GetServerPublicKeyByVersion_NotFound(t *testing.T) {
 	}
 }
 
-// TestApp_GetActiveServerKeyVersion_BootstrapEmpty: pre-bootstrap state
-// where the active pointer is empty → ErrNoActiveServerKey.
-func TestApp_GetActiveServerKeyVersion_BootstrapEmpty(t *testing.T) {
-	app := NewApp(Deps{Store: testdouble.NewMemorySecretStore()})
-
-	_, err := keychain.GetActiveServerKeyVersion(app.Store)
-	if !errors.Is(err, ErrNoActiveServerKey) {
-		t.Fatalf("expected ErrNoActiveServerKey on empty pointer, got %v", err)
-	}
-}
-
-// TestApp_GetServerPublicKeyForVersion_VersionZeroFallsBackToActive:
-// version=0 input must fall back to active (composite method regression
-// guard).
-func TestApp_GetServerPublicKeyForVersion_VersionZeroFallsBackToActive(t *testing.T) {
-	store := testdouble.NewMemorySecretStore()
-	app := NewApp(Deps{Store: store})
-
-	const pemActive = "-----BEGIN PUBLIC KEY-----\nACTIVE-PEM\n-----END PUBLIC KEY-----"
-	if err := keychain.SaveServerPublicKeyForVersion(app.Store, 7, pemActive); err != nil {
-		t.Fatalf("saveServerPublicKeyForVersion v7: %v", err)
-	}
-	if err := keychain.SaveActiveServerKeyVersion(app.Store, 7); err != nil {
-		t.Fatalf("saveActiveServerKeyVersion: %v", err)
-	}
-
-	got, err := keychain.GetServerPublicKeyForVersion(app.Store, 0)
-	if err != nil {
-		t.Fatalf("expected version=0 to fall back to active v7, got err=%v", err)
-	}
-	if got != pemActive {
-		t.Fatalf("expected active v7 PEM via version=0, got %q", got)
-	}
-}
-
 // TestApp_SaveRootPublicKeyFingerprint_EmptyIsNoop: an empty
 // fingerprint must not be written to the store (preserves the
 // TOFU-pin-not-set environment).

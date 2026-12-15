@@ -2,35 +2,35 @@
 // utilities.
 //
 // **Trust model**: the Root public key is embedded in the Keeper binary at
-// build time. All subsequently issued operational server public keys are
-// signed with the Root private key and delivered via the
-// `GET /api/v1/system/server-keys` response. Keeper verifies the signature
-// with the Root public key before storing them in the Keychain.
+// build time. The root private key signs each published server key set as a
+// whole: its sequence, its active version and, per key, the version, the
+// SHA-256 of the public key PEM and the validity window. The set is delivered
+// via the `GET /api/v1/system/server-keys` response; Keeper verifies the
+// signature with the Root public key before it installs the set in the
+// Keychain.
 //
 // **Embedding methods**:
 //   - Production: at build time inject
 //     `-ldflags "-X github.com/.../keystore/anchor.rootPublicKeyPEMBase64=<base64>"`
 //   - Tests: a keeper_e2e build falls back to the
 //     `KEEPER_ROOT_PUBLIC_KEY_BASE64` env var (root_pubkey_e2e.go); a release
-//     build never reads it and refuses to start when it is set (main)
+//     build never reads it and refuses to start when it is set (main).
+//     `make test-release-root` links a per-run throwaway root through the
+//     -ldflags slot to test the release path.
 //   - If both are empty, a release build refuses every refresh_server_keys
-//     request and keeps the keys it already pins. Only a keeper_e2e build
-//     installs keys unverified (UnverifiedServerKeysAllowed), so a test stack
+//     request and keeps the keys it already holds. Only a keeper_e2e build
+//     installs a set unverified (UnverifiedServerKeysAllowed), so a test stack
 //     can run without a root key.
 //
 // **Fingerprint format**: `"sha256:" + hex(sha256(pemBytes))`. The server
 // hashes the same input with the same function — any format drift causes a
 // silent reject.
 //
-// **Payload format**: 1:1 compatible with `ComputeServerKeyRootSigPayload`.
+// **Payload format**: BuildServerKeySetPayload (server_key_set.go), byte for
+// byte the payload ariadne's rootsig.SetPayload builds; both pin one test
+// vector.
 //
-//	"v1|<version>|<public_pem>|<issued_unix>|<expires_unix>"
-//
-// The server produces this format and Keeper hashes the same format for
-// RSA-PSS-SHA256 verification.
-//
-// Split out of internal/keystore root. Callers (refresh_server_keys.go) see
-// the same names via var aliases in internal/keystore/anchor_aliases.go.
+// Callers: handlers/refresh_server_keys.go.
 package anchor
 
 import (
@@ -96,12 +96,11 @@ func ComputeRootKeyFingerprint() (string, error) {
 	return "sha256:" + hex.EncodeToString(h[:]), nil
 }
 
-// VerifyServerKeyRootSignature verifies the root_signature of a single
-// server_keys response entry with the embedded Root pubkey.
+// VerifyServerKeyRootSignature verifies the root signature of a served
+// server key set with the embedded Root pubkey.
 //
-// payload is produced via
-// `BuildServerKeyRootSigPayload(version, pem, issuedUnix, expiresUnix)`.
-// signature is RSA-PSS SHA-256.
+// payload is produced via `BuildServerKeySetPayload(set)`. signature is
+// RSA-PSS SHA-256.
 //
 // If the Root is not embedded, returns ErrRootKeyNotConfigured — the caller
 // branches into RootMissing mode.
@@ -122,23 +121,4 @@ func VerifyServerKeyRootSignature(payload []byte, signature []byte) error {
 		return fmt.Errorf("root signature verification failed: %w", err)
 	}
 	return nil
-}
-
-// BuildServerKeyRootSigPayload produces the canonical payload that the
-// server signs ("v1|..."). Both sides must produce the same byte sequence
-// from the same input for verification to pass.
-//
-// Form: "v1|<version>|<public_pem>|<issued_unix>|<expires_unix>"
-//
-//   - issuedUnix/expiresUnix are Unix epoch seconds (int64).
-//   - Whether public_pem has a trailing newline must match exactly (the
-//     server uses the PEM string verbatim).
-func BuildServerKeyRootSigPayload(version uint, publicPEM string, issuedUnix, expiresUnix int64) []byte {
-	return fmt.Appendf(nil,
-		"v1|%d|%s|%d|%d",
-		version,
-		publicPEM,
-		issuedUnix,
-		expiresUnix,
-	)
 }

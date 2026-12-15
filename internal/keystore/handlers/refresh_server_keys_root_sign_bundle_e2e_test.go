@@ -2,38 +2,37 @@
 
 package handlers
 
-// refresh_server_keys over the key set a real ariadne release build served
-// after offline root signing with ariadne cmd/root-sign (lv126): v1 signed and
-// activated on a new database, then v2 rotated in, v1 deprecated. The served
-// JSON is decoded as the request, as the Extension forwards it. Only a
-// keeper_e2e build can take a test root key here (KEEPER_ROOT_PUBLIC_KEY_BASE64);
-// anchor/root_sign_bundle_test.go checks the same fixture with the root key in
-// the release -ldflags slot.
+// refresh_server_keys over the two sets of testdata/root-sign-bundle-set-v2.json,
+// signed by ariadne cmd/root-sign with a throwaway root (sequence 1 with v1
+// active, then sequence 2 with v2 active and v1 kept). Each served set is
+// decoded as the request, as the Extension forwards it. Only a keeper_e2e
+// build can take a test root key here (KEEPER_ROOT_PUBLIC_KEY_BASE64);
+// anchor/root_sign_bundle_test.go checks the same fixture with the root key
+// in the release -ldflags slot.
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 )
 
 type rootSignBundleFixture struct {
-	RootPublicKeyPEM      string          `json:"root_public_key_pem"`
-	OtherRootPublicKeyPEM string          `json:"other_root_public_key_pem"`
-	ServerKeys            json.RawMessage `json:"server_keys"`
+	RootPublicKeyPEM      string            `json:"root_public_key_pem"`
+	OtherRootPublicKeyPEM string            `json:"other_root_public_key_pem"`
+	ServerKeys            []json.RawMessage `json:"server_keys"`
 }
 
-// loadRootSignBundleRequest returns the fixture and a fresh request decoded
-// from the served JSON, so each case can change its own copy.
-func loadRootSignBundleRequest(t *testing.T) (rootSignBundleFixture, RefreshServerKeysRequest) {
+func loadRootSignBundleRequests(t *testing.T) (rootSignBundleFixture, []RefreshServerKeysRequest) {
 	t.Helper()
-	raw, err := os.ReadFile("../testdata/root-sign-bundle-v1.json")
+	raw, err := os.ReadFile("../testdata/root-sign-bundle-set-v2.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,83 +40,90 @@ func loadRootSignBundleRequest(t *testing.T) (rootSignBundleFixture, RefreshServ
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	var req RefreshServerKeysRequest
-	if err := json.Unmarshal(f.ServerKeys, &req); err != nil {
-		t.Fatal(err)
-	}
-	return f, req
-}
-
-func TestRefreshServerKeysAcceptsRootSignToolKeySet(t *testing.T) {
-	deps, _, store := newTestDeps(t)
-	resetServerKeySlots(t, store)
-	f, req := loadRootSignBundleRequest(t)
-	withTempRootPublicKey(t, f.RootPublicKeyPEM)
-
-	resp := HandleRefreshServerKeys(deps, req)
-	if !resp.Success {
-		t.Fatalf("tool-signed key set refused: %s %s", resp.ErrorCode, resp.Error)
-	}
-	data := resp.Data.(RefreshServerKeysResponseData)
-	if !data.RootVerified || data.ActiveVersion != 2 || len(data.UpdatedVersions) != 2 {
-		t.Fatalf("response = %+v", data)
-	}
-	for _, k := range req.Keys {
-		if got, _ := keychain.GetServerPublicKeyByVersion(store, k.Version); got != k.PublicKeyPEM {
-			t.Fatalf("v%d slot holds another PEM", k.Version)
+	reqs := make([]RefreshServerKeysRequest, len(f.ServerKeys))
+	for i, served := range f.ServerKeys {
+		if err := json.Unmarshal(served, &reqs[i]); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if pin, _ := keychain.GetRootPublicKeyFingerprint(store); pin != req.RootPublicKeyFingerprint {
-		t.Fatalf("fingerprint pin = %q", pin)
+	if len(reqs) != 2 {
+		t.Fatalf("fixture has %d sets", len(reqs))
 	}
+	return f, reqs
+}
+
+func setTestRootFromPEM(t *testing.T, pem string) {
+	t.Helper()
+	t.Setenv("KEEPER_ROOT_PUBLIC_KEY_BASE64", base64.StdEncoding.EncodeToString([]byte(pem)))
+}
+
+func TestRefreshServerKeysAcceptsRootSignToolKeySets(t *testing.T) {
+	f, reqs := loadRootSignBundleRequests(t)
+	setTestRootFromPEM(t, f.RootPublicKeyPEM)
+	deps, _, store := newTestDeps(t)
+
+	for i, req := range reqs {
+		data := refreshOK(t, deps, req)
+		want := make([]uint, 0, len(req.KeySet.Keys))
+		for _, k := range req.KeySet.Keys {
+			want = append(want, k.Version)
+		}
+		if !data.RootVerified || data.Sequence != req.KeySet.Sequence || data.ActiveVersion != req.KeySet.ActiveVersion || !reflect.DeepEqual(data.UpdatedVersions, want) {
+			t.Fatalf("set %d: response %+v", i, data)
+		}
+	}
+	rec, err := keychain.GetServerKeySetRecord(store)
+	if err != nil || rec == nil || rec.Sequence != 2 || rec.ActiveVersion != 2 {
+		t.Fatalf("record %+v, %v", rec, err)
+	}
+	for _, k := range reqs[1].KeySet.Keys {
+		if got, _ := keychain.GetServerPublicKeyByVersion(store, k.Version); got != k.PublicKeyPEM {
+			t.Fatalf("v%d slot not installed", k.Version)
+		}
+	}
+	if pin, _ := keychain.GetRootPublicKeyFingerprint(store); pin != reqs[1].RootPublicKeyFingerprint {
+		t.Fatalf("fingerprint pin %q", pin)
+	}
+	// The tool's sets keep their order: the first one is now older.
+	refusedUnchanged(t, deps, store, reqs[0], string(errs.ErrCodeCryptoFailure))
 }
 
 func TestRefreshServerKeysRefusesAlteredRootSignToolKeySet(t *testing.T) {
-	f, _ := loadRootSignBundleRequest(t)
+	f, _ := loadRootSignBundleRequests(t)
 	cases := map[string]struct {
 		root   string
 		mutate func(r *RefreshServerKeysRequest)
 		code   errs.ErrorCode
 		msg    string
 	}{
-		"deprecated key expires_at plus one second": {f.RootPublicKeyPEM, func(r *RefreshServerKeysRequest) {
-			for i := range r.Keys {
-				if r.Keys[i].Status == "deprecated" {
-					r.Keys[i].ExpiresAt = r.Keys[i].ExpiresAt.Add(time.Second)
-				}
-			}
-		}, errs.ErrCodeCryptoFailure, "(v1): root signature verify"},
+		"previous key not_after plus one second": {f.RootPublicKeyPEM, func(r *RefreshServerKeysRequest) {
+			r.KeySet.Keys[0].NotAfterUnix++
+		}, errs.ErrCodeCryptoFailure, "key set root signature"},
 		"active key PEM byte changed": {f.RootPublicKeyPEM, func(r *RefreshServerKeysRequest) {
-			for i := range r.Keys {
-				if r.Keys[i].Status == "active" {
-					r.Keys[i].PublicKeyPEM = strings.Replace(r.Keys[i].PublicKeyPEM, "MIIB", "MIIC", 1)
-				}
-			}
-		}, errs.ErrCodeCryptoFailure, "(v2): root signature verify"},
+			r.KeySet.Keys[1].PublicKeyPEM = strings.Replace(r.KeySet.Keys[1].PublicKeyPEM, "MIIB", "MIIC", 1)
+		}, errs.ErrCodeValidation, "public_key_pem"},
+		"active version swapped": {f.RootPublicKeyPEM, func(r *RefreshServerKeysRequest) {
+			r.KeySet.ActiveVersion = 1
+		}, errs.ErrCodeCryptoFailure, "key set root signature"},
+		"sequence raised": {f.RootPublicKeyPEM, func(r *RefreshServerKeysRequest) {
+			r.KeySet.Sequence++
+		}, errs.ErrCodeCryptoFailure, "key set root signature"},
 		"other root embedded": {f.OtherRootPublicKeyPEM, func(*RefreshServerKeysRequest) {}, errs.ErrCodeCryptoFailure, "root fingerprint mismatch"},
 		"other root embedded, its fingerprint claimed": {f.OtherRootPublicKeyPEM, func(r *RefreshServerKeysRequest) {
 			r.RootPublicKeyFingerprint = rootFingerprintOfPEM(f.OtherRootPublicKeyPEM)
-		}, errs.ErrCodeCryptoFailure, "root signature verify"},
+		}, errs.ErrCodeCryptoFailure, "key set root signature"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			deps, _, store := newTestDeps(t)
-			resetServerKeySlots(t, store)
-			_, req := loadRootSignBundleRequest(t)
+			_, reqs := loadRootSignBundleRequests(t)
+			req := reqs[1]
 			c.mutate(&req)
-			withTempRootPublicKey(t, c.root)
+			setTestRootFromPEM(t, c.root)
 
-			resp := HandleRefreshServerKeys(deps, req)
-			if resp.Success || resp.ErrorCode != string(c.code) || !strings.Contains(resp.Error, c.msg) {
-				t.Fatalf("resp = %+v", resp)
-			}
-			for _, k := range req.Keys {
-				if _, err := keychain.GetServerPublicKeyByVersion(store, k.Version); err == nil {
-					t.Fatalf("v%d installed from a refused set", k.Version)
-				}
-			}
-			if pin, _ := keychain.GetRootPublicKeyFingerprint(store); pin != "" {
-				t.Fatalf("fingerprint pinned from a refused set: %q", pin)
+			resp := refusedUnchanged(t, deps, store, req, string(c.code))
+			if !strings.Contains(resp.Error, c.msg) {
+				t.Fatalf("error %q, want %q", resp.Error, c.msg)
 			}
 		})
 	}

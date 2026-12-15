@@ -20,6 +20,7 @@ import (
 	"encoding/pem"
 	"strings"
 	"testing"
+	"time"
 
 	"crypto"
 
@@ -61,9 +62,6 @@ func installServerKeyForTest(t *testing.T) (*rsa.PrivateKey, keychain.SecretStor
 	if err := keychain.SaveServerPublicKeyForVersion(store, 1, string(pubPEM)); err != nil {
 		t.Fatalf("SaveServerPublicKeyForVersion: %v", err)
 	}
-	if err := keychain.SaveActiveServerKeyVersion(store, 1); err != nil {
-		t.Fatalf("SaveActiveServerKeyVersion: %v", err)
-	}
 	return priv, store
 }
 
@@ -72,10 +70,10 @@ func TestVerifyServerSig_Success(t *testing.T) {
 	token := "verify-test-001"
 	sig := signForVerifyTest(t, priv, token)
 
-	if err := VerifyServerSig(store, token, sig, 0); err != nil {
+	if err := VerifyServerSig(store, token, sig, 0, time.Now()); err != nil {
 		t.Errorf("expected success with active fallback, got: %v", err)
 	}
-	if err := VerifyServerSig(store, token, sig, 1); err != nil {
+	if err := VerifyServerSig(store, token, sig, 1, time.Now()); err != nil {
 		t.Errorf("expected success with explicit version=1, got: %v", err)
 	}
 }
@@ -85,7 +83,7 @@ func TestVerifyServerSig_VersionNotFound(t *testing.T) {
 	priv2, _ := rsa.GenerateKey(rand.Reader, 2048) // arbitrary priv (no effect on verify)
 	sig := signForVerifyTest(t, priv2, "irrelevant")
 
-	err := VerifyServerSig(store, "irrelevant", sig, 99) // nonexistent version
+	err := VerifyServerSig(store, "irrelevant", sig, 99, time.Now()) // nonexistent version
 	if err == nil {
 		t.Fatal("expected error for unknown version")
 	}
@@ -97,7 +95,7 @@ func TestVerifyServerSig_VersionNotFound(t *testing.T) {
 func TestVerifyServerSig_InvalidSigBase64(t *testing.T) {
 	_, store := installServerKeyForTest(t)
 
-	err := VerifyServerSig(store, "token", "!!!not-base64!!!", 0)
+	err := VerifyServerSig(store, "token", "!!!not-base64!!!", 0, time.Now())
 	if err == nil {
 		t.Fatal("expected error for invalid base64")
 	}
@@ -114,7 +112,7 @@ func TestVerifyServerSig_BadSignature(t *testing.T) {
 	otherPriv, _ := rsa.GenerateKey(rand.Reader, 2048)
 	sig := signForVerifyTest(t, otherPriv, "token-X")
 
-	err := VerifyServerSig(store, "token-X", sig, 0)
+	err := VerifyServerSig(store, "token-X", sig, 0, time.Now())
 	if err == nil {
 		t.Fatal("expected error for forged signature")
 	}
@@ -128,7 +126,7 @@ func TestVerifyServerSig_DifferentToken(t *testing.T) {
 	sig := signForVerifyTest(t, priv, "original-token")
 
 	// Same priv signed, but token differs → verification fails.
-	err := VerifyServerSig(store, "modified-token", sig, 0)
+	err := VerifyServerSig(store, "modified-token", sig, 0, time.Now())
 	if err == nil {
 		t.Fatal("expected error for token mismatch")
 	}

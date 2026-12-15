@@ -1,117 +1,76 @@
-// refresh_server_keys_test.go — HandleRefreshServerKeys e2e verification.
-//
-// Coverage:
-//  1. Validate — keys empty / 0 active / multiple actives / invalid status value
-//  2. Root embedded: reject fingerprint mismatch
-//  3. Root embedded: every key must have root_signature
-//  4. Root embedded: reject bad signature
-//  5. Root embedded: valid signature → updated_versions/active_version/root_verified=true
-//  6. Root missing: a release build installs nothing; only a keeper_e2e
-//     build skips signature verification (TOFU pin)
-//  7. Verify the 4 Keychain slots are updated (versioned, active pointer,
-//     legacy mirror, fingerprint pin)
-//
-// Migrated from the keystore root's refresh_server_keys_facade_test.go. All
-// keychain helpers were updated to use deps's SecretStore directly.
-// The root-embedded cases (2-5), the keeper_e2e root-missing case and their
-// helpers live in refresh_server_keys_root_e2e_test.go: they need a test root
-// key or the unverified mode, which only a keeper_e2e build has. The release
-// root-missing case is in refresh_server_keys_release_test.go.
 package handlers
 
+// refresh_server_keys shape refusals (K9). Shape is checked before the root,
+// so these need no root and run in every build.
+
 import (
-	"fmt"
-	"strings"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"testing"
 
-	"github.com/dragpass/keeper/config"
-	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/errs"
 )
 
-// bootstrapServerKeyVersionForTest mirrors the unexported keychain.bootstrapServerKeyVersion
-// (the immutable v1 anchor). Tests reference it for slot-cleanup symmetry.
-const bootstrapServerKeyVersionForTest uint = 1
-
-// resetServerKeySlots clears all server-key-related Keychain slots between
-// refresh_server_keys_test cases. Operates on the test's SecretStore directly.
-func resetServerKeySlots(t *testing.T, store keychain.SecretStore) {
-	t.Helper()
-	for version := 1; version <= 3; version++ {
-		_ = store.Delete(config.Service, fmt.Sprintf("%s%d", config.DragPassServerPublicKeyVersionedPrefix, version))
+func TestRefreshServerKeysRefusesAMalformedSet(t *testing.T) {
+	k1, k2 := serverKeyForTest(t, 1), serverKeyForTest(t, 2)
+	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// active version pointer + root pubkey fingerprint also reset
-	_ = store.Delete(config.Service, config.DragPassServerPublicKeyActiveVersion)
-	_ = store.Delete(config.Service, config.DragPassServerRootPublicKeyFingerprint)
-}
+	ecDER, err := x509.MarshalPKIXPublicKey(&ec.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: ecDER}))
+	privDER, err := x509.MarshalPKCS8PrivateKey(k1.priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privDER}))
 
-func TestRefreshServerKeysRequest_Validate(t *testing.T) {
-	cases := []struct {
-		name string
-		req  RefreshServerKeysRequest
-		want string
-	}{
-		{
-			name: "empty",
-			req:  RefreshServerKeysRequest{},
-			want: "keys is empty",
+	nine := make([]setKey, 9)
+	for i := range nine {
+		nine[i] = setKey{version: uint(i + 1), pem: k1.pem}
+	}
+	cases := map[string]func(*RefreshServerKeysRequest){
+		"unknown format": func(r *RefreshServerKeysRequest) { r.KeySet.Format = "dragpass-server-key-set-v1" },
+		"no format":      func(r *RefreshServerKeysRequest) { r.KeySet.Format = "" },
+		"sequence 0":     func(r *RefreshServerKeysRequest) { r.KeySet.Sequence = 0 },
+		"no keys":        func(r *RefreshServerKeysRequest) { r.KeySet.Keys = nil },
+		"nine keys": func(r *RefreshServerKeysRequest) {
+			r.KeySet.Keys = setRequest(t, nil, 1, 9, nine...).KeySet.Keys
+			r.KeySet.ActiveVersion = 9
 		},
-		{
-			name: "no active",
-			req: RefreshServerKeysRequest{
-				Keys: []SystemServerKeyEntry{
-					{Version: 1, PublicKeyPEM: "p", Status: "deprecated"},
-				},
-			},
-			want: "exactly one active key, got 0",
+		"unsorted versions": func(r *RefreshServerKeysRequest) {
+			r.KeySet.Keys[0], r.KeySet.Keys[1] = r.KeySet.Keys[1], r.KeySet.Keys[0]
 		},
-		{
-			name: "two active",
-			req: RefreshServerKeysRequest{
-				Keys: []SystemServerKeyEntry{
-					{Version: 1, PublicKeyPEM: "p1", Status: "active"},
-					{Version: 2, PublicKeyPEM: "p2", Status: "active"},
-				},
-			},
-			want: "exactly one active key, got 2",
-		},
-		{
-			name: "version 0",
-			req: RefreshServerKeysRequest{
-				Keys: []SystemServerKeyEntry{
-					{Version: 0, PublicKeyPEM: "p", Status: "active"},
-				},
-			},
-			want: "version must be >= 1",
-		},
-		{
-			name: "empty pem",
-			req: RefreshServerKeysRequest{
-				Keys: []SystemServerKeyEntry{
-					{Version: 1, PublicKeyPEM: "", Status: "active"},
-				},
-			},
-			want: "public_key_pem is empty",
-		},
-		{
-			name: "bad status",
-			req: RefreshServerKeysRequest{
-				Keys: []SystemServerKeyEntry{
-					{Version: 1, PublicKeyPEM: "p", Status: "revoked"},
-				},
-			},
-			want: "status invalid",
+		"duplicate version": func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].Version = 2 },
+		"version 0":         func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].Version = 0 },
+		"active not a key":  func(r *RefreshServerKeysRequest) { r.KeySet.ActiveVersion = 3 },
+		"active version 0":  func(r *RefreshServerKeysRequest) { r.KeySet.ActiveVersion = 0 },
+		"window inverted":   func(r *RefreshServerKeysRequest) { r.KeySet.Keys[1].NotBeforeUnix = r.KeySet.Keys[1].NotAfterUnix + 1 },
+		"window empty":      func(r *RefreshServerKeysRequest) { r.KeySet.Keys[1].NotBeforeUnix = r.KeySet.Keys[1].NotAfterUnix },
+		"empty PEM":         func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].PublicKeyPEM = "" },
+		"PEM with two keys": func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].PublicKeyPEM = k1.pem + k2.pem },
+		"not PEM":           func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].PublicKeyPEM = "not a key" },
+		"a non-RSA key":     func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].PublicKeyPEM = ecPEM },
+		"a private key":     func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].PublicKeyPEM = privPEM },
+		"malformed key body": func(r *RefreshServerKeysRequest) {
+			r.KeySet.Keys[0].PublicKeyPEM = "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"
 		},
 	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tc.req.Validate()
-			if err == nil {
-				t.Fatalf("expected error containing %q", tc.want)
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			deps, _, store := newTestDeps(t)
+			req := setRequest(t, nil, 1, 2, setKey{version: 1, pem: k1.pem}, setKey{version: 2, pem: k2.pem})
+			mutate(&req)
+			if err := req.Validate(); err == nil {
+				t.Fatal("Validate accepted the set")
 			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("error = %q, want substring %q", err, tc.want)
-			}
+			refusedUnchanged(t, deps, store, req, string(errs.ErrCodeValidation))
 		})
 	}
 }

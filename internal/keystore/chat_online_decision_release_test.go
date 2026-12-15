@@ -20,9 +20,6 @@ import (
 // refused like any other forgery.
 func TestNativeRefreshServerKeysCannotPinAKeyThatAdmitsAnOnlineDecision(t *testing.T) {
 	f := newOnlineFixture(t)
-	if err := keychain.SaveActiveServerKeyVersion(f.store, 1); err != nil {
-		t.Fatal(err)
-	}
 	attacker, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -33,17 +30,23 @@ func TestNativeRefreshServerKeysCannotPinAKeyThatAdmitsAnOnlineDecision(t *testi
 	}
 	frame, _ := json.Marshal(map[string]any{
 		"action": "refresh_server_keys", "request_id": "r-1",
-		"payload": map[string]any{"keys": []map[string]any{{
-			"version": 7, "status": "active",
-			"public_key_pem": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
-			"issued_at":      "2026-01-01T00:00:00Z", "expires_at": "2027-01-01T00:00:00Z",
-		}}},
+		"payload": map[string]any{"key_set": map[string]any{
+			"format": "dragpass-server-key-set-v2", "sequence": 1, "issued_at_unix": 1767225600, "active_version": 7,
+			"keys": []map[string]any{{
+				"version":         7,
+				"public_key_pem":  string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+				"not_before_unix": 1767225600, "not_after_unix": 1798761600,
+			}},
+		}},
 	})
 	if response := f.app.HandleRequest(frame); response.Success {
 		t.Fatalf("a Native frame pinned an unverified server key: %+v", response)
 	}
-	if active, err := keychain.GetActiveServerKeyVersion(f.store); err != nil || active != 1 {
-		t.Fatalf("active version = %d, %v; want 1", active, err)
+	if rec, err := keychain.GetServerKeySetRecord(f.store); err != nil || rec != nil {
+		t.Fatalf("set record = %+v, %v; want none", rec, err)
+	}
+	if _, err := keychain.GetServerPublicKeyByVersion(f.store, 7); err == nil {
+		t.Fatal("an unverified key was stored as version 7")
 	}
 
 	request := onlineRequest(onlineConv)

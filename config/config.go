@@ -23,8 +23,12 @@ const (
 	PendingRecoveryKeeperPrivateKey = "pending_recovery_keeper_private_key"
 	PendingRecoveryKeeperPublicKey  = "pending_recovery_keeper_public_key"
 
-	// Server public keys are stored by version with an explicit active pointer.
+	// Server public keys are stored by version; the root-signed set record
+	// names which versions are usable, the active one and their windows.
+	// The legacy active version pointer is neither read nor written; a value
+	// an older Keeper left there is inert.
 	DragPassServerPublicKeyVersionedPrefix = "server_public_key_v"
+	DragPassServerPublicKeySetRecord       = "server_public_key_set"
 	DragPassServerPublicKeyActiveVersion   = "server_public_key_active_version"
 	DragPassServerRootPublicKeyFingerprint = "server_public_key_root_fingerprint"
 

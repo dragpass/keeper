@@ -13,6 +13,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zalando/go-keyring"
 )
@@ -60,16 +61,13 @@ func TestPublicKeyOperations(t *testing.T) {
 
 func TestServerPublicKeyOperations(t *testing.T) {
 	store := defaultKeyringStore()
+	resetServerKeySlots(t, store)
 	expectedKey := "mock-server-public-key-abcde"
 
 	if err := SaveServerPublicKeyForVersion(store, 1, expectedKey); err != nil {
 		t.Fatalf("Failed to save server public key: %v", err)
 	}
-	if err := SaveActiveServerKeyVersion(store, 1); err != nil {
-		t.Fatalf("Failed to save active server key version: %v", err)
-	}
-
-	got, err := GetActiveServerPublicKey(store)
+	got, err := ResolveServerPublicKey(store, 0, time.Now())
 	if err != nil {
 		t.Fatalf("Failed to get server public key: %v", err)
 	}
