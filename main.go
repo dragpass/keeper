@@ -13,7 +13,6 @@ import (
 
 	"github.com/awnumar/memguard"
 	"github.com/dragpass/keeper/internal/keystore"
-	"github.com/dragpass/keeper/internal/keystore/dispatch"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/keytransparency"
 	"github.com/dragpass/keeper/internal/keystore/localrpc"
@@ -238,25 +237,7 @@ func localRPCEnabled(getenv func(string) string) bool {
 }
 
 func runNativeProxyMessageLoop(proxy *localrpc.NativeProxy) {
-	msgr := dispatch.NewMessenger(os.Stdin, os.Stdout, nil)
-	for {
-		message, err := msgr.ReadMessage()
-		if err == io.EOF {
-			return
-		}
-		if err != nil {
-			log.Printf("Native Messaging proxy could not read a request: %v", err)
-			return
-		}
-		response, err := proxy.Forward(message)
-		if err != nil {
-			response = localrpc.NativeProxyFailureResponse(message, err)
-		}
-		if err := msgr.SendResponse(response); err != nil {
-			log.Printf("Native Messaging proxy could not write a response: %v", err)
-			return
-		}
-	}
+	localrpc.ServeNativeProxy(proxy, os.Stdin, os.Stdout)
 }
 
 func runMessageLoop(app *keystore.App) {
