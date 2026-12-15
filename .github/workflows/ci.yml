@@ -43,6 +43,13 @@ jobs:
       # The test-only local credential target (loopback on listed ports, an
       # added test CA) compiles only with both tags.
       - run: go test -tags "keeper_e2e keeper_e2e_localtarget" ./internal/keystore/handlers/ -count=1
+      # refresh_server_keys against the release anchor with a throwaway root
+      # linked in through -ldflags (make test-release-root runs this script;
+      # it is called directly so the step does not depend on make on every
+      # runner).
+      - name: Release anchor with a throwaway root (make test-release-root)
+        shell: bash
+        run: sh scripts/test-release-root.sh
       - name: Windows scheduled Keeper service smoke test
         if: runner.os == 'Windows'
         shell: pwsh
