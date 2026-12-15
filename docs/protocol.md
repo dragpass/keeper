@@ -70,8 +70,11 @@ key through the installed root-signed server key set (see "Server key
 distribution"):
 
 - No set installed (no `refresh_server_keys` has succeeded yet): `0`, omitted
-  and `1` use the v1 slot that Keeper seeds from its built-in key when the
-  slot is empty, with no validity window. The slot is not compared with the
+  and `1` use the v1 slot that Keeper seeds from its built-in key at start
+  when no set record exists and the slot is empty (checked and written under
+  the keychain process lock; if the lock is not available within its
+  timeout, start continues without seeding), with no validity window. A set
+  record that cannot be read is not "no set": every check fails closed. The slot is not compared with the
   built-in key (an isolated E2E stack may hold its own v1 there). Any other
   version is `server public key version not found`.
 - A set installed: `0` (or omitted) means the set's `active_version`; `>= 1`
@@ -589,12 +592,17 @@ ariadne `rootsig.SetPayload` and Keeper `anchor.BuildServerKeySetPayload`
 build the same bytes and pin one test vector. A key not in the set is retired;
 there is no status field.
 
-`refresh_server_keys` runs under the keychain process lock and, in order:
+`refresh_server_keys` checks, in order (steps 1 to 3 run without a lock and
+read no keychain state; steps 4 to 8 run under the keychain process lock, so
+reading the installed set, comparing and installing cannot interleave with
+another Keeper process):
 
 1. Shape (`validation_error`): `format` is `dragpass-server-key-set-v2`;
    `sequence >= 1`; 1 to 8 keys in ascending unique versions `>= 1`;
    `active_version` is one of them; `not_before_unix < not_after_unix`, both
-   `>= 0`; each `public_key_pem` is exactly one RSA public key PEM block.
+   `>= 0`; each `public_key_pem` is exactly one PKIX `PUBLIC KEY` PEM block
+   holding an RSA key. A PKCS#1 `RSA PUBLIC KEY` block is refused: the
+   verifier parses PKIX only, so it would install and never verify.
 2. Root: a build with no root key built in answers `crypto_failure` and
    installs nothing; only a `keeper_e2e` build installs a set unverified
    (`root_verified: false`, step 3 skipped). With a root, a missing
@@ -607,16 +615,21 @@ there is no status field.
    sequence with the same payload is an identical resend: it rewrites only
    the slots that no longer hold their key and succeeds without rewriting the
    set record.
-5. A set that gives an installed version another public key is refused
-   (`crypto_failure`).
+5. Version to key immutability (`crypto_failure`): a set that gives a
+   version the installed set names another public key is refused, and so is
+   a set with a version the installed set does not name that is not above
+   the installed set's highest version. The server only adds versions above
+   every existing one, so this refuses a retired version coming back,
+   possibly with another key, without keeping more state.
 6. Validity windows are not checked here; they are checked at use.
 7. Install: every key's slot `server_public_key_v{N}`, then the set record
    `server_public_key_set` (the commit point; sequence, payload SHA-256,
    active version and per key the PEM SHA-256 and window, no PEMs), then the
    root fingerprint pin. Slots of versions the previous set named (and the
    bootstrap v1 slot) that the new set omits are then removed best effort.
-8. A set record that does not parse answers `storage_failure`. Any refusal
-   changes no slot, record or pin.
+8. A set record that does not parse, or cannot be read (any keychain error
+   other than "not found"), answers `storage_failure`. Any refusal changes no
+   slot, record or pin.
 
 The legacy account `server_public_key_active_version` is neither read nor
 written.
