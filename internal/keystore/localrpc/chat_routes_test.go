@@ -216,6 +216,7 @@ var pinnedAppRoutes = []string{
 	"/v1/peer-key/policy-get",
 	"/v1/peer-key/policy-set",
 	"/v1/peer-key/safety-number",
+	"/v1/server-keys/refresh",
 }
 
 func TestAppRouteAllowlistIsPinned(t *testing.T) {

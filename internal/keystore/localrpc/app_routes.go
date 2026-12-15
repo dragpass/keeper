@@ -36,7 +36,7 @@ var errAppRouteRefused = errors.New("request refused by the App route")
 
 // appRoutes is every fixed App route. The table is split by domain; a path
 // registered twice is a programming error caught at start-up.
-var appRoutes = mergeAppRoutes(authLoginRoutes, authAndGroupRoutes, chatRoutes(), peerKeyRoutes, archiveRoutes, accountRoutes, groupHandleRoutes, passwordRoutes, deviceIdentityRoutes)
+var appRoutes = mergeAppRoutes(authLoginRoutes, authAndGroupRoutes, chatRoutes(), peerKeyRoutes, archiveRoutes, accountRoutes, groupHandleRoutes, passwordRoutes, deviceIdentityRoutes, serverKeyRoutes)
 
 func mergeAppRoutes(tables ...map[string]appRoute) map[string]appRoute {
 	merged := map[string]appRoute{}
