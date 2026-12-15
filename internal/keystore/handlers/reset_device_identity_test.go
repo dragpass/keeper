@@ -68,8 +68,11 @@ func seedAllIdentitySlots(t *testing.T, store keychain.SecretStore) map[string]s
 	if err := keychain.SaveServerPublicKeyForVersion(store, 1, serverKey); err != nil {
 		t.Fatalf("test setup: save server key: %v", err)
 	}
-	if err := keychain.SaveActiveServerKeyVersion(store, 1); err != nil {
-		t.Fatalf("test setup: save active server key version: %v", err)
+	if err := keychain.SaveServerKeySetRecord(store, keychain.ServerKeySetRecord{
+		Format: keychain.ServerKeySetRecordFormat, Sequence: 1, PayloadSHA256: keychain.PEMSHA256("payload"), ActiveVersion: 1,
+		Keys: []keychain.ServerKeySetRecordEntry{{Version: 1, PEMSHA256: keychain.PEMSHA256(serverKey), NotBefore: 1, NotAfter: 1 << 40}},
+	}); err != nil {
+		t.Fatalf("test setup: save server key set record: %v", err)
 	}
 	sentinels[config.DragPassServerPublicKeyVersionedPrefix+"1"] = serverKey
 	return sentinels
@@ -123,6 +126,9 @@ func TestResetDeviceIdentity_AllSlots_ClearsEverythingButServerKey(t *testing.T)
 
 	if !slotStillPresent(t, store, config.DragPassServerPublicKeyVersionedPrefix+"1") {
 		t.Errorf("versioned server public key must be preserved but was wiped")
+	}
+	if !slotStillPresent(t, store, config.DragPassServerPublicKeySetRecord) {
+		t.Errorf("server key set record must be preserved but was wiped")
 	}
 
 	// No key material may appear in the log.

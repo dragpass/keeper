@@ -44,9 +44,10 @@
 //
 // **Server signature verification** (`server_sig.go` + `server_key_verifier.go`)
 //
-//   - `VerifyServerSig(token, sigB64, version) error` — integrated helper.
-//     PEM fetch (Keychain) + parse + Base64 decode + RSA-PSS-SHA256
-//     verification. If version=0 falls back to active.
+//   - `VerifyServerSig(token, sigB64, version, now) error` — integrated
+//     helper. PEM resolved through the installed root-signed key set +
+//     parse + Base64 decode + RSA-PSS-SHA256 verification. version=0 means
+//     the set's active version.
 //   - `ServerKeyVerifier` interface — abstraction so that unit tests can stub
 //     the verify behavior. `DefaultServerKeyVerifier` delegates in production.
 //
@@ -55,8 +56,8 @@
 //   - `VerifyServerKeyRootSignature(payload, sig) error` — root key verification
 //     for Apocalypse scenarios. Separate from regular server operational key
 //     rotation.
-//   - `BuildServerKeyRootSigPayload(...)` — payload serialization (input for
-//     root sig verification).
+//   - `BuildServerKeySetPayload(set)` — the signed server key set payload
+//     (input for root sig verification).
 //   - `RootPublicKeyPEM()` — PEM embedded at build time via ldflags.
 //
 // =====================================================================

@@ -27,7 +27,7 @@ LINUX_SIG_ARM64 := $(LINUX_DEB_ARM64).sig
 
 CHECKSUMS_FILE := output/checksums.txt
 
-.PHONY: test test-verbose test-cover test-clipboard-e2e test-e2e-tag test-e2e-localtarget
+.PHONY: test test-verbose test-cover test-clipboard-e2e test-e2e-tag test-e2e-localtarget test-release-root
 
 # ── Tests ───────────────────────────────────────────
 test:
@@ -41,6 +41,11 @@ test-e2e-tag:
 # (internal/keystore/handlers/credential_localtarget_e2e.go).
 test-e2e-localtarget:
 	go test -tags "keeper_e2e keeper_e2e_localtarget" ./... -count=1
+
+# The refresh_server_keys tests against the release anchor with a per-run
+# throwaway root key linked in through -ldflags (scripts/test-release-root.sh).
+test-release-root:
+	@sh scripts/test-release-root.sh
 
 test-verbose:
 	go test ./... -count=1 -v
@@ -418,7 +423,7 @@ KEEPER_KEYCHAIN_ACCOUNTS := \
 	pending_recovery_keeper_private_key pending_recovery_keeper_public_key \
 	pending_signup_prepare_input pending_signup_personal_device_wrapped_dek \
 	personal_device_wrapped_dek pending_personal_key_bundle \
-	server_public_key_active_version server_public_key_root_fingerprint \
+	server_public_key_set server_public_key_active_version server_public_key_root_fingerprint \
 	request_signing_private_key request_signing_public_key \
 	pending_request_signing_private_key pending_request_signing_public_key \
 	mls_leaf_signature_key mls_leaf_signature_key_pending \

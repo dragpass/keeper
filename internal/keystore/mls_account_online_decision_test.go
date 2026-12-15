@@ -388,9 +388,6 @@ func TestAccountDecisionOutsideItsWindowIsRefused(t *testing.T) {
 	}
 	t.Run("version 0", func(t *testing.T) {
 		f := newOnlineFixture(t)
-		if err := keychain.SaveActiveServerKeyVersion(f.store, 1); err != nil {
-			t.Fatal(err)
-		}
 		d := f.decideAccount(t, call, f.prepareAccount(t, call))
 		d.ServerKeyVersion = 0
 		refusedBeforeTheAccountAction(t, func() proto.BaseResponse { return f.executeAccount(call, call.request, f.signAccount(t, d)) })

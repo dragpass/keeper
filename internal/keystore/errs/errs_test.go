@@ -34,7 +34,6 @@ func TestCodeForError_NotFound(t *testing.T) {
 	cases := []error{
 		keychain.ErrSecretNotFound,
 		keychain.ErrServerKeyVersionNotFound,
-		keychain.ErrNoActiveServerKey,
 		sessions.ErrRecoverySessionNotFound,
 		sessions.ErrGroupSessionNotFound,
 	}

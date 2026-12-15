@@ -1,0 +1,108 @@
+{
+  "root_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1wJoMC8UfZBN2Yf/4Bl1\nQXw2FnhcCHdE8h9ZJmpU/WhxMVm94vw8W97Mh62RAV4T/dVSh9Y/ehGweUGPdj1Q\nxNUm6IbWSSJ/BlguwDhkKXc1TXRHvz11ZVAVFHw+MO+80iRlqHhSulOBrH9eGU0h\n4mxfMF8nKir/EI6/KhLEsWm+i2wGt+9a2kl7pg6ICxLKe6Ib/2A2se+mD4BTc2hF\nCxiQXpGrG/IuSjQOvVLx76WiWxilqmWXlTa8hgraqpsh9tbgFfOAJOuzJ/8UYpLm\n68q/t5KSXhbY48mVieG2b1EBs3pYfBzF4dxZrcwwqd6nzCoT1LvRD/+jqXHBw+I7\nNQIDAQAB\n-----END PUBLIC KEY-----\n",
+  "other_root_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuaurYyd3tPtSyJO+gP0L\nFhvR3qk4ts9/9Co66eFHy2mWlXL6MSwBfydPRUs4k37TDehfduWAb7ZEWk4TAbiP\n1FFeu4ls5weWZ5Q2qmjDn9GA0MnQEkpi/cxp+4+i66L+L5YCUkZ7jGj2fiqc9xL6\nYbvU0qCbDFiBy3zg25ATsWkByif6pZdVWuVEaJiqat4zpVjB7/y4kH/TlmIx1ECK\nbwoeCqqzlE3WfQ3V15x6yQTIEecC5Dg74GXpiDk8p+n/r90OSh9RV8guRfpnZsbN\nvpMnOPDWLeDjRXf4huqOkcQoK/QE8cIyMLHAeTG09tQ7ev4noEimHa7Y6+/xZYk1\nxwIDAQAB\n-----END PUBLIC KEY-----\n",
+  "server_keys": [
+    {
+      "root_public_key_fingerprint": "sha256:c541b952b8ab52c0c606d1a00422e47176bf5c934df9e2fe3e22ef4bcc6fab0f",
+      "key_set": {
+        "format": "dragpass-server-key-set-v2",
+        "sequence": 1,
+        "issued_at_unix": 1767225600,
+        "active_version": 1,
+        "keys": [
+          {
+            "version": 1,
+            "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAklkvWp3tb7u5frMo+lGg\ngL2B0locl1dRL9Jv93UFELulXNjMB0FEaKJF3moySGgCgfDPd0o/Qln1W0mda0gX\n21pyQaWQx8qpHxrRC9YlCrkReoANNgWsC45cxWlzf/kNWoCf7HqXVzqjBTX/fa30\ne6NNYXrk3F4hS1nDy6L7vvg3s8HB5CKAWtairqLyt3BSiHPDMmyNItZvjoX+snfJ\nQVXcBoETGerbhImByjfKnkD8T6VSHg9EL5gv5jhpLKshKdZwOxx5eFJzD6Ccb1kV\nl/5JTaelWxNrHpmzVwgx2f17PxkhlprrcOroYSPhQRniGcZrLBhHZQXzOEhAI2ME\ndwIDAQAB\n-----END PUBLIC KEY-----\n",
+            "not_before_unix": 1767225600,
+            "not_after_unix": 1798761600
+          }
+        ],
+        "root_signature": "a1/pWbnlyTWgHQ3t2YTIJZa0MGJ+dloC2p6iQgblhq/JD0SLSxPdGyL6j/OpAgCoe0PKB4IxpC2HNHVPP5eJDBGi0k7hj2cO1jtekJ0ots0imHTCDt1R8gahN0Y+Wo8+dTizQE3ro9glClxSSjkhs8ZrQPEOaWd+11ybNm9TyplmNXm0WSrM0tmJcz4BAc/8UPPotQimq4t4IQqB1+x7Uhf2GkbkQvAXkvmhGJBSVYpiZ1KNZ11rVLAx5dfs0Bdo2gzssp3LkMkQ2FZ9wVylNyWwLkqTki124lX3w/ytmGx1rPU2nFYWfGSl9iRSrPx0H2s3xEXM7wCtNUTXd7oEmA=="
+      }
+    },
+    {
+      "root_public_key_fingerprint": "sha256:c541b952b8ab52c0c606d1a00422e47176bf5c934df9e2fe3e22ef4bcc6fab0f",
+      "key_set": {
+        "format": "dragpass-server-key-set-v2",
+        "sequence": 2,
+        "issued_at_unix": 1797300000,
+        "active_version": 2,
+        "keys": [
+          {
+            "version": 1,
+            "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAklkvWp3tb7u5frMo+lGg\ngL2B0locl1dRL9Jv93UFELulXNjMB0FEaKJF3moySGgCgfDPd0o/Qln1W0mda0gX\n21pyQaWQx8qpHxrRC9YlCrkReoANNgWsC45cxWlzf/kNWoCf7HqXVzqjBTX/fa30\ne6NNYXrk3F4hS1nDy6L7vvg3s8HB5CKAWtairqLyt3BSiHPDMmyNItZvjoX+snfJ\nQVXcBoETGerbhImByjfKnkD8T6VSHg9EL5gv5jhpLKshKdZwOxx5eFJzD6Ccb1kV\nl/5JTaelWxNrHpmzVwgx2f17PxkhlprrcOroYSPhQRniGcZrLBhHZQXzOEhAI2ME\ndwIDAQAB\n-----END PUBLIC KEY-----\n",
+            "not_before_unix": 1767225600,
+            "not_after_unix": 1800000000
+          },
+          {
+            "version": 2,
+            "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtm8I0zbApmuXnV60BxGd\nlsbTk3wBspJ0z6MCeAgF1eu2otNJZ+qJYmX8Ppwp4HrsmgAkHgPKhEiWUe3Uxro1\nMLXNuSXDERX6dmoYe6w5L6VvRgVbExASqfNSo+YzOpIc5XZrRjlT/2MXmanDKdzx\n2VgL42GlV2WNmyauyzoK/pkNlLbkGV/wCnOGNmMAl8sB3CaC7aBFo2rRGMhjKvuM\nlpd0EhnIMCIQQrSN9wBvsaJpBWyIoAwgJgb8kh3nYLB9YA+iEtSpMw7ZiVWwWJAs\nDu2H7BmufR1XxXQ5ufNlM0LpAN2ug0UMD5JMHbzCSIbkLY48d4CPl+PDqDuHJ+k8\nCwIDAQAB\n-----END PUBLIC KEY-----\n",
+            "not_before_unix": 1797300000,
+            "not_after_unix": 1828836000
+          }
+        ],
+        "root_signature": "xHhDRkVSthXCpqfK1LWs3hnqHOvAkHjXhWXubnh/I7qx+V6OsVMFbgx/WfNy/jpSiML/I6xV0eD0IbXj28Zq38t3/XpBKy5saQa8Afr5R9fmXthKOVjDh1DG7p+GSyUyjcSYlBvtx5888BfRE2x/YyP+p9r6zXQ9VB61HMZwb3O+67hCgcvOhseuwKy3M7Of9u9KkaAZIkn1EW6IMenP13T5QHaP42HUSPXv9bVkRl6POMi2OrrAnIEmyTSXHRpFit13kPOjwp18FJSOUvGKmMcRcf/dTV9Pzy51W/dEuWXNaoyQpndquxxuiWiNRZV8MFmLs7WPdwVPTVo79/SQ1w=="
+      }
+    }
+  ],
+  "signing_requests": [
+    {
+      "format": "dragpass-server-key-set-signing-request-v2",
+      "sequence": 1,
+      "issued_at_unix": 1767225600,
+      "active_version": 1,
+      "keys": [
+        {
+          "version": 1,
+          "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAklkvWp3tb7u5frMo+lGg\ngL2B0locl1dRL9Jv93UFELulXNjMB0FEaKJF3moySGgCgfDPd0o/Qln1W0mda0gX\n21pyQaWQx8qpHxrRC9YlCrkReoANNgWsC45cxWlzf/kNWoCf7HqXVzqjBTX/fa30\ne6NNYXrk3F4hS1nDy6L7vvg3s8HB5CKAWtairqLyt3BSiHPDMmyNItZvjoX+snfJ\nQVXcBoETGerbhImByjfKnkD8T6VSHg9EL5gv5jhpLKshKdZwOxx5eFJzD6Ccb1kV\nl/5JTaelWxNrHpmzVwgx2f17PxkhlprrcOroYSPhQRniGcZrLBhHZQXzOEhAI2ME\ndwIDAQAB\n-----END PUBLIC KEY-----\n",
+          "not_before_unix": 1767225600,
+          "not_after_unix": 1798761600
+        }
+      ],
+      "payload_base64": "ZHJhZ3Bhc3Mtc2VydmVyLWtleS1zZXQtdjIKc2VxdWVuY2U9MQppc3N1ZWRfYXQ9MTc2NzIyNTYwMAphY3RpdmVfdmVyc2lvbj0xCmtleT0xfDY0MWZhYzU0YmI3ODUxYWM1MzIwNzk3OTE4MThiN2UxYmEwNjRlZGQ0NzQzNDM3ZTBlZGNjZTMyMzgzMjcxYzN8MTc2NzIyNTYwMHwxNzk4NzYxNjAwCg==",
+      "payload_sha256": "d4f902ef1868338779de7e1f8b0b072390a29463196f8489f8986717624693f6",
+      "root_public_key_fingerprint": "sha256:c541b952b8ab52c0c606d1a00422e47176bf5c934df9e2fe3e22ef4bcc6fab0f"
+    },
+    {
+      "format": "dragpass-server-key-set-signing-request-v2",
+      "sequence": 2,
+      "issued_at_unix": 1797300000,
+      "active_version": 2,
+      "keys": [
+        {
+          "version": 1,
+          "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAklkvWp3tb7u5frMo+lGg\ngL2B0locl1dRL9Jv93UFELulXNjMB0FEaKJF3moySGgCgfDPd0o/Qln1W0mda0gX\n21pyQaWQx8qpHxrRC9YlCrkReoANNgWsC45cxWlzf/kNWoCf7HqXVzqjBTX/fa30\ne6NNYXrk3F4hS1nDy6L7vvg3s8HB5CKAWtairqLyt3BSiHPDMmyNItZvjoX+snfJ\nQVXcBoETGerbhImByjfKnkD8T6VSHg9EL5gv5jhpLKshKdZwOxx5eFJzD6Ccb1kV\nl/5JTaelWxNrHpmzVwgx2f17PxkhlprrcOroYSPhQRniGcZrLBhHZQXzOEhAI2ME\ndwIDAQAB\n-----END PUBLIC KEY-----\n",
+          "not_before_unix": 1767225600,
+          "not_after_unix": 1800000000
+        },
+        {
+          "version": 2,
+          "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtm8I0zbApmuXnV60BxGd\nlsbTk3wBspJ0z6MCeAgF1eu2otNJZ+qJYmX8Ppwp4HrsmgAkHgPKhEiWUe3Uxro1\nMLXNuSXDERX6dmoYe6w5L6VvRgVbExASqfNSo+YzOpIc5XZrRjlT/2MXmanDKdzx\n2VgL42GlV2WNmyauyzoK/pkNlLbkGV/wCnOGNmMAl8sB3CaC7aBFo2rRGMhjKvuM\nlpd0EhnIMCIQQrSN9wBvsaJpBWyIoAwgJgb8kh3nYLB9YA+iEtSpMw7ZiVWwWJAs\nDu2H7BmufR1XxXQ5ufNlM0LpAN2ug0UMD5JMHbzCSIbkLY48d4CPl+PDqDuHJ+k8\nCwIDAQAB\n-----END PUBLIC KEY-----\n",
+          "not_before_unix": 1797300000,
+          "not_after_unix": 1828836000
+        }
+      ],
+      "payload_base64": "ZHJhZ3Bhc3Mtc2VydmVyLWtleS1zZXQtdjIKc2VxdWVuY2U9Mgppc3N1ZWRfYXQ9MTc5NzMwMDAwMAphY3RpdmVfdmVyc2lvbj0yCmtleT0xfDY0MWZhYzU0YmI3ODUxYWM1MzIwNzk3OTE4MThiN2UxYmEwNjRlZGQ0NzQzNDM3ZTBlZGNjZTMyMzgzMjcxYzN8MTc2NzIyNTYwMHwxODAwMDAwMDAwCmtleT0yfDJkM2UxNDBjOWMwMDYzZmZiZTcyMDdmZTQwOGE2OTVjNGZmNzIwZWJlMTZjNTE0M2QwMTU1YzQ3NGVkMmVhYzV8MTc5NzMwMDAwMHwxODI4ODM2MDAwCg==",
+      "payload_sha256": "0d520afb24dee6398f337b114f3bfb7acabdbd801b9a02048263fd4dcaf929ae",
+      "root_public_key_fingerprint": "sha256:c541b952b8ab52c0c606d1a00422e47176bf5c934df9e2fe3e22ef4bcc6fab0f"
+    }
+  ],
+  "bundles": [
+    {
+      "format": "dragpass-server-key-set-root-signature-v2",
+      "sequence": 1,
+      "payload_sha256": "d4f902ef1868338779de7e1f8b0b072390a29463196f8489f8986717624693f6",
+      "root_public_key_fingerprint": "sha256:c541b952b8ab52c0c606d1a00422e47176bf5c934df9e2fe3e22ef4bcc6fab0f",
+      "root_signature": "a1/pWbnlyTWgHQ3t2YTIJZa0MGJ+dloC2p6iQgblhq/JD0SLSxPdGyL6j/OpAgCoe0PKB4IxpC2HNHVPP5eJDBGi0k7hj2cO1jtekJ0ots0imHTCDt1R8gahN0Y+Wo8+dTizQE3ro9glClxSSjkhs8ZrQPEOaWd+11ybNm9TyplmNXm0WSrM0tmJcz4BAc/8UPPotQimq4t4IQqB1+x7Uhf2GkbkQvAXkvmhGJBSVYpiZ1KNZ11rVLAx5dfs0Bdo2gzssp3LkMkQ2FZ9wVylNyWwLkqTki124lX3w/ytmGx1rPU2nFYWfGSl9iRSrPx0H2s3xEXM7wCtNUTXd7oEmA==",
+      "signed_at": "2026-12-15T11:01:15+09:00"
+    },
+    {
+      "format": "dragpass-server-key-set-root-signature-v2",
+      "sequence": 2,
+      "payload_sha256": "0d520afb24dee6398f337b114f3bfb7acabdbd801b9a02048263fd4dcaf929ae",
+      "root_public_key_fingerprint": "sha256:c541b952b8ab52c0c606d1a00422e47176bf5c934df9e2fe3e22ef4bcc6fab0f",
+      "root_signature": "xHhDRkVSthXCpqfK1LWs3hnqHOvAkHjXhWXubnh/I7qx+V6OsVMFbgx/WfNy/jpSiML/I6xV0eD0IbXj28Zq38t3/XpBKy5saQa8Afr5R9fmXthKOVjDh1DG7p+GSyUyjcSYlBvtx5888BfRE2x/YyP+p9r6zXQ9VB61HMZwb3O+67hCgcvOhseuwKy3M7Of9u9KkaAZIkn1EW6IMenP13T5QHaP42HUSPXv9bVkRl6POMi2OrrAnIEmyTSXHRpFit13kPOjwp18FJSOUvGKmMcRcf/dTV9Pzy51W/dEuWXNaoyQpndquxxuiWiNRZV8MFmLs7WPdwVPTVo79/SQ1w==",
+      "signed_at": "2026-12-15T11:01:15+09:00"
+    }
+  ]
+}

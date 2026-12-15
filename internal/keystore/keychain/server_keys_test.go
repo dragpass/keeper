@@ -3,6 +3,7 @@ package keychain
 
 import (
 	"testing"
+	"time"
 
 	"github.com/dragpass/keeper/config"
 )
@@ -12,7 +13,7 @@ func resetServerKeySlots(t *testing.T, store SecretStore) {
 	for version := uint(1); version <= 3; version++ {
 		_ = store.Delete(config.Service, versionedServerKeyAccount(version))
 	}
-	_ = krDelete(config.Service, config.DragPassServerPublicKeyActiveVersion)
+	_ = krDelete(config.Service, config.DragPassServerPublicKeySetRecord)
 	_ = krDelete(config.Service, config.DragPassServerRootPublicKeyFingerprint)
 }
 
@@ -59,76 +60,6 @@ func TestGetServerPublicKeyByVersion_NotFound(t *testing.T) {
 	}
 }
 
-func TestActiveServerKeyVersion_RoundTrip(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
-
-	// If the active pointer is empty, return ErrNoActiveServerKey.
-	if _, err := GetActiveServerKeyVersion(store); err != ErrNoActiveServerKey {
-		t.Errorf("empty pointer should return ErrNoActiveServerKey, got %v", err)
-	}
-
-	if err := SaveActiveServerKeyVersion(store, 7); err != nil {
-		t.Fatalf("save active=7: %v", err)
-	}
-	v, err := GetActiveServerKeyVersion(store)
-	if err != nil || v != 7 {
-		t.Errorf("active = %d err=%v, want 7", v, err)
-	}
-}
-
-func TestGetActiveServerPublicKey(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
-
-	pem := "-----BEGIN PUBLIC KEY-----\nACTIVE\n-----END PUBLIC KEY-----\n"
-	if err := SaveServerPublicKeyForVersion(store, 3, pem); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-	if err := SaveActiveServerKeyVersion(store, 3); err != nil {
-		t.Fatalf("save active: %v", err)
-	}
-
-	got, err := GetActiveServerPublicKey(store)
-	if err != nil || got != pem {
-		t.Errorf("active pem = %q err=%v, want %q", got, err, pem)
-	}
-}
-
-func TestGetServerPublicKeyForVersion_FallbackToActive(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
-
-	pem := "-----BEGIN PUBLIC KEY-----\nACTIVE\n-----END PUBLIC KEY-----\n"
-	if err := SaveServerPublicKeyForVersion(store, 2, pem); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-	if err := SaveActiveServerKeyVersion(store, 2); err != nil {
-		t.Fatalf("save active: %v", err)
-	}
-
-	// version=0 → active fallback
-	got, err := GetServerPublicKeyForVersion(store, 0)
-	if err != nil || got != pem {
-		t.Errorf("v=0 fallback = %q err=%v, want %q", got, err, pem)
-	}
-
-	// version=2 → exact slot
-	got, err = GetServerPublicKeyForVersion(store, 2)
-	if err != nil || got != pem {
-		t.Errorf("v=2 = %q err=%v, want %q", got, err, pem)
-	}
-}
-
-func TestGetServerPublicKeyForVersion_RequiresActivePointer(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
-
-	if _, err := GetServerPublicKeyForVersion(store, 0); err != ErrNoActiveServerKey {
-		t.Fatalf("version zero without an active pointer returned %v", err)
-	}
-}
-
 func TestRootPublicKeyFingerprint_RoundTrip(t *testing.T) {
 	store := defaultKeyringStore()
 	resetServerKeySlots(t, store)
@@ -156,48 +87,31 @@ func TestRootPublicKeyFingerprint_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestBootstrap_PopulatesAllSlots(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
-
-	if err := EnsureServerPublicKey(store, discardLogger{}); err != nil {
-		t.Fatalf("EnsureServerPublicKey: %v", err)
-	}
-
-	v, err := GetActiveServerKeyVersion(store)
-	if err != nil || v != 1 {
-		t.Errorf("after bootstrap active = %d err=%v, want 1", v, err)
-	}
-
-	v1, err := GetServerPublicKeyByVersion(store, 1)
-	if err != nil || v1 == "" {
-		t.Errorf("v1 slot empty after bootstrap: err=%v", err)
-	}
-
-}
-
 func TestBootstrap_DoesNotOverwriteAfterRefresh(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
+	// A memory store, as in bootstrap_test.go: no platform file lock.
+	store := NewMemorySecretStore()
 
-	// Simulate Refresh having made v2 active.
+	// Simulate a refresh that installed a set with v2 active and no v1.
 	pemV2 := "-----BEGIN PUBLIC KEY-----\nROTATED-V2\n-----END PUBLIC KEY-----\n"
 	if err := SaveServerPublicKeyForVersion(store, 2, pemV2); err != nil {
 		t.Fatalf("save v2: %v", err)
 	}
-	if err := SaveActiveServerKeyVersion(store, 2); err != nil {
-		t.Fatalf("save active=2: %v", err)
+	now := time.Now()
+	if err := SaveServerKeySetRecord(store, ServerKeySetRecord{
+		Format: ServerKeySetRecordFormat, Sequence: 2, PayloadSHA256: PEMSHA256("payload"), ActiveVersion: 2,
+		Keys: []ServerKeySetRecordEntry{{Version: 2, PEMSHA256: PEMSHA256(pemV2), NotBefore: now.Add(-time.Hour).Unix(), NotAfter: now.Add(time.Hour).Unix()}},
+	}); err != nil {
+		t.Fatalf("save record: %v", err)
 	}
-	// Second boot: bootstrap must not roll back to v1.
+	// Second boot: bootstrap must not seed v1 next to the installed set.
 	if err := EnsureServerPublicKey(store, discardLogger{}); err != nil {
 		t.Fatalf("EnsureServerPublicKey: %v", err)
 	}
-	v, _ := GetActiveServerKeyVersion(store)
-	if v != 2 {
-		t.Errorf("bootstrap clobbered active version: got %d, want 2", v)
+	if _, err := GetServerPublicKeyByVersion(store, 1); err == nil {
+		t.Error("bootstrap seeded v1 next to an installed set")
 	}
-	got, _ := GetActiveServerPublicKey(store)
-	if got != pemV2 {
-		t.Errorf("bootstrap clobbered v2 PEM")
+	got, err := ResolveServerPublicKey(store, 0, now)
+	if err != nil || got != pemV2 {
+		t.Errorf("v0 = %q, %v; want the installed active v2", got, err)
 	}
 }

@@ -65,14 +65,30 @@
 ### `server_key_version` (optional, many requests)
 
 Several actions accept an optional `server_key_version` field on the request
-payload (see Phase 13b multi-version server keys). Semantics:
+payload. Every server signature check, and `getserverpubkey`, resolves the
+key through the installed root-signed server key set (see "Server key
+distribution"):
 
-- `0` (or omitted) — Keeper falls back to the active server public key version
-  pinned in the Keychain.
-- `>= 1` — Keeper uses the pinned PEM for that specific version. If the version
-  is unknown to Keeper, the action fails with `error_code = "not_found"`. The
-  Extension is expected to refresh server keys (see `refresh_server_keys`) and
-  retry once.
+- No set installed (no `refresh_server_keys` has succeeded yet): `0`, omitted
+  and `1` use the v1 slot that Keeper seeds from its built-in key at start
+  when no set record exists and the slot is empty (checked and written under
+  the keychain process lock; if the lock is not available within its
+  timeout, start continues without seeding), with no validity window. A set
+  record that cannot be read is not "no set": every check fails closed. The slot is not compared with the
+  built-in key (an isolated E2E stack may hold its own v1 there). Any other
+  version is `server public key version not found`.
+- A set installed: `0` (or omitted) means the set's `active_version`; `>= 1`
+  means that version. A version the set does not name is `server public key
+  version not found`, even if an older slot is still stored. A version the
+  set names is usable only while `not_before - 5 min <= now <= not_after +
+  5 min` by the local clock; outside it the check fails with `server public
+  key not valid at this time`. A stored slot that does not hash to the set's
+  PEM SHA-256 fails closed (`server public key slot does not match the
+  installed key set`); so does a set record that does not parse.
+- The verify paths answer `crypto_failure` with the message prefixed
+  `failed to get server public key: `. On `version not found` or `not valid at
+  this time` the Extension refreshes server keys (`refresh_server_keys`) once
+  and retries once.
 
 Actions that accept it: `generatekeypair`, `savesessioncode`, `signchallengetoken`,
 `recoverysign`, `recovery_session_open`,
@@ -158,7 +174,7 @@ deviceKey now.
 |`signchallengetoken`|`challenge_token`, `signature`, `server_key_version?`|`{ signature }`|Re-auth challenge. Verifies server signature on `challenge_token`, then signs with active privkey.|
 |`generatekeypair`|`challenge_token`, `signature`, `server_key_version?`|`{ publickey }`|Generate RSA keypair on this device. Verifies server signature first.|
 |`getpublickey`|_empty_|`{ publickey }`|Read active public key from Keychain.|
-|`getserverpubkey`|_empty_|`{ publickey }`|Read pinned active server public key PEM.|
+|`getserverpubkey`|_empty_|`{ publickey }`|The server public key PEM that version 0 resolves to now (see `server_key_version`): the installed set's active key, or the v1 slot before a set is installed. `not_found` when no key resolves, `crypto_failure` when the active key is outside its window or its slot does not match the set, `storage_failure` when the set record does not parse.|
 
 ### Per-device request signing (Phase 18)
 
@@ -558,7 +574,65 @@ code and history show (keeper `257927c`, 0.0.7, through `751c638`; App
 
 |Action|Request fields|Response fields|Description|
 |---|---|---|---|
-|`refresh_server_keys`|`keys`, `root_public_key_fingerprint?`|`{ updated_versions, active_version, root_verified, rejected }`|Verify server `GET /api/v1/system/server-keys` response under embedded Root and update Keychain multi-version slots. A build with no embedded Root key installs nothing and answers `crypto_failure` (the keys it pins stay); only a `keeper_e2e` build accepts keys unverified (`root_verified: false`). `keys` is an array of `{ version, public_key_pem, issued_at, expires_at, status, root_signature? }`. `rejected` is reserved (currently always `[]`).|
+|`refresh_server_keys`|`root_public_key_fingerprint`, `key_set` (`{ format, sequence, issued_at_unix, active_version, keys, root_signature }`)|`{ updated_versions, active_version, root_verified, rejected, sequence }`|Install the server key set from `GET /api/v1/system/server-keys` (the response `data` is the request). `keys` is an array of `{ version, public_key_pem, not_before_unix, not_after_unix }`. See below for the rules. `updated_versions` lists the set's versions, or for an identical resend only the slots that were rewritten (usually `[]`). `rejected` is reserved (always `[]`).|
+
+The root key signs exactly these bytes (RSA-PSS, SHA-256, salt length equal
+to the hash), one `key=` line per entry in ascending version order, each line
+ending with one `\n`:
+
+```text
+dragpass-server-key-set-v2
+sequence=<decimal>
+issued_at=<unix seconds>
+active_version=<decimal>
+key=<version>|<lowercase hex SHA-256 of public_key_pem verbatim>|<not_before unix>|<not_after unix>
+```
+
+ariadne `rootsig.SetPayload` and Keeper `anchor.BuildServerKeySetPayload`
+build the same bytes and pin one test vector. A key not in the set is retired;
+there is no status field.
+
+`refresh_server_keys` checks, in order (steps 1 to 3 run without a lock and
+read no keychain state; steps 4 to 8 run under the keychain process lock, so
+reading the installed set, comparing and installing cannot interleave with
+another Keeper process):
+
+1. Shape (`validation_error`): `format` is `dragpass-server-key-set-v2`;
+   `sequence >= 1`; 1 to 8 keys in ascending unique versions `>= 1`;
+   `active_version` is one of them; `not_before_unix < not_after_unix`, both
+   `>= 0`; each `public_key_pem` is exactly one PKIX `PUBLIC KEY` PEM block
+   holding an RSA key. A PKCS#1 `RSA PUBLIC KEY` block is refused: the
+   verifier parses PKIX only, so it would install and never verify.
+2. Root: a build with no root key built in answers `crypto_failure` and
+   installs nothing; only a `keeper_e2e` build installs a set unverified
+   (`root_verified: false`, step 3 skipped). With a root, a missing
+   `root_public_key_fingerprint` is `validation_error` and one that is not the
+   built-in root's is `crypto_failure`.
+3. `root_signature` over the rebuilt payload: missing or not Base64 is
+   `validation_error`, not verifying is `crypto_failure`.
+4. Sequence against the installed set (`crypto_failure`): a lower sequence is
+   refused; an equal sequence with another payload is refused. An equal
+   sequence with the same payload is an identical resend: it rewrites only
+   the slots that no longer hold their key and succeeds without rewriting the
+   set record.
+5. Version to key immutability (`crypto_failure`): a set that gives a
+   version the installed set names another public key is refused, and so is
+   a set with a version the installed set does not name that is not above
+   the installed set's highest version. The server only adds versions above
+   every existing one, so this refuses a retired version coming back,
+   possibly with another key, without keeping more state.
+6. Validity windows are not checked here; they are checked at use.
+7. Install: every key's slot `server_public_key_v{N}`, then the set record
+   `server_public_key_set` (the commit point; sequence, payload SHA-256,
+   active version and per key the PEM SHA-256 and window, no PEMs), then the
+   root fingerprint pin. Slots of versions the previous set named (and the
+   bootstrap v1 slot) that the new set omits are then removed best effort.
+8. A set record that does not parse, or cannot be read (any keychain error
+   other than "not found"), answers `storage_failure`. Any refusal changes no
+   slot, record or pin.
+
+The legacy account `server_public_key_active_version` is neither read nor
+written.
 
 ### User keypair rotation (Phase 13e + 14a)
 
@@ -3241,7 +3315,7 @@ between Go sentinel errors and codes lives in `internal/keystore/errs/errs.go`
 (`CodeForError`):
 
 - `*ValidationError` → `validation_error`
-- `ErrSecretNotFound` / `ErrServerKeyVersionNotFound` / `ErrNoActiveServerKey` /
+- `ErrSecretNotFound` / `ErrServerKeyVersionNotFound` /
   `ErrRecoverySessionNotFound` / `ErrGroupSessionNotFound` → `not_found`
 - `ErrRecoverySessionExpired` / `ErrGroupSessionExpired` → `expired_session`
 - All other errors → `internal_error`
@@ -3377,7 +3451,7 @@ builds that don't emit it continue to work against newer Extensions.
 - `internal/keystore/dispatch/dispatch.go` — action → handler routing.
 - `internal/keystore/proto/validation.go` — request validation helpers.
 - `internal/keystore/errs/errs.go` — `ErrorCode` enum + `CodeForError` mapping.
-- `internal/keystore/handlers/refresh_server_keys.go` — `SystemServerKeyEntry` shape.
+- `internal/keystore/handlers/refresh_server_keys.go` — `RefreshServerKeysRequest` (`key_set`) shape.
 
 ## Local App RPC and the shared owner
 

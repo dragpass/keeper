@@ -350,9 +350,6 @@ func TestOnlineDecisionPreparedUnderAnotherChatSignInIsRefused(t *testing.T) {
 // active key", even when the active key signed it.
 func TestOnlineDecisionWithoutAKeyVersionIsRefused(t *testing.T) {
 	f := newOnlineFixture(t)
-	if err := keychain.SaveActiveServerKeyVersion(f.store, 1); err != nil {
-		t.Fatal(err)
-	}
 	request := onlineRequest(onlineConv)
 	d := f.decide(t, "mls_encrypt", f.prepare(t, "mls_encrypt", request))
 	d.ServerKeyVersion = 0

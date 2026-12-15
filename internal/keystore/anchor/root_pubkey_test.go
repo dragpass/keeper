@@ -82,7 +82,10 @@ func TestVerifyServerKeyRootSignature_RoundTrip(t *testing.T) {
 	priv, pubPEM := generateRootKeypairForTest(t)
 	withTempRootPublicKey(t, pubPEM)
 
-	payload := BuildServerKeyRootSigPayload(2, "DUMMY-PEM", 1700000000, 1800000000)
+	payload, err := BuildServerKeySetPayload(vectorSet())
+	if err != nil {
+		t.Fatal(err)
+	}
 	sig := signRootPayloadForTest(t, priv, payload)
 
 	if err := VerifyServerKeyRootSignature(payload, sig); err != nil {
@@ -94,11 +97,19 @@ func TestVerifyServerKeyRootSignature_RejectsWrongSig(t *testing.T) {
 	priv, pubPEM := generateRootKeypairForTest(t)
 	withTempRootPublicKey(t, pubPEM)
 
-	payload := BuildServerKeyRootSigPayload(2, "DUMMY-PEM", 1700000000, 1800000000)
-	otherPayload := BuildServerKeyRootSigPayload(2, "DUMMY-PEM", 1700000001, 1800000000) // different issuedUnix
+	payload, err := BuildServerKeySetPayload(vectorSet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := vectorSet()
+	other.IssuedAt++
+	otherPayload, err := BuildServerKeySetPayload(other)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sig := signRootPayloadForTest(t, priv, otherPayload)
 
-	err := VerifyServerKeyRootSignature(payload, sig)
+	err = VerifyServerKeyRootSignature(payload, sig)
 	if err == nil {
 		t.Errorf("expected verification failure with mismatched payload")
 	}
@@ -115,13 +126,5 @@ func TestVerifyServerKeyRootSignature_RejectsWhenRootMissing(t *testing.T) {
 	err := VerifyServerKeyRootSignature([]byte("x"), []byte("x"))
 	if err != ErrRootKeyNotConfigured {
 		t.Errorf("missing root should return ErrRootKeyNotConfigured, got %v", err)
-	}
-}
-
-func TestBuildServerKeyRootSigPayload_FormatStable(t *testing.T) {
-	got := BuildServerKeyRootSigPayload(7, "PEM-BODY", 100, 200)
-	want := "v1|7|PEM-BODY|100|200"
-	if string(got) != want {
-		t.Errorf("payload = %q, want %q", got, want)
 	}
 }

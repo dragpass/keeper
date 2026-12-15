@@ -189,7 +189,6 @@ const (
 //   - *proto.ValidationError              → ErrCodeValidation
 //   - keychain.ErrSecretNotFound /
 //     keychain.ErrServerKeyVersionNotFound /
-//     keychain.ErrNoActiveServerKey /
 //     sessions.ErrRecoverySessionNotFound /
 //     sessions.ErrGroupSessionNotFound    → ErrCodeNotFound
 //   - sessions.ErrRecoverySessionExpired /
@@ -209,7 +208,6 @@ func CodeForError(err error) ErrorCode {
 	switch {
 	case errors.Is(err, keychain.ErrSecretNotFound),
 		errors.Is(err, keychain.ErrServerKeyVersionNotFound),
-		errors.Is(err, keychain.ErrNoActiveServerKey),
 		errors.Is(err, sessions.ErrRecoverySessionNotFound),
 		errors.Is(err, sessions.ErrRecoveryKeySessionNotFound),
 		errors.Is(err, sessions.ErrGroupSessionNotFound):

@@ -4,22 +4,25 @@ package keychain
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 )
 
 func TestEnsureServerPublicKey_FirstRun(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
+	// A memory store: bootstrap takes the keychain process lock, whose file
+	// lock is taken only for the platform keyring and lives in the user's
+	// real config directory.
+	store := NewMemorySecretStore()
 
 	err := EnsureServerPublicKey(store, discardLogger{})
 	if err != nil {
 		t.Fatalf("EnsureServerPublicKey() error = %v", err)
 	}
 
-	key, err := GetActiveServerPublicKey(store)
+	key, err := ResolveServerPublicKey(store, 0, time.Now())
 	if err != nil {
-		t.Fatalf("GetActiveServerPublicKey() error = %v", err)
+		t.Fatalf("ResolveServerPublicKey() error = %v", err)
 	}
 
 	if !strings.Contains(key, "PUBLIC KEY") {
@@ -28,17 +31,19 @@ func TestEnsureServerPublicKey_FirstRun(t *testing.T) {
 }
 
 func TestEnsureServerPublicKey_Idempotent(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
+	// A memory store: bootstrap takes the keychain process lock, whose file
+	// lock is taken only for the platform keyring and lives in the user's
+	// real config directory.
+	store := NewMemorySecretStore()
 
 	log := discardLogger{}
 	// First call
 	_ = EnsureServerPublicKey(store, log)
-	key1, _ := GetActiveServerPublicKey(store)
+	key1, _ := ResolveServerPublicKey(store, 0, time.Now())
 
 	// Second call should not overwrite
 	_ = EnsureServerPublicKey(store, log)
-	key2, _ := GetActiveServerPublicKey(store)
+	key2, _ := ResolveServerPublicKey(store, 0, time.Now())
 
 	if key1 != key2 {
 		t.Error("EnsureServerPublicKey should be idempotent")
@@ -46,11 +51,13 @@ func TestEnsureServerPublicKey_Idempotent(t *testing.T) {
 }
 
 func TestEnsureServerPublicKey_ValidRSAKey(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
+	// A memory store: bootstrap takes the keychain process lock, whose file
+	// lock is taken only for the platform keyring and lives in the user's
+	// real config directory.
+	store := NewMemorySecretStore()
 	_ = EnsureServerPublicKey(store, discardLogger{})
 
-	key, _ := GetActiveServerPublicKey(store)
+	key, _ := ResolveServerPublicKey(store, 0, time.Now())
 
 	// Should be parseable as an RSA public key
 	pub, err := crypto.ParsePublicKey(key)
