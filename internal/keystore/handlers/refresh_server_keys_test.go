@@ -30,6 +30,7 @@ func TestRefreshServerKeysRefusesAMalformedSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	privPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privDER}))
+	pkcs1PEM := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PUBLIC KEY", Bytes: x509.MarshalPKCS1PublicKey(&k1.priv.PublicKey)}))
 
 	nine := make([]setKey, 9)
 	for i := range nine {
@@ -58,6 +59,9 @@ func TestRefreshServerKeysRefusesAMalformedSet(t *testing.T) {
 		"not PEM":           func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].PublicKeyPEM = "not a key" },
 		"a non-RSA key":     func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].PublicKeyPEM = ecPEM },
 		"a private key":     func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].PublicKeyPEM = privPEM },
+		// The verifier parses PKIX only: a PKCS#1 key would install and then
+		// never verify.
+		"a PKCS#1 RSA key": func(r *RefreshServerKeysRequest) { r.KeySet.Keys[0].PublicKeyPEM = pkcs1PEM },
 		"malformed key body": func(r *RefreshServerKeysRequest) {
 			r.KeySet.Keys[0].PublicKeyPEM = "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"
 		},

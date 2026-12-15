@@ -81,8 +81,11 @@ func (s ServerKeySetInput) signedContent() (anchor.ServerKeySet, error) {
 	return set, set.Validate()
 }
 
-// checkServerPublicKeyPEM accepts exactly one RSA public key PEM block, the
-// rule ariadne's rootsig.ParsePublicKeyPEM applies to the keys it serves.
+// checkServerPublicKeyPEM accepts exactly one PKIX `PUBLIC KEY` PEM block
+// holding an RSA key. ariadne's rootsig.ParsePublicKeyPEM also takes a
+// PKCS#1 `RSA PUBLIC KEY` block, but the verifier here parses PKIX only, so
+// such a key would install and then never verify; Keeper refuses it up
+// front.
 func checkServerPublicKeyPEM(text string) error {
 	block, rest := pem.Decode([]byte(text))
 	if block == nil {
@@ -91,21 +94,15 @@ func checkServerPublicKeyPEM(text string) error {
 	if bytes.Contains(rest, []byte("-----BEGIN")) {
 		return errors.New("public_key_pem has more than one PEM block")
 	}
-	switch block.Type {
-	case "PUBLIC KEY":
-		key, err := x509.ParsePKIXPublicKey(block.Bytes)
-		if err != nil {
-			return errors.New("public_key_pem is a malformed PKIX public key")
-		}
-		if _, ok := key.(*rsa.PublicKey); !ok {
-			return errors.New("public_key_pem is not an RSA key")
-		}
-	case "RSA PUBLIC KEY":
-		if _, err := x509.ParsePKCS1PublicKey(block.Bytes); err != nil {
-			return errors.New("public_key_pem is a malformed PKCS#1 public key")
-		}
-	default:
-		return fmt.Errorf("public_key_pem block type %q is not a public key", block.Type)
+	if block.Type != "PUBLIC KEY" {
+		return fmt.Errorf("public_key_pem block type %q is not a PKIX public key", block.Type)
+	}
+	key, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return errors.New("public_key_pem is a malformed PKIX public key")
+	}
+	if _, ok := key.(*rsa.PublicKey); !ok {
+		return errors.New("public_key_pem is not an RSA key")
 	}
 	return nil
 }
