@@ -263,3 +263,23 @@ func caseGetServerPublicKeyUsesTheInstalledSet(t *testing.T, root *rsa.PrivateKe
 		t.Fatalf("mismatched slot: %+v", resp)
 	}
 }
+
+// recordReadFailingStore fails every read of the set record with an error
+// that is not keychain.ErrSecretNotFound.
+type recordReadFailingStore struct{ *testdouble.MemorySecretStore }
+
+func (s recordReadFailingStore) Get(service, account string) (string, error) {
+	if account == config.DragPassServerPublicKeySetRecord {
+		return "", errors.New("keychain unavailable")
+	}
+	return s.MemorySecretStore.Get(service, account)
+}
+
+// caseRecordReadErrorRefusesRefresh: a read error of the installed record is
+// not "no record installed"; refresh answers storage_failure and writes
+// nothing.
+func caseRecordReadErrorRefusesRefresh(t *testing.T, root *rsa.PrivateKey) {
+	deps, _, mem := newTestDeps(t)
+	deps.Store = recordReadFailingStore{mem}
+	refusedUnchanged(t, deps, mem, setRequest(t, root, 1, 1, setKey{version: 1, pem: serverKeyForTest(t, 1).pem}), string(errs.ErrCodeStorageFailure))
+}

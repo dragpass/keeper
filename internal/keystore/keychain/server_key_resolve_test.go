@@ -236,3 +236,29 @@ func TestServerKeySetRecordSizeAndCorruption(t *testing.T) {
 		}
 	}
 }
+
+// recordReadFailingStore fails every read of the set record with an error
+// that is not ErrSecretNotFound, as a locked or unavailable keychain does.
+type recordReadFailingStore struct{ *MemorySecretStore }
+
+func (s recordReadFailingStore) Get(service, account string) (string, error) {
+	if account == config.DragPassServerPublicKeySetRecord {
+		return "", errors.New("keychain unavailable")
+	}
+	return s.MemorySecretStore.Get(service, account)
+}
+
+// A read error is not "no record": the resolver fails closed instead of
+// falling back to the v1 slot.
+func TestResolveServerPublicKeyFailsClosedWhenTheRecordCannotBeRead(t *testing.T) {
+	store := recordReadFailingStore{NewMemorySecretStore()}
+	if err := SaveServerPublicKeyForVersion(store, 1, testPEM1); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []uint{0, 1} {
+		got, err := ResolveServerPublicKey(store, version, time.Now())
+		if err == nil || errors.Is(err, ErrServerKeyVersionNotFound) || got != "" {
+			t.Fatalf("v%d = %q, %v; want a read error", version, got, err)
+		}
+	}
+}

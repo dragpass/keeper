@@ -82,3 +82,7 @@ func TestE2EEnvironmentRootRefusesALowerSequence(t *testing.T) {
 func TestE2EEnvironmentRootIdenticalResendRepairsSlots(t *testing.T) {
 	caseIdenticalResendRepairsSlots(t, withEnvironmentRoot(t))
 }
+
+func TestE2EUnsignedRecordReadErrorRefusesRefresh(t *testing.T) {
+	caseRecordReadErrorRefusesRefresh(t, withoutRoot(t))
+}

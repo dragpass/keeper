@@ -180,3 +180,7 @@ func TestReleaseRootCorruptRecordRefusesRefresh(t *testing.T) {
 func TestReleaseRootGetServerPublicKeyUsesTheInstalledSet(t *testing.T) {
 	caseGetServerPublicKeyUsesTheInstalledSet(t, releaseRoot(t))
 }
+
+func TestReleaseRootRecordReadErrorRefusesRefresh(t *testing.T) {
+	caseRecordReadErrorRefusesRefresh(t, releaseRoot(t))
+}
