@@ -21,11 +21,29 @@ const (
 // record is installed and the slot is empty. It never overwrites a slot: an
 // isolated E2E stack may have put its own v1 key there, and a refreshed set
 // is described by its record, not by the v1 slot.
+//
+// The check and the write run under the keychain process lock, so bootstrap
+// cannot seed v1 between the slot writes and the record write of a set
+// another Keeper process is installing. The lock waits a bounded time; if it
+// cannot be taken, start goes on without seeding (a later start seeds), since
+// failing start would cost more than a missing v1 seed.
 func EnsureServerPublicKey(store SecretStore, log logger.Logger) error {
+	var seedErr error
+	if err := WithKeychainProcessLock(store, func() error {
+		seedErr = seedV1ServerPublicKeyLocked(store, log)
+		return nil
+	}); err != nil {
+		log.Printf("bootstrap: keychain lock unavailable, server public key v1 not seeded: %v", err)
+		return nil
+	}
+	return seedErr
+}
+
+func seedV1ServerPublicKeyLocked(store SecretStore, log logger.Logger) error {
 	rec, err := GetServerKeySetRecord(store)
 	if err != nil {
-		// A corrupt record fails every check closed until it is replaced;
-		// seeding cannot repair it.
+		// A corrupt or unreadable record fails every check closed until it
+		// is replaced; seeding cannot repair it.
 		log.Printf("bootstrap: server key set record unreadable: %v", err)
 		return nil
 	}

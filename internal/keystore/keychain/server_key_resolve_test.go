@@ -262,3 +262,31 @@ func TestResolveServerPublicKeyFailsClosedWhenTheRecordCannotBeRead(t *testing.T
 		}
 	}
 }
+
+// Bootstrap decides and seeds under the keychain process lock, so it cannot
+// seed v1 between another process's set install steps. Here an installer
+// holds the lock while bootstrap starts and writes a record that omits v1;
+// bootstrap must see that record and leave the v1 slot empty.
+func TestEnsureServerPublicKeyWaitsForAnInstallInProgress(t *testing.T) {
+	store := NewMemorySecretStore()
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	if err := WithKeychainProcessLock(store, func() error {
+		go func() {
+			close(started)
+			done <- EnsureServerPublicKey(store, discardLogger{})
+		}()
+		<-started
+		time.Sleep(100 * time.Millisecond)
+		installRecordForTest(t, store, 1, 2, 1, 1<<40, map[uint]string{2: testPEM2})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetServerPublicKeyByVersion(store, 1); err == nil {
+		t.Fatal("bootstrap seeded v1 while a set was being installed")
+	}
+}

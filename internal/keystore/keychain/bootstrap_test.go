@@ -10,8 +10,10 @@ import (
 )
 
 func TestEnsureServerPublicKey_FirstRun(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
+	// A memory store: bootstrap takes the keychain process lock, whose file
+	// lock is taken only for the platform keyring and lives in the user's
+	// real config directory.
+	store := NewMemorySecretStore()
 
 	err := EnsureServerPublicKey(store, discardLogger{})
 	if err != nil {
@@ -29,8 +31,10 @@ func TestEnsureServerPublicKey_FirstRun(t *testing.T) {
 }
 
 func TestEnsureServerPublicKey_Idempotent(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
+	// A memory store: bootstrap takes the keychain process lock, whose file
+	// lock is taken only for the platform keyring and lives in the user's
+	// real config directory.
+	store := NewMemorySecretStore()
 
 	log := discardLogger{}
 	// First call
@@ -47,8 +51,10 @@ func TestEnsureServerPublicKey_Idempotent(t *testing.T) {
 }
 
 func TestEnsureServerPublicKey_ValidRSAKey(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
+	// A memory store: bootstrap takes the keychain process lock, whose file
+	// lock is taken only for the platform keyring and lives in the user's
+	// real config directory.
+	store := NewMemorySecretStore()
 	_ = EnsureServerPublicKey(store, discardLogger{})
 
 	key, _ := ResolveServerPublicKey(store, 0, time.Now())

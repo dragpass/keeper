@@ -88,9 +88,8 @@ func TestRootPublicKeyFingerprint_RoundTrip(t *testing.T) {
 }
 
 func TestBootstrap_DoesNotOverwriteAfterRefresh(t *testing.T) {
-	store := defaultKeyringStore()
-	resetServerKeySlots(t, store)
-	t.Cleanup(func() { resetServerKeySlots(t, store) })
+	// A memory store, as in bootstrap_test.go: no platform file lock.
+	store := NewMemorySecretStore()
 
 	// Simulate a refresh that installed a set with v2 active and no v1.
 	pemV2 := "-----BEGIN PUBLIC KEY-----\nROTATED-V2\n-----END PUBLIC KEY-----\n"
