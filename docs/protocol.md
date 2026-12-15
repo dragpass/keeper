@@ -3481,9 +3481,19 @@ the generic `internal_error`; the caller does not receive it, having already
 seen its own failure (the App's timeout or abort; `Keeper owner request
 failed` or `credential_outcome_unknown` from a proxy host). Known gaps: the
 owner's own Native Messaging stdio loop has no signal per frame, so a frame
-the Extension stopped waiting for (its own 5 s timeout) still runs when its
-turn comes; and a frame proxied by another host is still admitted between
-the Extension's 5 s timeout and the proxy's 10 s wait.
+its client stopped waiting for (the Extension's 5 s default) still runs when
+its turn comes; and a frame proxied by another host is still admitted after
+the Extension's 5 s timeout until the proxy wait ends (10 s; 35 s and 65 s
+for the two credential sinks, which only the MCP server sends, and it waits
+longer than the proxy for them). A proxy host forwards one frame at a time
+and reads the frames behind it while one is in flight; each frame's proxy
+wait counts from when the proxy read it. A frame that spent its whole proxy
+wait queued is not forwarded and is answered with the plain `Keeper owner
+request failed`; a frame with wait left is forwarded with the full wait for
+its answer. A frame waiting in the pipe beyond the five the proxy reads ahead
+is timed from when it is read. The proxy's 10 s also ends an Extension call
+that itself waits longer (the MLS chat calls wait 30 s): through a proxy
+such a call fails at 10 s while the owner may still run it.
 
 **Local secret.** `<UserConfigDir>/dragpass-keeper/local-rpc/local-rpc.key`
 (directory `0700`, file `0600`, owner-checked on POSIX;
