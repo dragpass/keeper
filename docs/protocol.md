@@ -3576,7 +3576,7 @@ route-specific request shape; unknown fields are 400.
 |`/v1/account-key/rotate/rewrap-group-dek`|`dek_rewrap_to_pending_key`|Only after rotation prepared a pending key; the route binds the target to that Keeper-held key.|
 |`/v1/group-dek/rewrap-for-many`|`dek_unwrap_and_rewrap_for_many`|Only `recipients[]`; the unenforced `recipient_public_keys[]` does not exist here. A recipient without `account_id` must be this Keeper's active key or carry `org_archive: true` (at most one, no chain, no `enrollment_evidence`), the same pin exemption as Native Messaging. An account recipient's `enrollment_evidence` passes through for a first pin under Key Transparency. `grant_context` and `narrow_to_decrypt_only` (0.0.58) pass through. The external action refuses requests without a prepared, signed batch decision before pin or unwrap; App connects current-version rotation and audit relabel batches; each requires its distinct operation-bound decision. 512 KiB cap.|
 
-**Server key refresh route (0.0.61 bundle).** The App offers Keeper the
+**Server key refresh route (0.0.61).** The App offers Keeper the
 server key set it fetched from `GET /api/v1/system/server-keys`, as the
 Extension does over Native Messaging.
 
