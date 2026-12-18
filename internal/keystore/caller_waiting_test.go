@@ -108,7 +108,7 @@ func TestEveryActionIsRefusedOnceItsCallerLeft(t *testing.T) {
 			if response.RequestID != "left" {
 				t.Errorf("%s %s: request id not echoed: %q", name, action, response.RequestID)
 			}
-			if !l.logs.Contains("action refused before dispatch: " + action) {
+			if !l.logs.Contains("action refused before dispatch: " + action + " code=internal_error reason=caller_gone") {
 				t.Errorf("%s %s: refusal not logged", name, action)
 			}
 		}

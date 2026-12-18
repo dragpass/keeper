@@ -3481,7 +3481,13 @@ runs to its end. A request already running is not stopped when its caller leaves
 and a keyring wait inside a running request is not bounded. The refusal is
 the generic `internal_error`; the caller does not receive it, having already
 seen its own failure (the App's timeout or abort; `Keeper owner request
-failed` or `credential_outcome_unknown` from a proxy host). Known gaps: the
+failed` or `credential_outcome_unknown` from a proxy host). When the
+dispatch gate or a composed route refuses such a request, the owner logs it
+with `code=internal_error reason=caller_gone`; the chat sign-in, online
+decision, lease claim and key transparency monitor entries refuse it without
+a log line. Every other
+dispatch gate refusal logs its wire code as `code=<error_code>`. No refusal
+line carries the request ID, payload, message or data. Known gaps: the
 owner's own Native Messaging stdio loop has no signal per frame, so a frame
 its client stopped waiting for (the Extension's 5 s default) still runs when
 its turn comes; and a frame proxied by another host is still admitted after
