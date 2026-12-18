@@ -129,6 +129,9 @@ func accountOnlineTarget(action string, request []byte, takeover, account, devic
 // the App (lv78 A1b), with the target Keeper derived from the request. Its
 // challenges live apart from the chat ones.
 func (a *App) PrepareMLSAccountOnline(ctx context.Context, loginGeneration string, in proto.MLSAccountOnlinePrepareRequest) proto.BaseResponse {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("account online prepare", refusal)
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {
@@ -190,6 +193,9 @@ func (a *App) PrepareMLSAccountOnline(ctx context.Context, loginGeneration strin
 // marked as admitted by an account decision; (c) the challenge deadline and
 // expiry again, withholding the output if either passed.
 func (a *App) ExecuteMLSAccountOnline(ctx context.Context, session, epoch, loginGeneration string, in proto.MLSAccountOnlineExecuteRequest) proto.BaseResponse {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("account online execute", refusal)
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {

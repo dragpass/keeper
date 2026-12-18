@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dragpass/keeper/internal/keystore"
@@ -262,22 +263,26 @@ type chatRuntimeClaimInput struct {
 	Sequence uint64 `json:"sequence,omitempty"`
 }
 
-// runChatRuntimeClaim binds the lease to the calling session under s.mu, so a
-// session deleted at the same moment cannot leave a lease behind it.
+// runChatRuntimeClaim binds the lease to the calling session. s.mu is not
+// held across ClaimChatRuntimeBound, which takes App.requestMu and reads the
+// keyring (lv175 W4: a claim parked there held every other request in
+// refreshSecret). Instead the session is read before the claim and checked
+// again after it; a session closed, expired or dropped by a secret rotation
+// in between gets the lease it was just granted dropped, so a deleted session
+// cannot leave a lease behind it.
 func runChatRuntimeClaim(s *Server, request appRequest, input any) (proto.BaseResponse, error) {
 	holder := input.(*chatRuntimeClaimInput)
 	if !holder.valid() || (holder.Epoch != "" && !chatRuntimeEpochPattern.MatchString(holder.Epoch)) {
 		return proto.BaseResponse{}, errAppRouteRefused
 	}
-	s.mu.Lock()
-	current, ok := s.sessions[request.token]
-	now := s.now()
-	if !ok || !now.Before(current.expires) {
-		s.mu.Unlock()
+	expires, now, ok := s.liveSessionExpiry(request.token)
+	if !ok {
 		return proto.BaseResponse{}, errSessionGone
 	}
-	claim, bindingFailure := s.app.ClaimChatRuntimeBound(request.ctx, holder.HolderID, request.token, current.expires.Sub(now), holder.Epoch, request.generation, holder.Sequence)
-	s.mu.Unlock()
+	claim, bindingFailure := s.app.ClaimChatRuntimeBound(request.ctx, holder.HolderID, request.token, expires.Sub(now), holder.Epoch, request.generation, holder.Sequence)
+	if !s.sessionUnchangedOrDropLease(request.token, expires) {
+		return proto.BaseResponse{}, errSessionGone
+	}
 	if bindingFailure != "" {
 		return proto.BaseResponse{Error: "chat session admission refused", ErrorCode: bindingFailure}, nil
 	}
@@ -649,4 +654,31 @@ func bindQuorumCombine(_ *Server, _ context.Context, input any) (any, error) {
 		Recipients:       in.Recipients,
 		GrantContext:     in.GrantContext,
 	}, nil
+}
+
+// liveSessionExpiry reads a live session's expiry under s.mu.
+func (s *Server) liveSessionExpiry(token string) (time.Time, time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.sessions[token]
+	now := s.now()
+	if !ok || !now.Before(current.expires) {
+		return time.Time{}, now, false
+	}
+	return current.expires, now, true
+}
+
+// sessionUnchangedOrDropLease reports whether the session a claim read is
+// still there with the same expiry. If not, it drops any lease bound to it
+// under the same hold of s.mu that a close or a rotation takes, so the drop
+// cannot interleave with a new session's claim on the same token.
+func (s *Server) sessionUnchangedOrDropLease(token string, expires time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.sessions[token]
+	if ok && current.expires.Equal(expires) && s.now().Before(current.expires) {
+		return true
+	}
+	s.app.DropChatRuntimeSession(token)
+	return false
 }

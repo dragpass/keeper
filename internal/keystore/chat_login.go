@@ -21,6 +21,9 @@ func chatLoginFailure(err error) proto.BaseResponse {
 }
 
 func (a *App) ChatLoginStatus(ctx context.Context) proto.BaseResponse {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("chat login status", refusal)
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {
@@ -34,6 +37,9 @@ func (a *App) ChatLoginStatus(ctx context.Context) proto.BaseResponse {
 }
 
 func (a *App) PrepareChatLogin(ctx context.Context, id, predecessor string, after uint64) proto.BaseResponse {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("chat login prepare", refusal)
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {
@@ -48,6 +54,9 @@ func (a *App) PrepareChatLogin(ctx context.Context, id, predecessor string, afte
 // Commit waits for admitted Keeper work before fencing it. It does not undo
 // plaintext already returned, permits issued by the API, or signed API work.
 func (a *App) CommitChatLogin(ctx context.Context, id, accountID, alias string) proto.BaseResponse {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("chat login commit", refusal)
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {
@@ -105,6 +114,9 @@ func (a *App) chatLoginAdmissionWaiting(caller chatRuntimeCaller) (proto.BaseRes
 // after the lock and after the sign-in read (which may wait on the keyring),
 // before it consumes the claim record or grants the lease (lv173).
 func (a *App) ClaimChatRuntimeBound(ctx context.Context, holder, session string, remaining time.Duration, epoch, generation string, sequence uint64) (ChatRuntimeClaim, string) {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return ChatRuntimeClaim{}, a.logRefusedBeforeLock("chat runtime claim", refusal).ErrorCode
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {

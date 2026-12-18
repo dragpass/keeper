@@ -2,6 +2,7 @@
 package keychain
 
 import (
+	"context"
 	"errors"
 
 	"github.com/zalando/go-keyring"
@@ -12,6 +13,18 @@ import (
 // that directly from external code increases coupling, so this alias lives
 // inside the keystore package.
 var ErrSecretNotFound = errors.New("secret not found")
+
+// ErrKeyringLocked means the keyring call did not run because the keyring is
+// locked: an unlock was declined, dismissed or not answered in time, or the
+// collection was (again) locked when a call made under a Keeper lock reached
+// it (lv175). It never wraps or equals ErrSecretNotFound: callers that create
+// an item when it is absent must not read a locked keyring as absence.
+var ErrKeyringLocked = errors.New("keyring locked")
+
+// ErrKeyringOutcomeUnknown means a write or delete was abandoned at its call
+// deadline: the keyring daemon may still have applied it. Like
+// ErrKeyringLocked it is a failure, never absence.
+var ErrKeyringOutcomeUnknown = errors.New("keyring write outcome unknown")
 
 // ItemValueLimit is the largest value, in bytes, that the vendored go-keyring
 // v0.2.6 stores on every release platform. Windows refuses a value over 2560
@@ -33,6 +46,17 @@ type SecretStore interface {
 	Get(service, account string) (string, error)
 	Set(service, account, value string) error
 	Delete(service, account string) error
+}
+
+// Unlocker is the optional side of a SecretStore whose keyring can be locked
+// and unlocked through a prompt (the Linux Secret Service, lv175). A request
+// entry calls EnsureUnlocked before it takes any Keeper lock; the store's
+// Get, Set and Delete never prompt. It returns nil once the keyring is
+// unlocked and ErrKeyringLocked when ctx ends first or the unlock was
+// declined; leaving early never makes the store act later. Stores without
+// it (macOS, Windows, memory, E2E mock) need no unlock step.
+type Unlocker interface {
+	EnsureUnlocked(ctx context.Context) error
 }
 
 // KeyringSecretStore uses the platform keyring and the configured e2e mirror.

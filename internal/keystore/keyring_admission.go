@@ -1,0 +1,93 @@
+package keystore
+
+import (
+	"context"
+	"time"
+
+	"github.com/dragpass/keeper/internal/keystore/dispatch"
+	"github.com/dragpass/keeper/internal/keystore/errs"
+	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/proto"
+)
+
+// lv175: an unlock prompt is only ever waited for here, at a request entry,
+// before App.requestMu or any other Keeper lock is taken. Inside the locks
+// the store never prompts: a keyring found locked there fails at once with
+// keychain.ErrKeyringLocked. So a prompt nobody answers holds no lock, and
+// every other request keeps running.
+
+// stdioUnlockWait bounds the unlock wait of a Native Messaging stdio frame
+// that carries no caller deadline (Q2).
+const stdioUnlockWait = 30 * time.Second
+
+// unlockMargin is left of a request's deadline after its unlock wait, so a
+// request that got the unlock still has time to run and answer (Q2).
+const unlockMargin = time.Second
+
+// keyringLocked is the answer of a request whose keyring stayed locked for
+// its whole unlock wait. It reuses storage_failure, documented as "surface to
+// user as a permission prompt"; no new wire code (Q4).
+func keyringLocked() proto.BaseResponse {
+	return errs.CodeResponse(errs.ErrCodeStorageFailure, "the keyring is locked")
+}
+
+// unlockWait is how long a request may wait for the keyring to be unlocked:
+// its remaining deadline (the earlier of ctx's and the frame's caller
+// deadline on a.Clock) minus unlockMargin, never below zero; 30 s when it
+// has neither.
+func (a *App) unlockWait(ctx context.Context, callerDeadline time.Time) time.Duration {
+	wait, bounded := stdioUnlockWait, false
+	if ctx != nil {
+		if d, ok := ctx.Deadline(); ok {
+			wait, bounded = time.Until(d), true
+		}
+	}
+	if !callerDeadline.IsZero() {
+		if left := callerDeadline.Sub(a.Clock()); !bounded || left < wait {
+			wait, bounded = left, true
+		}
+	}
+	if bounded {
+		wait -= unlockMargin
+	}
+	return max(wait, 0)
+}
+
+// ensureKeyringUnlocked runs before a request entry takes App.requestMu. A
+// store without keychain.Unlocker needs nothing. The wait also ends when ctx
+// does: a caller that left during it gets the caller-gone refusal (lv173),
+// any other failure keyringLocked.
+func (a *App) ensureKeyringUnlocked(ctx context.Context, callerDeadline time.Time) (proto.BaseResponse, bool) {
+	unlocker, ok := a.Store.(keychain.Unlocker)
+	if !ok {
+		return proto.BaseResponse{}, true
+	}
+	parent := ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	waitCtx, cancel := context.WithTimeout(parent, a.unlockWait(ctx, callerDeadline))
+	defer cancel()
+	if unlocker.EnsureUnlocked(waitCtx) == nil {
+		return proto.BaseResponse{}, true
+	}
+	if callerLeft(ctx) {
+		return callerGone(), false
+	}
+	return keyringLocked(), false
+}
+
+// refuseBeforeLock answers msg with refusal through the dispatcher's
+// refusal path (request id echoed, refusal logged with its code), without
+// App.requestMu: a refusing gate runs no handler and touches no state.
+func (a *App) refuseBeforeLock(msg []byte, refusal proto.BaseResponse) proto.BaseResponse {
+	refuse := func(string) (proto.BaseResponse, bool) { return refusal, false }
+	return dispatch.HandleRequestGatedAfter(a.Logger, a.HandlersDeps(), msg, refuse, nil)
+}
+
+// logRefusedBeforeLock logs the unlock refusal of an entry that has no
+// action frame to echo: the entry and the code only.
+func (a *App) logRefusedBeforeLock(entry string, refusal proto.BaseResponse) proto.BaseResponse {
+	a.Logger.Printf("%s refused before the request lock: %s", entry, dispatch.RefusalLogFields(refusal))
+	return refusal
+}

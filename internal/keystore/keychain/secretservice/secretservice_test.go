@@ -1,0 +1,312 @@
+package secretservice
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+)
+
+func waitPrompted(t *testing.T, bus *fakeBus) {
+	t.Helper()
+	select {
+	case <-bus.prompted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the unlock prompt was never raised")
+	}
+}
+
+// waitFor polls cond with a short pause; it only waits for the client's own
+// goroutine to finish bookkeeping, never orders actors.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func ensureWithin(c *Client, d time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	return c.EnsureUnlocked(ctx)
+}
+
+// Step 1: a prompt nobody answers ends the caller's wait at its deadline
+// with ErrLocked. The client never dismisses a shown prompt (R4: Dismiss on
+// a shown unlock prompt aborts gnome-keyring-daemon 46.1); the Bus interface
+// has no Dismiss at all. The subscription stays until the prompt completes,
+// then it is removed.
+func TestUnansweredPromptEndsTheWaitAtTheCallerDeadline(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+
+	if err := ensureWithin(c, 50*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("EnsureUnlocked with nobody answering: %v, want ErrLocked", err)
+	}
+	if n := bus.count("Prompt"); n != 1 {
+		t.Fatalf("Prompt called %d times, want 1", n)
+	}
+	if _, ok := reflect.TypeFor[Bus]().MethodByName("Dismiss"); ok {
+		t.Fatal("the Bus interface can dismiss a prompt")
+	}
+	if bus.openWatches() != 1 {
+		t.Fatalf("open prompt subscriptions while the prompt is up: %d, want 1", bus.openWatches())
+	}
+	bus.complete(fakePrompt, true)
+	waitFor(t, "the subscription to be removed", func() bool { return bus.openWatches() == 0 })
+}
+
+// Step 2: an answer that arrives after the caller gave up runs no item
+// operation: the unlocker only unlocks.
+func TestLateAnswerRunsNoItemOperation(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+
+	if err := ensureWithin(c, 50*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("EnsureUnlocked: %v, want ErrLocked", err)
+	}
+	bus.complete(fakePrompt, false)
+	waitFor(t, "the flight to end", func() bool { return bus.openWatches() == 0 })
+	for _, op := range bus.opsSnapshot() {
+		switch op {
+		case "SearchItems", "GetSecret", "CreateItem", "DeleteItem", "OpenSession":
+			t.Fatalf("item operation %s ran after the caller gave up: %v", op, bus.opsSnapshot())
+		}
+	}
+}
+
+// Step 3: a Completed signal for another prompt does not end the wait.
+func TestForeignPromptSignalDoesNotEndTheWait(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+
+	result := make(chan error, 1)
+	go func() { result <- ensureWithin(c, 5*time.Second) }()
+	waitPrompted(t, bus)
+	bus.complete("/org/freedesktop/secrets/prompt/someone-else", false)
+	select {
+	case err := <-result:
+		t.Fatalf("another prompt's Completed ended the wait: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	bus.complete(fakePrompt, false)
+	if err := <-result; err != nil {
+		t.Fatalf("after its own prompt completed: %v", err)
+	}
+}
+
+// Step 4: concurrent waiters share one prompt and its one result; a caller
+// that arrives after earlier ones gave up joins the same prompt instead of
+// raising another (the Q8 fallback: the prompt stays up, single flight).
+func TestConcurrentUnlocksShareOnePrompt(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+
+	if err := ensureWithin(c, 20*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("first caller: %v, want ErrLocked", err)
+	}
+	const n = 3
+	start := make(chan struct{})
+	results := make(chan error, n)
+	var armed sync.WaitGroup
+	armed.Add(n)
+	for range n {
+		go func() {
+			armed.Done()
+			<-start
+			results <- ensureWithin(c, 5*time.Second)
+		}()
+	}
+	armed.Wait()
+	close(start)
+	waitFor(t, "the waiters to join", func() bool { return bus.count("Locked") >= 1+n })
+	bus.complete(fakePrompt, false)
+	for range n {
+		if err := <-results; err != nil {
+			t.Fatalf("waiter: %v", err)
+		}
+	}
+	if p, u := bus.count("Prompt"), bus.count("Unlock"); p != 1 || u != 1 {
+		t.Fatalf("Prompt=%d Unlock=%d, want one prompt for every waiter", p, u)
+	}
+}
+
+// A dismissed (cancelled) prompt fails its waiters; the next call raises a
+// new prompt.
+func TestCancelledPromptFailsAndTheNextCallPromptsAgain(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+
+	result := make(chan error, 1)
+	go func() { result <- ensureWithin(c, 5*time.Second) }()
+	waitPrompted(t, bus)
+	bus.complete(fakePrompt, true)
+	if err := <-result; !errors.Is(err, ErrLocked) {
+		t.Fatalf("cancelled prompt: %v, want ErrLocked", err)
+	}
+	go func() { result <- ensureWithin(c, 5*time.Second) }()
+	waitPrompted(t, bus)
+	bus.complete(fakePrompt, false)
+	if err := <-result; err != nil {
+		t.Fatalf("second prompt answered: %v", err)
+	}
+}
+
+// Step 5: inside Keeper's locks the item path never prompts: a locked
+// collection fails Get, Set and Delete at once with ErrLocked, with no
+// Unlock or Prompt call; a method that answers with a prompt path fails the
+// same way and the prompt is neither shown nor dismissed.
+func TestItemPathNeverPrompts(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+
+	if _, err := c.Get("svc", "acct"); !errors.Is(err, ErrLocked) {
+		t.Errorf("Get on a locked collection: %v, want ErrLocked", err)
+	}
+	if err := c.Set("svc", "acct", "v"); !errors.Is(err, ErrLocked) {
+		t.Errorf("Set on a locked collection: %v, want ErrLocked", err)
+	}
+	if err := c.Delete("svc", "acct"); !errors.Is(err, ErrLocked) {
+		t.Errorf("Delete on a locked collection: %v, want ErrLocked", err)
+	}
+	if u, p := bus.count("Unlock"), bus.count("Prompt"); u != 0 || p != 0 {
+		t.Fatalf("item path on a locked collection: Unlock=%d Prompt=%d, want none", u, p)
+	}
+
+	bus.setLocked(false)
+	if err := c.Set("svc", "acct", "v"); err != nil {
+		t.Fatal(err)
+	}
+	bus.mu.Lock()
+	bus.createPrompt = true
+	bus.mu.Unlock()
+	if err := c.Set("svc", "acct", "w"); !errors.Is(err, ErrLocked) {
+		t.Errorf("Set answered with a prompt path: %v, want ErrLocked", err)
+	}
+	if err := c.Delete("svc", "acct"); !errors.Is(err, ErrLocked) {
+		t.Errorf("Delete answered with a prompt path: %v, want ErrLocked", err)
+	}
+	if p := bus.count("Prompt"); p != 0 {
+		t.Fatalf("a prompt path from an item method was shown: Prompt=%d", p)
+	}
+	if v, err := c.Get("svc", "acct"); err != nil || v != "v" {
+		t.Fatalf("item after refused writes: %q, %v", v, err)
+	}
+}
+
+// A collection locked between the Locked check and the search makes an empty
+// search "locked", never "not found".
+func TestEmptySearchOnARelockedCollectionIsLockedNotAbsent(t *testing.T) {
+	bus := newFakeBus()
+	bus.relockOnSearch = true
+	c := New(bus, time.Second)
+	if _, err := c.Get("svc", "acct"); !errors.Is(err, ErrLocked) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("Get on a collection relocked during the search: %v, want ErrLocked", err)
+	}
+	bus.relockOnSearch = false
+	bus.setLocked(false)
+	if _, err := c.Get("svc", "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Get of a missing item on an unlocked collection: %v, want ErrNotFound", err)
+	}
+}
+
+// Q3: every method call has its own deadline. A write or delete abandoned at
+// its deadline is ErrOutcomeUnknown (the daemon may still apply it); a read
+// abandoned at its deadline is an error that is neither absence nor success.
+func TestAbandonedCallsAreNeverAbsence(t *testing.T) {
+	for _, op := range []string{"CreateItem", "DeleteItem", "SearchItems", "Locked"} {
+		t.Run(op, func(t *testing.T) {
+			bus := newFakeBus()
+			c := New(bus, 20*time.Millisecond)
+			if err := c.Set("svc", "acct", "v"); err != nil {
+				t.Fatal(err)
+			}
+			bus.block[op] = true
+			var err error
+			switch op {
+			case "CreateItem":
+				err = c.Set("svc", "acct", "w")
+				if !errors.Is(err, ErrOutcomeUnknown) {
+					t.Fatalf("abandoned CreateItem: %v, want ErrOutcomeUnknown", err)
+				}
+			case "DeleteItem":
+				err = c.Delete("svc", "acct")
+				if !errors.Is(err, ErrOutcomeUnknown) {
+					t.Fatalf("abandoned DeleteItem: %v, want ErrOutcomeUnknown", err)
+				}
+			default:
+				_, err = c.Get("svc", "acct")
+				if err == nil || errors.Is(err, ErrNotFound) {
+					t.Fatalf("abandoned %s on Get: %v, want a failure that is not ErrNotFound", op, err)
+				}
+			}
+		})
+	}
+}
+
+// Items keep go-keyring v0.2.6's shape, so items written by v0.0.60 stay
+// readable and the reverse: attributes username and service, the label
+// "Password for '<user>' on '<service>'", content type
+// "text/plain; charset=utf8", the raw value.
+func TestItemsKeepTheGoKeyringShape(t *testing.T) {
+	bus := newFakeBus()
+	c := New(bus, time.Second)
+	if err := c.Set("com.dragpass.keeper", "acct", "value"); err != nil {
+		t.Fatal(err)
+	}
+	if len(bus.items) != 1 {
+		t.Fatalf("items: %d", len(bus.items))
+	}
+	for _, item := range bus.items {
+		want := fakeItem{
+			label:       "Password for 'acct' on 'com.dragpass.keeper'",
+			attributes:  map[string]string{"username": "acct", "service": "com.dragpass.keeper"},
+			contentType: "text/plain; charset=utf8",
+			value:       []byte("value"),
+		}
+		if !reflect.DeepEqual(item, want) {
+			t.Fatalf("stored item %+v, want %+v", item, want)
+		}
+	}
+	if err := c.Set("com.dragpass.keeper", "acct", "value2"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := c.Get("com.dragpass.keeper", "acct"); err != nil || v != "value2" || len(bus.items) != 1 {
+		t.Fatalf("overwrite: %q, %v, items=%d", v, err, len(bus.items))
+	}
+	if err := c.Delete("com.dragpass.keeper", "acct"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete("com.dragpass.keeper", "acct"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second delete: %v, want ErrNotFound", err)
+	}
+	if !slices.Contains(bus.opsSnapshot(), "CloseSession") {
+		t.Fatal("the plain session was never closed")
+	}
+}
+
+// An unlocked collection needs no prompt: EnsureUnlocked answers after one
+// property read.
+func TestUnlockedCollectionNeedsNoPrompt(t *testing.T) {
+	bus := newFakeBus()
+	c := New(bus, time.Second)
+	if err := ensureWithin(c, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if u, p, w := bus.count("Unlock"), bus.count("Prompt"), bus.count("WatchPrompts"); u+p+w != 0 {
+		t.Fatalf("unlocked collection: Unlock=%d Prompt=%d WatchPrompts=%d", u, p, w)
+	}
+}

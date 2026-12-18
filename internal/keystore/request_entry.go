@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/dispatch"
 	"github.com/dragpass/keeper/internal/keystore/handlers"
@@ -96,6 +97,9 @@ func (a *App) HandleAppSteps(
 	session, epoch string,
 	steps func(run func(msg []byte) proto.BaseResponse) (proto.BaseResponse, error),
 ) (proto.BaseResponse, error) {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("composed request", refusal), nil
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {
@@ -113,6 +117,9 @@ func (a *App) HandleAppSteps(
 func (a *App) HandleAppFencedSteps(ctx context.Context, session, epoch, generation string,
 	steps func(run func(msg []byte) proto.BaseResponse) (proto.BaseResponse, error),
 ) (proto.BaseResponse, error) {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("composed request", refusal), nil
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {
@@ -127,6 +134,9 @@ func (a *App) HandleAppFencedSteps(ctx context.Context, session, epoch, generati
 }
 
 func (a *App) handleAs(caller chatRuntimeCaller, msg []byte) proto.BaseResponse {
+	if refusal, ok := a.ensureKeyringUnlocked(caller.ctx, caller.deadline); !ok {
+		return a.refuseBeforeLock(msg, refusal)
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	return dispatch.HandleRequestGatedAfter(a.Logger, a.HandlersDeps(), msg, a.chatRuntimeGate(caller), a.chatRuntimeAfter(caller))
@@ -159,6 +169,9 @@ func (a *App) HandlersDeps() handlers.Deps {
 }
 
 func (a *App) VerifyKeyTransparencyAccountEvents(ctx context.Context, request proto.KeyTransparencyMonitorRequest) proto.BaseResponse {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("key transparency monitor", refusal)
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {
