@@ -3,6 +3,7 @@ package localrpc
 import (
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -246,5 +247,36 @@ func TestNativeProxyAnswersQueuedFramesAfterEndOfInput(t *testing.T) {
 	}
 	if n := f.forwarded.Load(); n != 2 {
 		t.Fatalf("owner received %d frames, want both", n)
+	}
+}
+
+// A frame whose caller's deadline passed while it queued behind a forward in
+// flight is not forwarded, though its proxy wait is not spent: its caller
+// already gave up. The owner never got it, so the answer is the plain
+// failure, also for a credential sink (lv193).
+func TestNativeProxyDoesNotForwardAFrameWhoseCallerDeadlinePassed(t *testing.T) {
+	for _, action := range []string{"reset_device_identity", "credential_http_request"} {
+		t.Run(action, func(t *testing.T) {
+			f := newQueueFixture(t)
+			frame := fmt.Sprintf(`{"action":%q,"request_id":"q-2","deadline_unix_ms":%d,"payload":{}}`, action, f.now().Add(3*time.Second).UnixMilli())
+			got := queueBehindForward(t, f, frame, 4*time.Second)
+			if n := f.forwarded.Load(); n != 1 {
+				t.Fatalf("owner received %d frames, want only the first", n)
+			}
+			if got.Success || got.ErrorCode != "" || got.Error != "Keeper owner request failed" {
+				t.Fatalf("answer %+v, want the plain failure", got)
+			}
+		})
+	}
+}
+
+// Control: a frame whose caller's deadline is still ahead is forwarded,
+// field included, with the proxy wait unchanged.
+func TestNativeProxyForwardsAFrameWithinItsCallerDeadline(t *testing.T) {
+	f := newQueueFixture(t)
+	frame := fmt.Sprintf(`{"action":"ping","request_id":"q-2","deadline_unix_ms":%d}`, f.now().Add(5*time.Second).UnixMilli())
+	got := queueBehindForward(t, f, frame, 4*time.Second)
+	if n := f.forwarded.Load(); n != 2 || !got.Success {
+		t.Fatalf("owner received %d frames, answer %+v; want both forwarded and the ping answered", n, got)
 	}
 }

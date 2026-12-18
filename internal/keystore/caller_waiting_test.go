@@ -3,8 +3,10 @@ package keystore
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	"github.com/dragpass/keeper/internal/keystore/clipboard"
@@ -370,4 +372,34 @@ func TestExecuteWhoseCallerLeftDuringTheActionAdmissionDoesNotRunIt(t *testing.T
 			t.Fatalf("the account action ran after its caller left: %+v", response)
 		}
 	})
+}
+
+// lv193: every registered action, through both Native Messaging entries, is
+// refused before its handler (and before any keychain call) when the frame's
+// own caller deadline has passed, with no other caller signal.
+func TestEveryActionIsRefusedPastItsFrameCallerDeadline(t *testing.T) {
+	entries := map[string]func(a *App, msg []byte) proto.BaseResponse{
+		"HandleRequest": func(a *App, msg []byte) proto.BaseResponse { return a.HandleRequest(msg) },
+		"HandleProxiedRequest": func(a *App, msg []byte) proto.BaseResponse {
+			return a.HandleProxiedRequest(context.Background(), msg)
+		},
+	}
+	actions := dispatch.RegisteredActionNames()
+	if len(actions) == 0 {
+		t.Fatal("no registered actions")
+	}
+	past := strconv.FormatInt(time.Now().Add(-time.Hour).UnixMilli(), 10)
+	for _, action := range actions {
+		for name, entry := range entries {
+			l := newLeftApp(t)
+			response := entry(l.app, []byte(`{"action":"`+action+`","request_id":"late","deadline_unix_ms":`+past+`,"payload":{}}`))
+			assertCallerGone(t, name+" "+action, response, l)
+			if response.RequestID != "late" {
+				t.Errorf("%s %s: request id not echoed: %q", name, action, response.RequestID)
+			}
+			if !l.logs.Contains("action refused before dispatch: " + action + " code=internal_error reason=caller_gone") {
+				t.Errorf("%s %s: caller-gone refusal line not logged", name, action)
+			}
+		}
+	}
 }

@@ -22,6 +22,11 @@ const nativeProxyReadAhead = 4
 // the plain failure, never an unknown outcome.
 var errProxyWaitSpent = errors.New("native message spent its proxy wait queued; not forwarded")
 
+// errCallerDeadlinePassed: the frame's own caller deadline (lv193) passed
+// before it was forwarded. As for errProxyWaitSpent the owner never received
+// it.
+var errCallerDeadlinePassed = errors.New("native message caller deadline passed; not forwarded")
+
 // nativeProxyLoop serves one Native Messaging client of a proxying Keeper:
 // it reads frames from in, forwards each to the owner and writes the answers
 // to out in order.
@@ -39,6 +44,9 @@ type queuedFrame struct {
 	message []byte
 	read    time.Time
 	err     error
+	// deadline is the frame's caller deadline on the proxy's clock, zero when
+	// it carries none (proto.CallerDeadline, lv193).
+	deadline time.Time
 }
 
 // ServeNativeProxy runs the proxy loop until the client closes its input or
@@ -60,6 +68,11 @@ func (l *nativeProxyLoop) run() {
 		for {
 			message, err := msgr.ReadMessage()
 			frame := queuedFrame{message: message, read: l.proxy.now(), err: err}
+			if err == nil {
+				if deadline, ok := proto.CallerDeadline(message, frame.read); ok {
+					frame.deadline = deadline
+				}
+			}
 			if err == nil && l.afterRead != nil {
 				l.afterRead()
 			}
@@ -95,9 +108,15 @@ func (l *nativeProxyLoop) run() {
 // forward sends a frame unless it already spent its whole proxy wait queued.
 // A frame with wait left gets the full wait for its answer, as before: the
 // owner may already run it, and a shorter wait would only lose its answer.
+// A frame whose caller deadline passed is not sent either; the deadline
+// never lengthens the proxy wait.
 func (l *nativeProxyLoop) forward(frame queuedFrame) (proto.BaseResponse, error) {
-	if l.proxy.now().Sub(frame.read) >= nativeProxyWait(frame.message) {
+	now := l.proxy.now()
+	if now.Sub(frame.read) >= nativeProxyWait(frame.message) {
 		return proto.BaseResponse{}, errProxyWaitSpent
+	}
+	if !frame.deadline.IsZero() && !now.Before(frame.deadline) {
+		return proto.BaseResponse{}, errCallerDeadlinePassed
 	}
 	return l.proxy.Forward(frame.message)
 }
