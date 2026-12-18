@@ -80,8 +80,10 @@ func assertResetDidNotRun(t *testing.T, owner *heldOwner) {
 	if n := owner.store.writes.Load(); n != 0 {
 		t.Fatalf("a refused request wrote to the keychain %d time(s)", n)
 	}
-	if !owner.logs.Contains("action refused before dispatch: reset_device_identity") {
-		t.Fatalf("no refusal logged: %v", owner.logs.Messages())
+	// The deadline refusal is the caller-gone answer, so it logs through the
+	// same line and fields as lv173's (lv192), and names no request detail.
+	if !owner.logs.Contains("action refused before dispatch: reset_device_identity code=internal_error reason=caller_gone") {
+		t.Fatalf("no caller-gone refusal line: %v", owner.logs.Messages())
 	}
 }
 

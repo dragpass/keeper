@@ -62,7 +62,7 @@ func HandleRequestGatedAfter(log logger.Logger, deps handlers.Deps, msg []byte, 
 
 	var resp proto.BaseResponse
 	if refusal, admitted := admit(gate, base.Action); !admitted {
-		log.Printf("action refused before dispatch: %s", base.Action)
+		log.Printf("action refused before dispatch: %s %s", base.Action, RefusalLogFields(refusal))
 		resp = refusal
 	} else {
 		resp = dispatchAction(log, deps, base)
@@ -72,6 +72,17 @@ func HandleRequestGatedAfter(log logger.Logger, deps handlers.Deps, msg []byte, 
 	}
 	resp.RequestID = base.RequestID
 	return resp
+}
+
+// RefusalLogFields names a refusal in a log line by its wire error code
+// alone: never its message, data, request ID or payload. The caller-gone
+// refusal answers the generic code, so it also names its reason.
+func RefusalLogFields(refusal proto.BaseResponse) string {
+	fields := "code=" + refusal.ErrorCode
+	if errs.IsCallerGone(refusal) {
+		fields += " reason=caller_gone"
+	}
+	return fields
 }
 
 func admit(gate Gate, action string) (proto.BaseResponse, bool) {

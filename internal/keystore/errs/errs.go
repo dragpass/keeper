@@ -253,3 +253,20 @@ func CodeResponse(code ErrorCode, message string) proto.BaseResponse {
 		ErrorCode: string(code),
 	}
 }
+
+const callerGoneMessage = "the caller stopped waiting; the request was not run"
+
+// CallerGone is the refusal of a request whose caller left before it was
+// admitted (lv173). It is never delivered (the connection is closed or past
+// its write deadline), so it reuses the generic code and names nothing from
+// the request.
+func CallerGone() proto.BaseResponse {
+	return CodeResponse(ErrCodeInternal, callerGoneMessage)
+}
+
+// IsCallerGone reports whether resp is the CallerGone refusal. Its wire code
+// is the generic one, so only this tells a log line why the request was
+// refused.
+func IsCallerGone(resp proto.BaseResponse) bool {
+	return resp.ErrorCode == string(ErrCodeInternal) && resp.Error == callerGoneMessage
+}

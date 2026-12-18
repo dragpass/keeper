@@ -21,11 +21,9 @@ func callerLeft(ctx context.Context) bool {
 }
 
 // callerGone is the refusal of a request whose caller left before it was
-// admitted. It is never delivered (the connection is closed or past its
-// write deadline), so it reuses the generic code and names nothing from the
-// request.
+// admitted (errs.CallerGone).
 func callerGone() proto.BaseResponse {
-	return errs.CodeResponse(errs.ErrCodeInternal, "the caller stopped waiting; the request was not run")
+	return errs.CallerGone()
 }
 
 // callerGaveUp is callerLeft for a request's caller, which also gave up once

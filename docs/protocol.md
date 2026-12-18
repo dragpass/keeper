@@ -3503,13 +3503,19 @@ failed` or `credential_outcome_unknown` from a proxy host). A Native
 Messaging frame that carries `deadline_unix_ms` (see "Caller deadline") is
 also refused when it is admitted at or after that deadline, on the owner's
 own stdio loop and on the proxied route (where the earlier of the proxy wait
-and the frame's deadline applies). Known gaps, for frames without the field:
-the owner's own Native Messaging stdio loop has no signal per frame, so a
-frame its client stopped waiting for (the Extension's 5 s default) still runs
-when its turn comes; and a frame proxied by another host is still admitted
-after the Extension's 5 s timeout until the proxy wait ends (10 s; 35 s and
-65 s for the two credential sinks, which only the MCP server sends, and it
-waits longer than the proxy for them). A proxy host forwards one frame at a time
+and the frame's deadline applies), with the same answer. When the
+dispatch gate or a composed route refuses such a request, the owner logs it
+with `code=internal_error reason=caller_gone`; the chat sign-in, online
+decision, lease claim and key transparency monitor entries refuse it without
+a log line. Every other
+dispatch gate refusal logs its wire code as `code=<error_code>`. No refusal
+line carries the request ID, payload, message or data. Known gaps, for frames
+without the field: the owner's own Native Messaging stdio loop has no signal
+per frame, so a frame its client stopped waiting for (the Extension's 5 s
+default) still runs when its turn comes; and a frame proxied by another host
+is still admitted after the Extension's 5 s timeout until the proxy wait ends
+(10 s; 35 s and 65 s for the two credential sinks, which only the MCP server
+sends, and it waits longer than the proxy for them). A proxy host forwards one frame at a time
 and reads the frames behind it while one is in flight; each frame's proxy
 wait counts from when the proxy read it. A frame that spent its whole proxy
 wait queued is not forwarded and is answered with the plain `Keeper owner
