@@ -88,8 +88,9 @@ func (a *App) HandleAppSteps(
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {
-		a.Logger.Printf("composed request refused before its first step: caller left")
-		return callerGone(), nil
+		refusal := callerGone()
+		a.Logger.Printf("composed request refused before its first step: caller left %s", dispatch.RefusalLogFields(refusal))
+		return refusal, nil
 	}
 	caller := chatRuntimeCaller{app: true, session: session, epoch: epoch}
 	return steps(func(msg []byte) proto.BaseResponse {
@@ -104,8 +105,9 @@ func (a *App) HandleAppFencedSteps(ctx context.Context, session, epoch, generati
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {
-		a.Logger.Printf("composed request refused before its first step: caller left")
-		return callerGone(), nil
+		refusal := callerGone()
+		a.Logger.Printf("composed request refused before its first step: caller left %s", dispatch.RefusalLogFields(refusal))
+		return refusal, nil
 	}
 	caller := chatRuntimeCaller{app: true, session: session, epoch: epoch, loginGeneration: generation, chatWork: true}
 	return steps(func(msg []byte) proto.BaseResponse {
