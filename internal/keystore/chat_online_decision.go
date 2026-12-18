@@ -137,6 +137,9 @@ type chatOnlineScope struct {
 // (lv78 K2). It is answered before the App asks the API, so the challenge
 // deadline starts before the API's check.
 func (a *App) PrepareChatOnline(ctx context.Context, loginGeneration string, in proto.ChatOnlinePrepareRequest) proto.BaseResponse {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("chat online prepare", refusal)
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {
@@ -199,6 +202,9 @@ func (a *App) PrepareChatOnline(ctx context.Context, loginGeneration string, in 
 // refusal: state the action wrote is not rolled back, so the App must read it
 // again.
 func (a *App) ExecuteChatOnline(ctx context.Context, session, epoch, loginGeneration string, in proto.ChatOnlineExecuteRequest) proto.BaseResponse {
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("chat online execute", refusal)
+	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()
 	if callerLeft(ctx) {

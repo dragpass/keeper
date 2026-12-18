@@ -3,7 +3,6 @@ package keychain
 import (
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 )
 
@@ -14,7 +13,30 @@ const (
 
 var errPersonalKeyBundleLockTimeout = errors.New("personal key bundle lock timeout")
 
-var personalKeyBundleMu sync.Mutex
+// personalKeyBundleMu is the in-process half: a one-slot channel, so a
+// caller in this process waits for it no longer than another process waits
+// for the file lock (lv175 W5). A holder stuck in a slow keyring call then
+// costs the next caller a storage failure, not a wait without limit.
+var personalKeyBundleMu = make(chan struct{}, 1)
+
+// personalKeyBundleInProcessTimeout is personalKeyBundleLockTimeout; tests
+// shorten it.
+var personalKeyBundleInProcessTimeout = personalKeyBundleLockTimeout
+
+// acquirePersonalKeyBundleInProcess takes the in-process half or fails with
+// errPersonalKeyBundleLockTimeout. The returned release runs once per
+// successful acquire.
+func acquirePersonalKeyBundleInProcess() (func(), error) {
+	timeout := personalKeyBundleInProcessTimeout
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case personalKeyBundleMu <- struct{}{}:
+		return func() { <-personalKeyBundleMu }, nil
+	case <-timer.C:
+		return nil, fmt.Errorf("%w after %s (in process)", errPersonalKeyBundleLockTimeout, timeout)
+	}
+}
 
 // withPersonalKeyBundleLock is the keychain process lock: an in-process mutex
 // in front of a cross-process file lock. Neither half is reentrant, so fn
@@ -25,8 +47,11 @@ var personalKeyBundleMu sync.Mutex
 // key generation or PBKDF2, and another process waits for it at most
 // personalKeyBundleLockTimeout.
 func withPersonalKeyBundleLock(store SecretStore, fn func() error) error {
-	personalKeyBundleMu.Lock()
-	defer personalKeyBundleMu.Unlock()
+	release, err := acquirePersonalKeyBundleInProcess()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	if !usesPlatformKeyring(store) {
 		return fn()

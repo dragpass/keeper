@@ -87,6 +87,9 @@ func main() {
 	if err := refuseE2EEnvironment(os.Environ()); err != nil {
 		log.Fatal(err)
 	}
+	// Linux: keyring calls go through Keeper's own Secret Service client,
+	// which never prompts inside a keyring call (lv175).
+	keychain.UseSecretService()
 	if len(os.Args) == 2 && os.Args[1] == "version" {
 		printVersion(os.Stdout)
 		return
