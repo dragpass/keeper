@@ -3546,17 +3546,24 @@ cancelled, answers `storage_failure` without taking the request lock and
 without running its action (logged as `action refused before dispatch:
 <action> code=storage_failure`, or `<entry> refused before the request lock:
 code=storage_failure` for an entry without an action frame); a caller that
-left during the wait gets the caller-gone refusal instead. Only one unlock
-prompt is raised at a time per Keeper process; every request that finds the
-collection locked waits on it. Keeper never dismisses that prompt (on GNOME
+left during the wait, or whose frame deadline passed during it, gets the
+caller-gone refusal instead. A request that has no time left to wait raises
+no prompt. Only a collection confirmed locked waits: when the Secret Service
+cannot be asked (absent, or a failing call), the request runs as before and
+only its keyring calls fail. Only one unlock prompt is raised at a time per
+Keeper process; every request that finds the collection locked waits on it.
+That wait also ends when the collection is found unlocked by other means or
+the Secret Service's bus owner changed (the daemon was restarted and its
+prompt is gone); the next request then raises a new prompt. Keeper never dismisses that prompt (on GNOME
 Keyring 46.1 dismissing a shown unlock prompt aborts gnome-keyring-daemon):
 it stays up until the user answers or cancels it or gnome-shell cancels it
 (a screen lock), also after the request that raised it gave up and after
 Keeper exits, and a retry once the user answered finds the collection
 unlocked. Inside the request lock, the keychain process lock and the chat
 state locks, a keyring call never prompts: a collection that is locked (again)
-by then fails the call at once, and the action answers its usual storage
-error. Every Secret Service method call has a 5 s deadline; a write or delete
+by then fails the call at once, and the action fails with its usual answer
+to a keyring failure (`storage_failure` through the shared error mapping,
+`CHAT_STATE_STORAGE_FAILURE` on the chat state paths), never `not_found`. Every Secret Service method call has a 5 s deadline; a write or delete
 abandoned at that deadline is reported as a failure whose outcome is unknown
 (the daemon may still apply it). A locked keyring is never read as an absent
 item. The periodic and startup archive session sweeps never wait for an

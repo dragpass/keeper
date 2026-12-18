@@ -53,10 +53,19 @@ func TestLinuxKeyringStoreMapsSecretServiceErrors(t *testing.T) {
 	}
 }
 
-// A test binary never reaches the real Secret Service: without a test
-// backend it uses go-keyring, which tests replace with its mock.
-func TestTestBinaryDoesNotUseTheSecretService(t *testing.T) {
+// The store uses go-keyring (mockable in tests) until main calls
+// UseSecretService; afterwards it uses Keeper's own client.
+func TestSecretServiceOnlyAfterUseSecretService(t *testing.T) {
 	if _, ok := platformKeyring().(goKeyring); !ok {
-		t.Fatalf("platform keyring in a test binary: %T", platformKeyring())
+		t.Fatalf("platform keyring before UseSecretService: %T", platformKeyring())
+	}
+	t.Cleanup(func() {
+		secretServiceMu.Lock()
+		secretServiceKeyring = nil
+		secretServiceMu.Unlock()
+	})
+	UseSecretService()
+	if _, ok := platformKeyring().(*secretservice.Client); !ok {
+		t.Fatalf("platform keyring after UseSecretService: %T", platformKeyring())
 	}
 }

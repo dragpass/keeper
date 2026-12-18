@@ -15,7 +15,10 @@
 // of 3 times). So the Bus has no Dismiss. A prompt nobody answers stays up
 // until the user answers or cancels it, or gnome-shell cancels it (screen
 // lock); meanwhile every caller that finds the collection locked waits on
-// that one prompt (single flight) instead of raising another.
+// that one prompt (single flight) instead of raising another. The flight
+// also ends when the collection is found unlocked or the service's owner
+// changed (the daemon died with its prompt, and a new one was started), so a
+// lost Completed signal cannot leave every later caller waiting on it.
 //
 // The core is platform neutral and tested against a fake Bus; the D-Bus
 // binding is dbus_linux.go.
@@ -37,6 +40,10 @@ const NoPrompt = "/"
 // answers in milliseconds when the collection is unlocked; the limit only
 // bounds a daemon that does not answer at all.
 const CallTimeout = 5 * time.Second
+
+// PollInterval is how often an unlock in progress re-reads the collection
+// state and the service's owner.
+const PollInterval = 2 * time.Second
 
 var (
 	// ErrLocked: the collection or item is locked, or an unlock was
@@ -70,6 +77,8 @@ type NewItem struct {
 // Bus is the Secret Service as this package uses it. Object paths are
 // strings. A method answering a prompt path returns it; NoPrompt otherwise.
 type Bus interface {
+	// ServiceOwner is the unique bus name owning org.freedesktop.secrets.
+	ServiceOwner(ctx context.Context) (string, error)
 	LoginCollection(ctx context.Context) (string, error)
 	Locked(ctx context.Context, collection string) (bool, error)
 	Unlock(ctx context.Context, collection string) (prompt string, err error)
@@ -87,8 +96,9 @@ type Bus interface {
 
 // Client is safe for concurrent use.
 type Client struct {
-	bus         Bus
-	callTimeout time.Duration
+	bus          Bus
+	callTimeout  time.Duration
+	pollInterval time.Duration
 
 	mu     sync.Mutex
 	flight *unlockFlight
@@ -103,7 +113,7 @@ type unlockFlight struct {
 
 // New returns a client whose every method call has callTimeout.
 func New(bus Bus, callTimeout time.Duration) *Client {
-	return &Client{bus: bus, callTimeout: callTimeout}
+	return &Client{bus: bus, callTimeout: callTimeout, pollInterval: PollInterval}
 }
 
 func (c *Client) call() (context.Context, context.CancelFunc) {
@@ -115,13 +125,18 @@ func (c *Client) call() (context.Context, context.CancelFunc) {
 // that prompt completes or ctx ends (ErrLocked). Leaving early only stops
 // this caller's wait: the unlock does nothing but unlock, so a late answer
 // runs no item operation.
+//
+// Only a collection confirmed locked waits or fails. A Secret Service that
+// cannot be asked (absent, or a failing call) returns nil: the item calls
+// then fail on their own, and actions that touch no item run as before. A
+// caller whose ctx already ended raises no prompt.
 func (c *Client) EnsureUnlocked(ctx context.Context) error {
 	collection, locked, err := c.collectionState()
-	if err != nil {
-		return err
-	}
-	if !locked {
+	if err != nil || !locked {
 		return nil
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w: no time left to wait for an unlock", ErrLocked)
 	}
 	f := c.joinFlight(collection)
 	select {
@@ -165,9 +180,19 @@ func (c *Client) joinFlight(collection string) *unlockFlight {
 	return f
 }
 
+func (c *Client) serviceOwner() (string, error) {
+	ctx, cancel := c.call()
+	defer cancel()
+	return c.bus.ServiceOwner(ctx)
+}
+
 // unlock raises the collection's unlock prompt and waits for its own
-// Completed signal, with no limit (no Dismiss, see the package comment).
+// Completed signal, never dismissing it (see the package comment). Every
+// pollInterval it re-reads the service's owner and the collection: a new
+// owner (the daemon was restarted and its prompt is gone) fails the flight,
+// a collection unlocked by other means ends it successfully.
 func (c *Client) unlock(collection string) error {
+	owner, ownerErr := c.serviceOwner()
 	// Subscribe first, so a Completed sent right after Prompt is not missed.
 	completed, stop, err := c.bus.WatchPrompts()
 	if err != nil {
@@ -189,16 +214,32 @@ func (c *Client) unlock(collection string) error {
 	if err != nil {
 		return fmt.Errorf("%w: prompt: %v", ErrLocked, err)
 	}
-	for signal := range completed {
-		if signal.Path != prompt {
-			continue
+	ticker := time.NewTicker(c.pollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case signal, ok := <-completed:
+			if !ok {
+				return fmt.Errorf("%w: prompt signals ended", ErrLocked)
+			}
+			if signal.Path != prompt {
+				continue
+			}
+			if signal.Dismissed {
+				return fmt.Errorf("%w: the unlock prompt was cancelled", ErrLocked)
+			}
+			return nil
+		case <-ticker.C:
+			if ownerErr == nil {
+				if now, err := c.serviceOwner(); err != nil || now != owner {
+					return fmt.Errorf("%w: the Secret Service was restarted", ErrLocked)
+				}
+			}
+			if _, locked, err := c.collectionState(); err == nil && !locked {
+				return nil
+			}
 		}
-		if signal.Dismissed {
-			return fmt.Errorf("%w: the unlock prompt was cancelled", ErrLocked)
-		}
-		return nil
 	}
-	return fmt.Errorf("%w: prompt signals ended", ErrLocked)
 }
 
 // unlockedCollection is the item path's first step: the login collection,

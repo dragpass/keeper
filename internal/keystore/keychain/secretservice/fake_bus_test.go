@@ -32,6 +32,11 @@ type fakeBus struct {
 	block map[string]bool
 	// relockOnSearch locks the collection right after SearchItems answers.
 	relockOnSearch bool
+	// owner is the unique bus name of the service; ownerErr fails the lookup.
+	owner    string
+	ownerErr error
+	// stateErr fails LoginCollection and Locked (no Secret Service).
+	stateErr error
 }
 
 type fakeItem struct {
@@ -47,7 +52,32 @@ func newFakeBus() *fakeBus {
 		watchers: map[int]chan PromptCompleted{},
 		prompted: make(chan struct{}, 16),
 		block:    map[string]bool{},
+		owner:    ":1.10",
 	}
+}
+
+func (b *fakeBus) setOwner(owner string) {
+	b.mu.Lock()
+	b.owner = owner
+	b.mu.Unlock()
+}
+
+// endWatches closes every open subscription channel, as a closed session bus
+// connection does.
+func (b *fakeBus) endWatches() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, ch := range b.watchers {
+		close(ch)
+		delete(b.watchers, id)
+	}
+}
+
+func (b *fakeBus) ServiceOwner(context.Context) (string, error) {
+	b.record("ServiceOwner")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.owner, b.ownerErr
 }
 
 func (b *fakeBus) record(op string) {
@@ -115,6 +145,12 @@ func (b *fakeBus) openWatches() int {
 
 func (b *fakeBus) LoginCollection(ctx context.Context) (string, error) {
 	b.record("LoginCollection")
+	b.mu.Lock()
+	stateErr := b.stateErr
+	b.mu.Unlock()
+	if stateErr != nil {
+		return "", stateErr
+	}
 	return fakeCollection, b.wait(ctx, "LoginCollection")
 }
 

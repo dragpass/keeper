@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -159,5 +160,22 @@ func TestUnlockWaitFollowsTheRequestDeadline(t *testing.T) {
 	}
 	if store.unlocks.Load() == before {
 		t.Error("a composed App route did not ask for the keyring to be unlocked first")
+	}
+}
+
+// lv175 N2: a frame whose caller deadline passed while it waited for the
+// unlock answers the caller-gone refusal (lv193), not storage_failure.
+func TestFramePastItsDeadlineDuringTheUnlockWaitIsCallerGone(t *testing.T) {
+	now := time.Unix(1_900_000_000, 0)
+	store := newUnlockingStore()
+	app := NewApp(Deps{Store: store, Logger: testdouble.NewMemoryLogger(), Clock: func() time.Time { return now }})
+	store.armed.Store(true)
+	resp := app.HandleRequest([]byte(`{"action":"device_id_ensure","request_id":"late","deadline_unix_ms":` +
+		strconv.FormatInt(now.Add(-time.Millisecond).UnixMilli(), 10) + `,"payload":{}}`))
+	if resp.Success || !errs.IsCallerGone(resp) {
+		t.Fatalf("frame past its deadline after the unlock wait: %+v, want the caller-gone refusal", resp)
+	}
+	if n := store.writes.Load(); n != 0 {
+		t.Fatalf("the refused frame wrote %d time(s)", n)
 	}
 }

@@ -5,7 +5,7 @@ package keychain
 import (
 	"context"
 	"errors"
-	"testing"
+	"sync"
 
 	"github.com/zalando/go-keyring"
 
@@ -25,26 +25,43 @@ type keyringBackend interface {
 	EnsureUnlocked(ctx context.Context) error
 }
 
-var secretServiceKeyring keyringBackend = secretservice.New(secretservice.DBus{}, secretservice.CallTimeout)
+// secretServiceKeyring is set by UseSecretService; until then the store uses
+// go-keyring. A release binary sets it in main before anything reads the
+// keyring. A test binary never does, so the existing tests keep replacing
+// go-keyring with its mock (keyring.MockInit) and no test reaches a real
+// Secret Service.
+var (
+	secretServiceMu      sync.Mutex
+	secretServiceKeyring keyringBackend
+)
 
 // testKeyringBackend, when set by a test, replaces the platform keyring.
 var testKeyringBackend keyringBackend
 
-// platformKeyring is the Secret Service client in a release binary. A test
-// binary keeps go-keyring, which the existing tests replace with its mock
-// (keyring.MockInit), exactly as before lv175: without it a test run on a
-// Linux desktop would reach the developer's real keyring.
+// UseSecretService makes the store use Keeper's own Secret Service client
+// (lv175). main calls it once, before the first keyring call.
+func UseSecretService() {
+	secretServiceMu.Lock()
+	defer secretServiceMu.Unlock()
+	if secretServiceKeyring == nil {
+		secretServiceKeyring = secretservice.New(secretservice.DBus{}, secretservice.CallTimeout)
+	}
+}
+
 func platformKeyring() keyringBackend {
 	if testKeyringBackend != nil {
 		return testKeyringBackend
 	}
-	if testing.Testing() {
-		return goKeyring{}
+	secretServiceMu.Lock()
+	defer secretServiceMu.Unlock()
+	if secretServiceKeyring != nil {
+		return secretServiceKeyring
 	}
-	return secretServiceKeyring
+	return goKeyring{}
 }
 
-// goKeyring is go-keyring as a keyringBackend, for test binaries only.
+// goKeyring is go-keyring as a keyringBackend: test binaries, and any
+// process that did not call UseSecretService.
 type goKeyring struct{}
 
 func (goKeyring) Get(service, account string) (string, error) { return keyring.Get(service, account) }

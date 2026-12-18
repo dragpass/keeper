@@ -75,6 +75,16 @@ func mapError(ctx context.Context, err error) error {
 	return err
 }
 
+func (DBus) ServiceOwner(ctx context.Context) (string, error) {
+	conn, err := dbus.SessionBus()
+	if err != nil {
+		return "", err
+	}
+	var owner string
+	err = conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, serviceName).Store(&owner)
+	return owner, err
+}
+
 func (b DBus) LoginCollection(ctx context.Context) (string, error) {
 	var collections dbus.Variant
 	if err := b.call(ctx, servicePath, propertiesGet, serviceInterface, "Collections").Store(&collections); err != nil {
@@ -128,27 +138,7 @@ func (DBus) WatchPrompts() (<-chan PromptCompleted, func(), error) {
 	conn.Signal(raw)
 	out := make(chan PromptCompleted, 1)
 	quit := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-quit:
-				return
-			case signal := <-raw:
-				if signal == nil || signal.Name != promptInterface+".Completed" || len(signal.Body) < 1 {
-					continue
-				}
-				dismissed, ok := signal.Body[0].(bool)
-				if !ok {
-					continue
-				}
-				select {
-				case out <- PromptCompleted{Path: string(signal.Path), Dismissed: dismissed}:
-				case <-quit:
-					return
-				}
-			}
-		}
-	}()
+	go forwardPromptSignals(raw, out, quit)
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {

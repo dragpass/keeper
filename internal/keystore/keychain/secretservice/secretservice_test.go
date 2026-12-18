@@ -65,7 +65,8 @@ func TestUnansweredPromptEndsTheWaitAtTheCallerDeadline(t *testing.T) {
 }
 
 // Step 2: an answer that arrives after the caller gave up runs no item
-// operation: the unlocker only unlocks.
+// operation in the unlocker, and a retry after it finds the collection
+// unlocked without raising another prompt.
 func TestLateAnswerRunsNoItemOperation(t *testing.T) {
 	bus := newFakeBus()
 	bus.setLocked(true)
@@ -81,6 +82,136 @@ func TestLateAnswerRunsNoItemOperation(t *testing.T) {
 		case "SearchItems", "GetSecret", "CreateItem", "DeleteItem", "OpenSession":
 			t.Fatalf("item operation %s ran after the caller gave up: %v", op, bus.opsSnapshot())
 		}
+	}
+	if err := ensureWithin(c, time.Second); err != nil {
+		t.Fatalf("retry after the late answer: %v", err)
+	}
+	if err := c.Set("svc", "acct", "v"); err != nil {
+		t.Fatalf("write after the late answer: %v", err)
+	}
+	if p := bus.count("Prompt"); p != 1 {
+		t.Fatalf("Prompt=%d, want the one answered prompt", p)
+	}
+}
+
+// B1(a): the daemon dies while its prompt is up and is started again. The
+// prompt's Completed never comes; the flight ends when the service's owner
+// changes, so the next caller raises a new prompt instead of joining a dead
+// one. Nothing is dismissed.
+func TestFlightEndsWhenTheSecretServiceOwnerChanges(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+	c.pollInterval = time.Millisecond
+
+	first := make(chan error, 1)
+	go func() { first <- ensureWithin(c, 5*time.Second) }()
+	waitPrompted(t, bus)
+	bus.setOwner(":1.99")
+	select {
+	case err := <-first:
+		if !errors.Is(err, ErrLocked) {
+			t.Fatalf("waiter after the daemon restarted: %v, want ErrLocked", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the flight kept waiting on a prompt of a daemon that is gone")
+	}
+	waitFor(t, "the subscription to be removed", func() bool { return bus.openWatches() == 0 })
+
+	second := make(chan error, 1)
+	go func() { second <- ensureWithin(c, 5*time.Second) }()
+	waitPrompted(t, bus)
+	bus.complete(fakePrompt, false)
+	if err := <-second; err != nil {
+		t.Fatalf("new prompt answered: %v", err)
+	}
+	if p := bus.count("Prompt"); p != 2 {
+		t.Fatalf("Prompt=%d, want a new prompt after the restart", p)
+	}
+}
+
+// B1: a collection unlocked by other means (the user unlocked it elsewhere)
+// ends the flight and its waiters succeed, without a Completed signal.
+func TestFlightEndsWhenTheCollectionIsUnlockedElsewhere(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+	c.pollInterval = time.Millisecond
+
+	result := make(chan error, 1)
+	go func() { result <- ensureWithin(c, 5*time.Second) }()
+	waitPrompted(t, bus)
+	bus.setLocked(false)
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("waiter after the collection was unlocked elsewhere: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the flight did not notice the collection was unlocked")
+	}
+	waitFor(t, "the subscription to be removed", func() bool { return bus.openWatches() == 0 })
+}
+
+// B1(b): the signal subscription ends (the bus connection closed). The flight
+// ends with ErrLocked and removes its subscription.
+func TestFlightEndsWhenPromptSignalsStop(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+
+	result := make(chan error, 1)
+	go func() { result <- ensureWithin(c, 5*time.Second) }()
+	waitPrompted(t, bus)
+	bus.endWatches()
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrLocked) {
+			t.Fatalf("waiter after the signals stopped: %v, want ErrLocked", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the flight kept waiting after its signal channel closed")
+	}
+	waitFor(t, "stop to run", func() bool {
+		bus.mu.Lock()
+		defer bus.mu.Unlock()
+		return bus.unwatched == bus.watches
+	})
+}
+
+// N1: a Secret Service that cannot be asked (absent, or a failing call) is
+// not "locked": EnsureUnlocked returns nil and raises nothing, so actions that
+// touch no item still run, and item calls fail on their own.
+func TestEnsureUnlockedPassesWhenTheServiceCannotBeAsked(t *testing.T) {
+	bus := newFakeBus()
+	bus.stateErr = errors.New("org.freedesktop.DBus.Error.ServiceUnknown")
+	c := New(bus, time.Second)
+	if err := ensureWithin(c, time.Second); err != nil {
+		t.Fatalf("EnsureUnlocked without a Secret Service: %v, want nil", err)
+	}
+	if u, p := bus.count("Unlock"), bus.count("Prompt"); u+p != 0 {
+		t.Fatalf("Unlock=%d Prompt=%d without a Secret Service", u, p)
+	}
+	if _, err := c.Get("svc", "acct"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("Get without a Secret Service: %v, want a failure that is not ErrNotFound", err)
+	}
+}
+
+// N2: a caller that can no longer wait does not raise a prompt.
+func TestNoPromptWhenTheCallerCannotWait(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.EnsureUnlocked(ctx); !errors.Is(err, ErrLocked) {
+		t.Fatalf("EnsureUnlocked with no time left: %v, want ErrLocked", err)
+	}
+	c.mu.Lock()
+	started := c.flight != nil
+	c.mu.Unlock()
+	if started {
+		t.Fatal("a caller with no time left started an unlock (a prompt)")
 	}
 }
 

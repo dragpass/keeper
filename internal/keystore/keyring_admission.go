@@ -55,8 +55,8 @@ func (a *App) unlockWait(ctx context.Context, callerDeadline time.Time) time.Dur
 
 // ensureKeyringUnlocked runs before a request entry takes App.requestMu. A
 // store without keychain.Unlocker needs nothing. The wait also ends when ctx
-// does: a caller that left during it gets the caller-gone refusal (lv173),
-// any other failure keyringLocked.
+// does: a caller that left, or whose frame deadline passed, during it gets
+// the caller-gone refusal (lv173, lv193), any other failure keyringLocked.
 func (a *App) ensureKeyringUnlocked(ctx context.Context, callerDeadline time.Time) (proto.BaseResponse, bool) {
 	unlocker, ok := a.Store.(keychain.Unlocker)
 	if !ok {
@@ -71,7 +71,7 @@ func (a *App) ensureKeyringUnlocked(ctx context.Context, callerDeadline time.Tim
 	if unlocker.EnsureUnlocked(waitCtx) == nil {
 		return proto.BaseResponse{}, true
 	}
-	if callerLeft(ctx) {
+	if a.callerGaveUp(chatRuntimeCaller{ctx: ctx, deadline: callerDeadline}) {
 		return callerGone(), false
 	}
 	return keyringLocked(), false
