@@ -77,6 +77,12 @@ func newHeldOwner(t *testing.T, watch string) *heldOwner {
 // before the listener starts, as ServeListener would.
 func newHeldOwnerWithWrite(t *testing.T, watch string, writeTimeout time.Duration) *heldOwner {
 	t.Helper()
+	return newHeldOwnerWith(t, watch, writeTimeout, nil)
+}
+
+// newHeldOwnerWith also sets the App's clock (time.Now when nil).
+func newHeldOwnerWith(t *testing.T, watch string, writeTimeout time.Duration, clock keystore.Clock) *heldOwner {
+	t.Helper()
 	t.Setenv(chatstate.RootEnvVar, filepath.Join(t.TempDir(), "chat-state"))
 	secret := testSecret(t)
 	owner := &heldOwner{
@@ -87,7 +93,7 @@ func newHeldOwnerWithWrite(t *testing.T, watch string, writeTimeout time.Duratio
 		done:  make(chan struct{}),
 	}
 	owner.secret = secret
-	server, err := New(keystore.NewApp(keystore.Deps{Store: owner.store, Logger: owner.logs}), []string{testOrigin, NativeExtensionOrigin}, secret)
+	server, err := New(keystore.NewApp(keystore.Deps{Store: owner.store, Logger: owner.logs, Clock: clock}), []string{testOrigin, NativeExtensionOrigin}, secret)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -278,6 +278,9 @@ type chatRuntimeCaller struct {
 	// for the Native Messaging stdio loop and for the steps of a composed
 	// route, which check once before their first step.
 	ctx context.Context
+	// deadline is the Native Messaging frame's caller deadline on a.Clock
+	// (proto.CallerDeadline, lv193); zero when the frame carries none.
+	deadline time.Time
 }
 
 func leaseRequired() proto.BaseResponse {
@@ -313,7 +316,7 @@ func (a *App) chatRuntimeGate(caller chatRuntimeCaller) dispatch.Gate {
 	return func(action string) (proto.BaseResponse, bool) {
 		// The gate runs right after requestMu is taken: a request that
 		// waited for the lock past its caller is refused before anything.
-		if callerLeft(caller.ctx) {
+		if a.callerGaveUp(caller) {
 			return callerGone(), false
 		}
 		if !caller.app && !nativeFramesDriveChat && dispatch.AppOnly(action) {

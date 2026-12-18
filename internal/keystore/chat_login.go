@@ -95,7 +95,7 @@ func (a *App) chatLoginAdmission(generation string) (proto.BaseResponse, bool) {
 // refused before the gate does anything else (a revocation included).
 func (a *App) chatLoginAdmissionWaiting(caller chatRuntimeCaller) (proto.BaseResponse, bool) {
 	refusal, ok := a.chatLoginAdmission(caller.loginGeneration)
-	if ok && callerLeft(caller.ctx) {
+	if ok && a.callerGaveUp(caller) {
 		return callerGone(), false
 	}
 	return refusal, ok

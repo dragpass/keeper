@@ -23,7 +23,7 @@ func (a *App) HandleRequest(msg []byte) proto.BaseResponse {
 	if refused, ok := nativeOrgArchiveGenerate(msg); ok {
 		return refused
 	}
-	return a.handleAs(chatRuntimeCaller{}, msg)
+	return a.handleAs(a.nativeCaller(nil, msg), msg)
 }
 
 // HandleProxiedRequest is HandleRequest for a frame another Native Messaging
@@ -33,7 +33,18 @@ func (a *App) HandleProxiedRequest(ctx context.Context, msg []byte) proto.BaseRe
 	if refused, ok := nativeOrgArchiveGenerate(msg); ok {
 		return refused
 	}
-	return a.handleAs(chatRuntimeCaller{ctx: ctx}, msg)
+	return a.handleAs(a.nativeCaller(ctx, msg), msg)
+}
+
+// nativeCaller is the caller of a Native Messaging frame. The frame's own
+// deadline (lv193) is read when the frame arrives, before it waits for
+// requestMu, so its time queued counts against it.
+func (a *App) nativeCaller(ctx context.Context, msg []byte) chatRuntimeCaller {
+	caller := chatRuntimeCaller{ctx: ctx}
+	if deadline, ok := proto.CallerDeadline(msg, a.Clock()); ok {
+		caller.deadline = deadline
+	}
+	return caller
 }
 
 // nativeOrgArchiveGenerate refuses an archive_key_generate frame that names an

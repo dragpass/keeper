@@ -14,7 +14,8 @@ import (
 // can wait a long time for requestMu or for a keyring read in its admission
 // (lv102 Part E: an unanswered keyring prompt); one whose caller has been
 // told it failed must not change state afterwards. A nil ctx (the Native
-// Messaging stdio loop, which has no such signal) never counts as left.
+// Messaging stdio loop, which has no such signal) never counts as left; a
+// stdio frame's own deadline is checked by callerGaveUp.
 func callerLeft(ctx context.Context) bool {
 	return ctx != nil && ctx.Err() != nil
 }
@@ -25,4 +26,10 @@ func callerLeft(ctx context.Context) bool {
 // request.
 func callerGone() proto.BaseResponse {
 	return errs.CodeResponse(errs.ErrCodeInternal, "the caller stopped waiting; the request was not run")
+}
+
+// callerGaveUp is callerLeft for a request's caller, which also gave up once
+// its Native Messaging frame's own deadline passed on a.Clock (lv193).
+func (a *App) callerGaveUp(caller chatRuntimeCaller) bool {
+	return callerLeft(caller.ctx) || (!caller.deadline.IsZero() && !a.Clock().Before(caller.deadline))
 }
