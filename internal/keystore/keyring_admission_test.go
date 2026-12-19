@@ -85,7 +85,7 @@ var _ keychain.Unlocker = (*unlockingStore)(nil)
 
 // lv175 step 7: a request waiting for the keyring to be unlocked waits
 // before App.requestMu. Another request runs meanwhile; the waiting one
-// answers storage_failure at its deadline minus 1 s and runs nothing.
+// answers keyring_locked at its deadline minus 1 s and runs nothing.
 func TestRequestWaitingForUnlockDoesNotHoldTheRequestLock(t *testing.T) {
 	now := time.Unix(1_900_000_000, 0)
 	store := newUnlockingStore()
@@ -122,13 +122,13 @@ func TestRequestWaitingForUnlockDoesNotHoldTheRequestLock(t *testing.T) {
 	}
 
 	resp := <-answerA
-	if resp.Success || resp.ErrorCode != "storage_failure" || resp.RequestID != "a" {
-		t.Fatalf("request A after its unlock wait: %+v, want storage_failure for request a", resp)
+	if resp.Success || resp.ErrorCode != "keyring_locked" || resp.RequestID != "a" {
+		t.Fatalf("request A after its unlock wait: %+v, want keyring_locked for request a", resp)
 	}
 	if n := store.writes.Load(); n != 0 {
 		t.Fatalf("request A ran: %d keychain write(s)", n)
 	}
-	if !logs.Contains("action refused before dispatch: device_id_ensure code=storage_failure") {
+	if !logs.Contains("action refused before dispatch: device_id_ensure code=keyring_locked") {
 		t.Fatalf("no refusal logged: %v", logs.Messages())
 	}
 }
@@ -139,14 +139,15 @@ func TestUnlockWaitFollowsTheRequestDeadline(t *testing.T) {
 	store := newUnlockingStore()
 	app := NewApp(Deps{Store: store, Logger: testdouble.NewMemoryLogger()})
 
-	app.HandleRequest([]byte(`{"action":"ping"}`))
+	// An action that reads the keyring; ping skips the wait (lv197).
+	app.HandleRequest([]byte(`{"action":"getpublickey"}`))
 	if wait := store.lastWait(); wait < 29*time.Second || wait > 30*time.Second {
 		t.Errorf("stdio frame without a deadline may wait %s, want 30 s", wait)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	app.HandleAppRequest(ctx, "s", "", []byte(`{"action":"ping"}`))
+	app.HandleAppRequest(ctx, "s", "", []byte(`{"action":"getpublickey"}`))
 	if wait := store.lastWait(); wait < 6*time.Second || wait > 7*time.Second {
 		t.Errorf("App request with 8 s left may wait %s, want 7 s", wait)
 	}
@@ -164,7 +165,7 @@ func TestUnlockWaitFollowsTheRequestDeadline(t *testing.T) {
 }
 
 // lv175 N2: a frame whose caller deadline passed while it waited for the
-// unlock answers the caller-gone refusal (lv193), not storage_failure.
+// unlock answers the caller-gone refusal (lv193), not keyring_locked.
 func TestFramePastItsDeadlineDuringTheUnlockWaitIsCallerGone(t *testing.T) {
 	now := time.Unix(1_900_000_000, 0)
 	store := newUnlockingStore()

@@ -2,6 +2,7 @@ package keystore
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/dispatch"
@@ -25,10 +26,22 @@ const stdioUnlockWait = 30 * time.Second
 const unlockMargin = time.Second
 
 // keyringLocked is the answer of a request whose keyring stayed locked for
-// its whole unlock wait. It reuses storage_failure, documented as "surface to
-// user as a permission prompt"; no new wire code (Q4).
+// its whole unlock wait. Its own wire code (lv197) lets a client tell the
+// user to unlock the keyring instead of reporting a broken Keeper. A keyring
+// call that fails inside the locks keeps storage_failure.
 func keyringLocked() proto.BaseResponse {
-	return errs.CodeResponse(errs.ErrCodeStorageFailure, "the keyring is locked")
+	return errs.CodeResponse(errs.ErrCodeKeyringLocked, "the keyring is locked")
+}
+
+// skipsKeyringUnlock reports whether msg names an action the registry
+// declares to touch no keyring item (lv197): it is dispatched without the
+// unlock wait, so it never raises the system's unlock prompt. A frame that
+// does not parse, or names any other action, waits as before.
+func skipsKeyringUnlock(msg []byte) bool {
+	var frame struct {
+		Action string `json:"action"`
+	}
+	return json.Unmarshal(msg, &frame) == nil && dispatch.SkipsKeyringUnlock(frame.Action)
 }
 
 // unlockWait is how long a request may wait for the keyring to be unlocked:
