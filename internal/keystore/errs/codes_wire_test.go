@@ -15,6 +15,7 @@ func TestErrorCodeWireValues(t *testing.T) {
 		{ErrCodeExpiredSession, "expired_session"},
 		{ErrCodeCryptoFailure, "crypto_failure"},
 		{ErrCodeStorageFailure, "storage_failure"},
+		{ErrCodeKeyringLocked, "keyring_locked"},
 		{ErrCodeUnsupported, "unsupported"},
 		{ErrCodeInternal, "internal_error"},
 		{ErrCodeArchiveSplitAuthorityRequired, "archive_split_authority_required"},

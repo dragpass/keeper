@@ -39,6 +39,12 @@ const (
 	// about permissions.
 	ErrCodeStorageFailure ErrorCode = "storage_failure"
 
+	// ErrCodeKeyringLocked: the Linux keyring stayed locked for the whole
+	// unlock wait of a request, or the unlock was cancelled. The action did
+	// not run. The client asks the user to unlock the keyring and try
+	// again; nothing is wrong with Keeper or its items.
+	ErrCodeKeyringLocked ErrorCode = "keyring_locked"
+
 	// ErrCodeUnsupported: unsupported action or protocol version. The
 	// Extension prompts the user to upgrade Keeper.
 	ErrCodeUnsupported ErrorCode = "unsupported"

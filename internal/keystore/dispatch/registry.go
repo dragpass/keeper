@@ -62,6 +62,12 @@ type action struct {
 	// device or leaf key and runs only with a verified, unused API account
 	// online decision for this call (lv78 A1b).
 	accountOnlineDecision bool
+	// noKeyring marks an action that reads and writes no keyring item, in
+	// its handler and in the gates before it. A request entry answers it
+	// without waiting for a locked keyring to be unlocked (lv197), so it
+	// never raises the system's unlock prompt. Each one is tested on a
+	// keyring that stays locked (TestPingIsAnsweredOnALockedKeyring...).
+	noKeyring bool
 }
 
 type chatRuntimeClass uint8
@@ -116,6 +122,9 @@ func (a action) needsOnlineDecision() action { a.onlineDecision = true; return a
 // needsAccountOnlineDecision marks an account-level action that runs only
 // through the account online decision path (lv78 A1b).
 func (a action) needsAccountOnlineDecision() action { a.accountOnlineDecision = true; return a }
+
+// withoutKeyring marks an action that touches no keyring item (lv197).
+func (a action) withoutKeyring() action { a.noKeyring = true; return a }
 
 func (a action) onMCP() action            { a.mcp = true; return a }
 func (a action) returnsPlaintext() action { a.plaintext = true; return a }
@@ -264,6 +273,20 @@ func AccountOnlineDecisionActions() []string {
 // marked as an Extension E2E fixture. A release build never exempts one.
 func NativeFixtureExempt(name string) bool {
 	return actionRegistry[name].e2eNativeFixture && nativeFixturesAllowed
+}
+
+// SkipsKeyringUnlock reports whether a request entry answers action without
+// waiting for a locked keyring to be unlocked. An action that is not
+// registered does not: it is refused by the dispatcher after the wait, as
+// before.
+func SkipsKeyringUnlock(name string) bool {
+	return actionRegistry[name].noKeyring
+}
+
+// KeyringUnlockExemptActions returns the actions that skip the keyring
+// unlock, sorted.
+func KeyringUnlockExemptActions() []string {
+	return actionNames(func(a action) bool { return a.noKeyring })
 }
 
 // AppOnly reports whether only the authenticated App caller may run action.

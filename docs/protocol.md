@@ -3283,7 +3283,8 @@ message. Codes are stable enums; messages are not.
 |`not_found`|Requested resource missing (Keychain secret slot, session handle, server key version).|Re-bootstrap / re-login / refresh server keys + retry once.|
 |`expired_session`|TTL expired on a Keeper session handle (`recovery_session_*`, `group_session_*`).|Open a fresh session and retry the original action.|
 |`crypto_failure`|AES-GCM unwrap, RSA-OAEP, or signature verification failed.|Hard fail — payload was tampered or wrong key. No retry.|
-|`storage_failure`|OS Keychain access denied / file permission. On Linux also a login keyring that stayed locked for the request's unlock wait (see "Keyring unlock on Linux"); the action did not run.|Surface to user as a permission prompt.|
+|`storage_failure`|OS Keychain access denied / file permission. On Linux also a keyring call that found the login collection locked inside Keeper's locks (see "Keyring unlock on Linux").|Surface to user as a permission prompt.|
+|`keyring_locked`|Linux: the login keyring stayed locked for the request's whole unlock wait, or the unlock was cancelled (see "Keyring unlock on Linux"). The action did not run and nothing was read or written.|Ask the user to unlock the keyring and try again. Not a fault of Keeper or its items.|
 |`unsupported`|Unknown `action` name, or protocol version mismatch.|Prompt user to upgrade Keeper.|
 |`internal_error`|Unexpected error not covered by the above.|Bug — capture for diagnostics.|
 |`archive_split_authority_required`|`archive_split_prepare` / `archive_key_split`: no valid prepared challenge and server-signed split decision for this exact request and current archive key, or the org's archive key is still the device-wide fallback slot. Nothing was read, written or returned.|Prepare again and request a fresh split decision; an org on the device-wide slot rotates its archive key first. Existing quorum recovery is unaffected.|
@@ -3338,8 +3339,8 @@ between Go sentinel errors and codes lives in `internal/keystore/errs/errs.go`
 - `ErrRecoverySessionExpired` / `ErrGroupSessionExpired` → `expired_session`
 - All other errors → `internal_error`
 
-`crypto_failure`, `storage_failure`, `unsupported`, and the three
-`peer_key_*` codes are not auto-mapped — the handler that detects the failure
+`crypto_failure`, `storage_failure`, `keyring_locked`, `unsupported`, and
+the three `peer_key_*` codes are not auto-mapped — the handler that detects the failure
 assigns them explicitly via `errs.CodeResponse(...)`.
 
 Every code Keeper sends is a typed `errs.ErrorCode` constant: the lowercase
@@ -3538,14 +3539,17 @@ the request lock, Keeper checks whether the login collection is locked and,
 if it is, waits for the unlock. This applies to every Native Messaging
 action (stdio and proxied) and every App route, composed routes, the chat
 sign-in, lease claim and online decision entries, and the key transparency
-monitor. The wait lasts the request's remaining deadline minus 1 s (the
+monitor, except an action that touches no keyring item: `ping`, on Native
+Messaging and as an App request, is answered at once whatever the
+collection's state, so a health or version check raises no prompt. A
+composed App route waits whatever its steps are. The wait lasts the request's remaining deadline minus 1 s (the
 earlier of the App route's or proxied frame's write deadline and the frame's
 `deadline_unix_ms`), or 30 s for a stdio frame without a deadline. A request
 whose wait ends with the collection still locked, or whose unlock was
-cancelled, answers `storage_failure` without taking the request lock and
+cancelled, answers `keyring_locked` without taking the request lock and
 without running its action (logged as `action refused before dispatch:
-<action> code=storage_failure`, or `<entry> refused before the request lock:
-code=storage_failure` for an entry without an action frame); a caller that
+<action> code=keyring_locked`, or `<entry> refused before the request lock:
+code=keyring_locked` for an entry without an action frame); a caller that
 left during the wait, or whose frame deadline passed during it, gets the
 caller-gone refusal instead. A request that has no time left to wait raises
 no prompt. Only a collection confirmed locked waits: when the Secret Service

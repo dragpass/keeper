@@ -134,8 +134,10 @@ func (a *App) HandleAppFencedSteps(ctx context.Context, session, epoch, generati
 }
 
 func (a *App) handleAs(caller chatRuntimeCaller, msg []byte) proto.BaseResponse {
-	if refusal, ok := a.ensureKeyringUnlocked(caller.ctx, caller.deadline); !ok {
-		return a.refuseBeforeLock(msg, refusal)
+	if !skipsKeyringUnlock(msg) {
+		if refusal, ok := a.ensureKeyringUnlocked(caller.ctx, caller.deadline); !ok {
+			return a.refuseBeforeLock(msg, refusal)
+		}
 	}
 	a.requestMu.Lock()
 	defer a.requestMu.Unlock()

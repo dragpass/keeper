@@ -12,6 +12,8 @@ import (
 
 func coreActions() map[string]action {
 	return map[string]action{
-		proto.ActionPing: wrap(handlers.HandlePing).onMCP(),
+		// ping reports the binary and its capabilities and reads no keyring
+		// item: it is answered on a locked keyring (lv197).
+		proto.ActionPing: wrap(handlers.HandlePing).onMCP().withoutKeyring(),
 	}
 }
