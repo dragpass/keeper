@@ -62,11 +62,13 @@ type action struct {
 	// device or leaf key and runs only with a verified, unused API account
 	// online decision for this call (lv78 A1b).
 	accountOnlineDecision bool
-	// noKeyring marks an action that reads and writes no keyring item, in
-	// its handler and in the gates before it. A request entry answers it
-	// without waiting for a locked keyring to be unlocked (lv197), so it
-	// never raises the system's unlock prompt. Each one is tested on a
-	// keyring that stays locked (TestPingIsAnsweredOnALockedKeyring...).
+	// noKeyring marks an action whose handler reads and writes no keyring
+	// item and which the gate admits from memory for a caller that is
+	// neither chat work nor a chat write. A request entry answers it for
+	// such a caller without waiting for a locked keyring to be unlocked
+	// (lv197), so it never raises the system's unlock prompt. Each one is
+	// tested on a keyring that stays locked
+	// (TestPingIsAnsweredOnALockedKeyringWithoutAnUnlockWait).
 	noKeyring bool
 }
 

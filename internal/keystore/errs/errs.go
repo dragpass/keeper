@@ -221,7 +221,8 @@ func CodeForError(err error) ErrorCode {
 	case errors.Is(err, keychain.ErrKeyringLocked),
 		errors.Is(err, keychain.ErrKeyringOutcomeUnknown):
 		// lv175: the keyring was locked or a write's outcome is unknown;
-		// never an absent item.
+		// never an absent item. Deliberately not ErrCodeKeyringLocked: that
+		// code says the action did not run, and this call failed inside it.
 		return ErrCodeStorageFailure
 	case errors.Is(err, sessions.ErrRecoverySessionExpired),
 		errors.Is(err, sessions.ErrRecoveryKeySessionExpired),

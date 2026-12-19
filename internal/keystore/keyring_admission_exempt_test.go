@@ -67,8 +67,6 @@ func TestPingIsAnsweredOnALockedKeyringWithoutAnUnlockWait(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := &stayLockedStore{}
 			app := NewApp(Deps{Store: store, Logger: testdouble.NewMemoryLogger()})
-			store.unlocks.Store(0)
-			store.items.Store(0)
 
 			answered := make(chan proto.BaseResponse, 1)
 			go func() { answered <- send(app) }()
@@ -91,6 +89,62 @@ func TestPingIsAnsweredOnALockedKeyringWithoutAnUnlockWait(t *testing.T) {
 	}
 }
 
+// The exemption holds only where the gate before the handler reads no
+// keyring item either. A chat write and chat work are admitted through the
+// chat login state and the chat runtime epoch, which are keyring items: a
+// ping sent as one still waits for the unlock and is refused without an item
+// call when the keyring stays locked, so a locked keyring is never read there
+// as an absent item.
+func TestPingAsAChatCallerStillWaitsForTheUnlock(t *testing.T) {
+	const ping = `{"action":"ping","request_id":"p"}`
+	short := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.Background(), 1100*time.Millisecond)
+	}
+	entries := map[string]func(a *App, ctx context.Context) proto.BaseResponse{
+		"chat work": func(a *App, ctx context.Context) proto.BaseResponse {
+			return a.HandleAppFencedRequest(ctx, "session", "", "generation", true, []byte(ping))
+		},
+		"chat write": func(a *App, ctx context.Context) proto.BaseResponse {
+			return a.HandleAppChatWrite(ctx, "session", "epoch", []byte(ping))
+		},
+		"fenced chat write": func(a *App, ctx context.Context) proto.BaseResponse {
+			return a.HandleAppFencedChatWrite(ctx, "session", "epoch", "generation", []byte(ping))
+		},
+	}
+	for name, send := range entries {
+		t.Run(name, func(t *testing.T) {
+			store := &stayLockedStore{}
+			app := NewApp(Deps{Store: store, Logger: testdouble.NewMemoryLogger()})
+			ctx, cancel := short()
+			defer cancel()
+
+			resp := send(app, ctx)
+
+			if resp.Success || resp.ErrorCode != "keyring_locked" {
+				t.Fatalf("ping as %s on a locked keyring: %+v, want keyring_locked", name, resp)
+			}
+			if store.unlocks.Load() != 1 || store.items.Load() != 0 {
+				t.Fatalf("unlock waits = %d, item calls = %d; want one wait and no item call",
+					store.unlocks.Load(), store.items.Load())
+			}
+		})
+	}
+}
+
+// An exempt action must be one the gate admits from memory alone for an
+// ordinary caller: not chat-gated, not App-only and without an online
+// decision, each of which is decided from keyring-held state.
+func TestExemptActionsAreUngated(t *testing.T) {
+	for _, action := range dispatch.KeyringUnlockExemptActions() {
+		if gated, _ := dispatch.ChatRuntimeClass(action); gated {
+			t.Errorf("%s skips the keyring unlock but is chat-gated", action)
+		}
+		if dispatch.AppOnly(action) || dispatch.OnlineDecisionRequired(action) || dispatch.AccountOnlineDecisionRequired(action) {
+			t.Errorf("%s skips the keyring unlock but is App-only or needs an online decision", action)
+		}
+	}
+}
+
 // The exemption is declared per action in the registry and nothing else
 // carries it: an action that is not registered keeps the unlock wait, and
 // the exempt set is exactly the actions tested above to read no keyring
@@ -110,8 +164,6 @@ func TestAnActionThatNeedsTheKeyringStillWaitsForTheUnlock(t *testing.T) {
 	now := time.Unix(1_900_000_000, 0)
 	store := &stayLockedStore{}
 	app := NewApp(Deps{Store: store, Logger: testdouble.NewMemoryLogger(), Clock: func() time.Time { return now }})
-	store.unlocks.Store(0)
-	store.items.Store(0)
 
 	resp := app.HandleProxiedRequest(context.Background(), []byte(
 		`{"action":"device_id_ensure","request_id":"d","deadline_unix_ms":`+
