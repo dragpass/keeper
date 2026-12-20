@@ -245,8 +245,38 @@ func TestRequestKeyBinding_AbsentAndUnreadableKey(t *testing.T) {
 		fail: map[string]error{config.DragPassRequestSigningPublicKey: errKeyringRead}}
 	wantCode(t, HandleRequestKeyBinding(unreadable, request), string(errs.ErrCodeStorageFailure))
 
+	// A private key without its public key is a damaged pair, not an absent
+	// key: the same answer as sign_request gives for it.
 	if err := c.store.Delete(config.Service, config.DragPassRequestSigningPublicKey); err != nil {
 		t.Fatalf("delete pub: %v", err)
 	}
+	wantCode(t, HandleRequestKeyBinding(c.deps, request), string(errs.ErrCodeStorageFailure))
+
+	if err := c.store.Delete(config.Service, config.DragPassRequestSigningPrivateKey); err != nil {
+		t.Fatalf("delete priv: %v", err)
+	}
 	wantCode(t, HandleRequestKeyBinding(c.deps, request), string(errs.ErrCodeNotFound))
+}
+
+// One pending item unreadable and the other readable: both go, and the
+// active key is not touched.
+func TestRotateRequestKeyAbort_MixedPendingStateLeavesNoPendingKey(t *testing.T) {
+	deps, faulty := pendingRotation(t, config.PendingDragPassRequestSigningPrivateKey)
+	activePriv := storedItems(faulty)[config.Service+"|"+config.DragPassRequestSigningPrivateKey]
+	activePub := storedItems(faulty)[config.Service+"|"+config.DragPassRequestSigningPublicKey]
+
+	resp := HandleRotateRequestKeyAbort(deps, proto.RotateRequestKeyAbortRequest{})
+	if !resp.Success || !resp.Data.(proto.RotateRequestKeyAbortResponseData).Aborted {
+		t.Fatalf("abort: %+v, want aborted", resp)
+	}
+	after := storedItems(faulty)
+	for _, pending := range []string{config.PendingDragPassRequestSigningPrivateKey, config.PendingDragPassRequestSigningPublicKey} {
+		if _, kept := after[config.Service+"|"+pending]; kept {
+			t.Fatalf("pending item %q survived the abort", pending)
+		}
+	}
+	if after[config.Service+"|"+config.DragPassRequestSigningPrivateKey] != activePriv ||
+		after[config.Service+"|"+config.DragPassRequestSigningPublicKey] != activePub || activePriv == "" {
+		t.Fatal("the active request key changed")
+	}
 }
