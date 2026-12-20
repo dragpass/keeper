@@ -3829,12 +3829,17 @@ process-local and lives in `keystore.App`; it is gone when the owner exits.
   re-claims, a lapsed lease and a Keeper restart keep it. It is persisted in
   the Keychain slot `chat-runtime-epoch` (not cleared by the reset), and its
   random `id` is made when that slot is first written, so a restart never
-  hands an old epoch back. The slot is created only when it is absent or its
+  hands an old epoch back (see the write failure case below for the one
+  exception). The slot is created only when it is absent or its
   value does not parse. A slot that cannot be read (a locked keyring, a
   refused or failing keychain call) is not an absent one: a claim and a gated
   call answer `storage_failure`, nothing is created or written, the stored
   epoch stands, and the caller keeps what it holds and tries again. It is
-  never answered `chat_runtime_revoked`.
+  not answered `chat_runtime_revoked`. Limit: Keeper tells absence from a
+  failure by what the OS keyring reports, and on macOS go-keyring reports
+  some keychain failures ("a default keychain could not be found", "the
+  specified keychain could not be found") as an absent item; those still
+  create a new epoch.
 - An App gated call carries the epoch in the `X-DragPass-Chat-Runtime-Epoch`
   header of the sealed request (the body stays the action's own request; a
   malformed value is 400). Keeper checks, under the request lock every handler
@@ -3865,8 +3870,12 @@ process-local and lives in `keystore.App`; it is gone when the owner exits.
   it named, so at admission it writes the current epoch back unchanged and is
   refused the same way when that write fails. A revocation applied after its
   change (that purge, a committed chat sign-in) whose write then fails keeps
-  the new epoch in memory and writes it at the next use of the epoch; until a
-  write succeeds, a Keeper restart reads the epoch of before. An App handler already admitted finishes first; none of
+  the new epoch in memory and writes it at the next use of the epoch (a
+  claim, an App gated call, another revocation); until a write succeeds, a
+  Keeper restart reads the epoch of before. A committed chat sign-in that
+  cannot read the slot replaces it with a new epoch, which revokes every
+  earlier one. A refused revocation leaves the epoch exactly as it was,
+  including an epoch that still has to be written. An App handler already admitted finishes first; none of
   the old runtime's calls is admitted after. Before 0.0.58 a gated frame was
   refused `chat_runtime_busy` only while an App lease was live, and ran
   otherwise.
@@ -3883,8 +3892,9 @@ process-local and lives in `keystore.App`; it is gone when the owner exits.
   requires the signature (`DEVICE_SIGNATURE_MODE`).
 - The fence is per owner process. A Native Messaging host running standalone
   (the owner could not be proven) keeps its own lease, and the App cannot
-  reach that Keeper either. A failed write of the moved epoch is logged; the
-  in-memory epoch still moves and the purge still runs.
+  reach that Keeper either. Each process loads the epoch once; the
+  admission check of a `chat_state_purge` reads the slot again and adopts
+  an epoch another process moved, so it never writes an older copy over it.
 - `ping` (and `/v1/chat/capability`) lists `app_runtime.v1` in
   `chat_capabilities` when the build has this lease and the `/v1/chat/*`
   routes, so the App can require it; the Extension ignores capabilities it

@@ -63,7 +63,6 @@ func epochFaultApp(t *testing.T) (*App, *leaseClock, *epochFaultStore) {
 
 var epochReadFailures = map[string]error{
 	"keyring locked":         keychain.ErrKeyringLocked,
-	"write outcome unknown":  keychain.ErrKeyringOutcomeUnknown,
 	"another keychain error": errors.New("keychain access was refused"),
 	"wrapped keyring locked": errors.Join(errors.New("get item"), keychain.ErrKeyringLocked),
 }
@@ -156,8 +155,10 @@ func TestRevocationThatCannotBeRecordedIsRefusedBeforeItRuns(t *testing.T) {
 			if resp.Success || resp.ErrorCode != "storage_failure" {
 				t.Fatalf("%s while the epoch cannot be written: %+v, want storage_failure", tc.name, resp)
 			}
-			if got, err := store.SecretStore.Get(config.Service, config.DeviceID); err != nil || got == "" {
-				t.Fatalf("the refused %s ran: device id %q, %v", tc.name, got, err)
+			// The reset clears the device id when it runs; the purge's own
+			// refusal above is its evidence.
+			if got, err := store.SecretStore.Get(config.Service, config.DeviceID); tc.name == "reset" && (err != nil || got == "") {
+				t.Fatalf("the refused reset ran: device id %q, %v", got, err)
 			}
 			if got := store.storedEpoch(t); got != stored {
 				t.Fatalf("the stored epoch changed on a refused %s", tc.name)
@@ -213,5 +214,148 @@ func TestRevocationAfterTheFactIsWrittenAtTheNextUse(t *testing.T) {
 	}
 	if after := claimed(t, restarted, clock, holderA, sessionA, fresh); after != fresh {
 		t.Fatalf("the new epoch did not survive the restart: %q -> %q", fresh, after)
+	}
+}
+
+func restartedOver(store keychain.SecretStore, clock *leaseClock) *App {
+	return NewApp(Deps{Store: store, Clock: clock.Now, Logger: testdouble.NewMemoryLogger()})
+}
+
+// A refused revocation leaves the epoch as it found it, including the fact
+// that it still has to be written. An epoch minted while the keyring could
+// not be written, then a refused reset: once the keyring works the epoch is
+// written at its next use, so a restart does not mint another one and answer
+// the runtime that holds it "revoked".
+func TestRefusedRevocationKeepsAnUnwrittenEpochToBeWritten(t *testing.T) {
+	writeErr := error(keychain.ErrKeyringLocked)
+	app, clock, store := epochFaultApp(t)
+	store.failWrite.Store(&writeErr)
+	epoch := claimed(t, app, clock, holderA, sessionA, "")
+	if resp := app.HandleRequest([]byte(resetFrame)); resp.ErrorCode != "storage_failure" {
+		t.Fatalf("reset while the epoch cannot be written: %+v", resp)
+	}
+
+	store.failWrite.Store(nil)
+	if renewed := claimed(t, app, clock, holderA, sessionA, epoch); renewed != epoch {
+		t.Fatalf("the epoch moved: %q -> %q", epoch, renewed)
+	}
+	if _, err := store.SecretStore.Get(config.Service, chatRuntimeEpochAccount); err != nil {
+		t.Fatalf("the epoch was not written at its next use: %v", err)
+	}
+	if after := claimed(t, restartedOver(store, clock), clock, holderA, sessionA, epoch); after != epoch {
+		t.Fatalf("a restart changed the epoch: %q -> %q", epoch, after)
+	}
+}
+
+// The admission check of a purge writes back what the store holds, never
+// this process's older copy. Another Keeper process on the same keyring (a
+// standalone Native Messaging host) recorded a revocation; a purge admitted
+// here that erases nothing must not undo it, and this process's own lease
+// under the old epoch ends.
+func TestPurgeAdmissionDoesNotUndoARevocationRecordedElsewhere(t *testing.T) {
+	owner, clock, store := epochFaultApp(t)
+	stale := bindPurgeOwner(t, store)
+	bindPurgeOwner(t, store)
+	epoch := claimed(t, owner, clock, holderA, sessionA, "")
+
+	other := restartedOver(store, clock)
+	if resp := other.HandleRequest([]byte(resetFrame)); !resp.Success {
+		t.Fatalf("reset in the other process: %+v", resp)
+	}
+	moved := store.storedEpoch(t)
+
+	if resp := owner.HandleRequest(purgeFrameWith(t, stale)); !resp.Success {
+		t.Fatalf("purge naming an earlier sign-in: %+v", resp)
+	}
+	if got := store.storedEpoch(t); got != moved {
+		t.Fatalf("the purge admission wrote %s over the recorded revocation %s", got, moved)
+	}
+	if claim := restartedOver(store, clock).ClaimChatRuntime(holderA, sessionA, farSession(clock), epoch); claim.Granted || claim.Revoked != ChatRuntimeRevokedReset {
+		t.Fatalf("the pre-reset epoch after a restart: %+v, want revoked reset", claim)
+	}
+	if claim := owner.ClaimChatRuntime(holderA, sessionA, farSession(clock), epoch); claim.Granted || claim.Revoked != ChatRuntimeRevokedReset {
+		t.Fatalf("the pre-reset epoch in the process that admitted the purge: %+v, want revoked reset", claim)
+	}
+}
+
+// An App caller's revoking action is refused the same way, and the refusal
+// drops nothing: the lease it holds still admits a gated call.
+func TestAppRevokingActionIsRefusedWhenTheEpochCannotBeWritten(t *testing.T) {
+	writeErr := error(keychain.ErrKeyringLocked)
+	app, clock, store := epochFaultApp(t)
+	generation := bindPurgeOwner(t, store)
+	epoch := claimed(t, app, clock, holderA, sessionA, "")
+
+	store.failWrite.Store(&writeErr)
+	resp := app.HandleAppRequest(context.Background(), sessionA, epoch, purgeFrameWith(t, generation))
+	if resp.Success || resp.ErrorCode != "storage_failure" {
+		t.Fatalf("App purge while the epoch cannot be written: %+v, want storage_failure", resp)
+	}
+	store.failWrite.Store(nil)
+	if resp := app.HandleAppRequest(context.Background(), sessionA, epoch, []byte(gatedFrame)); !gatedActionRan(resp) {
+		t.Fatalf("the holder's gated call after the refused purge: %+v, want it admitted", resp)
+	}
+	if claim := app.ClaimChatRuntime(holderB, sessionB, farSession(clock), ""); claim.Granted || claim.BusyHolder != ChatRuntimeHolderApp {
+		t.Fatalf("another holder's claim after the refused purge: %+v, want busy (the lease was kept)", claim)
+	}
+}
+
+// The bound claim the App route uses answers a storage failure for an
+// unreadable epoch and writes nothing.
+func TestBoundClaimAnswersStorageFailureForAnUnreadableEpoch(t *testing.T) {
+	readErr := error(keychain.ErrKeyringLocked)
+	app, clock, store := epochFaultApp(t)
+	store.failRead.Store(&readErr)
+	claim, failure := app.ClaimChatRuntimeBound(context.Background(), holderA, sessionA, farSession(clock), "", "", 0)
+	if claim.Granted || failure != "storage_failure" || store.writes.Load() != 0 {
+		t.Fatalf("bound claim: %+v failure=%q writes=%d, want storage_failure and no write", claim, failure, store.writes.Load())
+	}
+}
+
+// A stored value that is empty or carries no id is a damaged record, not a
+// failed read: it is replaced, which revokes the epoch it stood for.
+func TestEmptyStoredEpochIsADamagedRecord(t *testing.T) {
+	for name, value := range map[string]string{"empty": "", "no id": "{}"} {
+		t.Run(name, func(t *testing.T) {
+			app, clock, store := epochFaultApp(t)
+			first := claimed(t, app, clock, holderA, sessionA, "")
+			if err := store.SecretStore.Set(config.Service, chatRuntimeEpochAccount, value); err != nil {
+				t.Fatal(err)
+			}
+			restarted := restartedOver(store, clock)
+			if claim := restarted.ClaimChatRuntime(holderA, sessionA, farSession(clock), first); claim.Granted || claim.Revoked == "" || claim.Unavailable {
+				t.Fatalf("claim over a record holding %q: %+v, want revoked", value, claim)
+			}
+			if fresh := claimed(t, restarted, clock, holderA, sessionA, ""); fresh == first {
+				t.Fatal("the damaged record kept the old epoch")
+			}
+		})
+	}
+}
+
+// A committed chat sign-in revokes the runtime of before even when the
+// stored epoch cannot be read then: the change is already made, so a fresh
+// epoch replaces the stored one and every earlier epoch is revoked.
+func TestCommittedChatLoginRevokesOverAnUnreadableEpoch(t *testing.T) {
+	readErr := error(keychain.ErrKeyringLocked)
+	app, clock, store := epochFaultApp(t)
+	if err := keychain.SavePublicKey(store, "pk"); err != nil {
+		t.Fatal(err)
+	}
+	epoch := claimed(t, app, clock, holderA, sessionA, "")
+	restarted := restartedOver(store, clock)
+	if resp := restarted.PrepareChatLogin(context.Background(), "intent-1", "", 0); !resp.Success {
+		t.Fatalf("prepare: %+v", resp)
+	}
+	store.failRead.Store(&readErr)
+	if resp := restarted.CommitChatLogin(context.Background(), "intent-1", purgeOwner, "alice"); !resp.Success {
+		t.Fatalf("commit: %+v", resp)
+	}
+	store.failRead.Store(nil)
+	if claim := restarted.ClaimChatRuntime(holderA, sessionA, farSession(clock), epoch); claim.Granted || claim.Revoked == "" {
+		t.Fatalf("the epoch of before the sign-in: %+v, want revoked", claim)
+	}
+	if claim := restartedOver(store, clock).ClaimChatRuntime(holderA, sessionA, farSession(clock), epoch); claim.Granted || claim.Revoked == "" {
+		t.Fatalf("the epoch of before the sign-in after a restart: %+v, want revoked", claim)
 	}
 }

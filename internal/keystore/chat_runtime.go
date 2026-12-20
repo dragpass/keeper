@@ -29,6 +29,11 @@
 // revocation: an App handler already admitted finishes before the purge runs,
 // and none is admitted after it.
 //
+// The epoch record is a keyring item. A read that failed is never taken for
+// an absent record, and a revocation is recorded before its action runs, or
+// the action is refused (lv200): see currentEpochLocked and
+// admitRevocationLocked.
+//
 // Every grant (a first claim, a renewal, a move to another session) carries a
 // new random lease id, and a release names the one it ends (lv74). The holder
 // id is shared by the tabs of one App profile, so a release that reaches
@@ -195,9 +200,14 @@ func (a *App) revokeRecordedLocked(reason string) error {
 	if err != nil {
 		return err
 	}
+	wasUnwritten := l.epochUnwritten
 	l.epoch = chatRuntimeEpoch{ID: current.ID, Generation: current.Generation + 1, Reason: reason}
 	if err := a.persistEpochLocked(); err != nil {
-		l.epoch, l.epochUnwritten = current, false
+		// Back to what it was, including that it may still have to be
+		// written: an epoch minted here whose own write failed, or a write
+		// just abandoned that the keyring may apply late over it.
+		l.epoch = current
+		l.epochUnwritten = wasUnwritten || errors.Is(err, keychain.ErrKeyringOutcomeUnknown)
 		return err
 	}
 	l.clearLocked()
@@ -208,8 +218,30 @@ func (a *App) revokeRecordedLocked(reason string) error {
 // applied only after its action erased something (lv200): the epoch record
 // is read and written back unchanged, so an action whose revocation could
 // not be recorded now is refused before it erases.
+//
+// What is written back is what the store holds now, not this process's copy:
+// another Keeper process on the same keyring (a standalone Native Messaging
+// host) may have recorded a revocation since this one loaded the epoch, and
+// writing the older copy would undo it. A newer stored epoch is adopted and
+// this process's lease under the old one ends.
 func (a *App) confirmEpochWritableLocked() error {
+	l := &a.chatRuntime
 	if _, err := a.currentEpochLocked(); err != nil {
+		return err
+	}
+	if l.epochUnwritten {
+		// The in-memory epoch is the newer one; writing it is the check.
+		return a.persistEpochLocked()
+	}
+	raw, err := a.Store.Get(config.Service, chatRuntimeEpochAccount)
+	switch {
+	case err == nil:
+		var stored chatRuntimeEpoch
+		if json.Unmarshal([]byte(raw), &stored) == nil && stored.ID != "" && stored != l.epoch {
+			l.epoch = stored
+			l.clearLocked()
+		}
+	case !errors.Is(err, keychain.ErrSecretNotFound):
 		return err
 	}
 	return a.persistEpochLocked()
