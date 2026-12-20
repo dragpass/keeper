@@ -107,14 +107,19 @@ func HandleRotateRequestKeyPrepare(d Deps, req proto.RotateRequestKeyPrepareRequ
 func HandleRotateRequestKeyPromote(d Deps, req proto.RotateRequestKeyPromoteRequest) proto.BaseResponse {
 	d.Logger.Println("rotate request key promote processing...")
 
-	pendingPrivB64, err := keychain.GetPendingRequestSigningPrivateKey(d.Store)
-	if err != nil || pendingPrivB64 == "" {
+	// A pending key that could not be read is not "no rotation to finish".
+	pendingPrivB64, absent, err := readRequestKeyItem(d.Store, keychain.GetPendingRequestSigningPrivateKey)
+	if err != nil {
+		d.Logger.Printf("rotate promote: pending request key unreadable: %v", err)
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "pending request signing key is unreadable")
+	}
+	if absent {
 		d.Logger.Println("rotate promote: no pending request key")
 		return errs.CodeResponse(errs.ErrCodeValidation, "no pending request signing key to promote")
 	}
-	pendingPubB64, err := keychain.GetPendingRequestSigningPublicKey(d.Store)
-	if err != nil || pendingPubB64 == "" {
-		d.Logger.Printf("rotate promote: pending priv exists but pub missing: %v", err)
+	pendingPubB64, absent, err := readRequestKeyItem(d.Store, keychain.GetPendingRequestSigningPublicKey)
+	if err != nil || absent {
+		d.Logger.Println("rotate promote: pending priv exists but pub unavailable")
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "pending request pub key missing")
 	}
 
@@ -147,21 +152,26 @@ func HandleRotateRequestKeyPromote(d Deps, req proto.RotateRequestKeyPromoteRequ
 
 // HandleRotateRequestKeyAbort — rotation step 3 (cleanup).
 // Force-discard the pending slot. If both are absent → aborted=false (idempotent).
+// The items are deleted without being read first: a pending key that could
+// not be read is discarded all the same (lv205).
 func HandleRotateRequestKeyAbort(d Deps, req proto.RotateRequestKeyAbortRequest) proto.BaseResponse {
 	d.Logger.Println("rotate request key abort processing...")
 
 	deletedAny := false
-	if v, _ := keychain.GetPendingRequestSigningPrivateKey(d.Store); v != "" {
-		if err := keychain.DeletePendingRequestSigningPrivateKey(d.Store); err != nil {
-			d.Logger.Printf("rotate abort: delete pending priv failed: %v", err)
-			return errs.CodeResponse(errs.ErrCodeStorageFailure, "abort priv delete failed: "+err.Error())
+	for _, pending := range []struct {
+		name   string
+		delete func(keychain.SecretStore) error
+	}{
+		{"priv", keychain.DeletePendingRequestSigningPrivateKey},
+		{"pub", keychain.DeletePendingRequestSigningPublicKey},
+	} {
+		err := pending.delete(d.Store)
+		if errors.Is(err, keychain.ErrSecretNotFound) {
+			continue
 		}
-		deletedAny = true
-	}
-	if v, _ := keychain.GetPendingRequestSigningPublicKey(d.Store); v != "" {
-		if err := keychain.DeletePendingRequestSigningPublicKey(d.Store); err != nil {
-			d.Logger.Printf("rotate abort: delete pending pub failed: %v", err)
-			return errs.CodeResponse(errs.ErrCodeStorageFailure, "abort pub delete failed: "+err.Error())
+		if err != nil {
+			d.Logger.Printf("rotate abort: delete pending %s failed: %v", pending.name, err)
+			return errs.CodeResponse(errs.ErrCodeStorageFailure, "abort "+pending.name+" delete failed: "+err.Error())
 		}
 		deletedAny = true
 	}

@@ -155,3 +155,98 @@ func TestRequestKey_UnreadablePrivateKeyBehindItsPublicKey(t *testing.T) {
 		CanonicalRequest: requestKeyTestCanonical,
 	}), string(errs.ErrCodeStorageFailure))
 }
+
+// pendingRotation prepares a rotation and returns deps whose store fails the
+// read of the named items.
+func pendingRotation(t *testing.T, items ...string) (Deps, *getFaultStore) {
+	t.Helper()
+	deps, _, store := newTestDeps(t)
+	storeGoldenRequestKey(t, deps)
+	if r := HandleRotateRequestKeyPrepare(deps,
+		proto.RotateRequestKeyPrepareRequest{ChallengeToken: rotationTestChallenge}); !r.Success {
+		t.Fatalf("prepare: %s", r.Error)
+	}
+	fail := make(map[string]error, len(items))
+	for _, item := range items {
+		fail[item] = errKeyringRead
+	}
+	faulty := &getFaultStore{SecretStore: store, fail: fail}
+	deps.Store = faulty
+	return deps, faulty
+}
+
+func storedItems(s *getFaultStore) map[string]string {
+	return s.SecretStore.(interface{ Snapshot() map[string]string }).Snapshot()
+}
+
+// A promote that could not read the pending key is not "no rotation to
+// finish" (lv205).
+func TestRotateRequestKeyPromote_UnreadablePendingKeyIsNotAnAbsentOne(t *testing.T) {
+	for name, item := range map[string]string{
+		"pending private key": config.PendingDragPassRequestSigningPrivateKey,
+		"pending public key":  config.PendingDragPassRequestSigningPublicKey,
+	} {
+		t.Run(name, func(t *testing.T) {
+			deps, faulty := pendingRotation(t, item)
+			before := storedItems(faulty)
+
+			wantCode(t, HandleRotateRequestKeyPromote(deps, proto.RotateRequestKeyPromoteRequest{}),
+				string(errs.ErrCodeStorageFailure))
+
+			after := storedItems(faulty)
+			for key, value := range before {
+				if after[key] != value {
+					t.Fatalf("item %q changed by a refused promote", key)
+				}
+			}
+		})
+	}
+
+	absent, _, _ := newTestDeps(t)
+	storeGoldenRequestKey(t, absent)
+	wantCode(t, HandleRotateRequestKeyPromote(absent, proto.RotateRequestKeyPromoteRequest{}),
+		string(errs.ErrCodeValidation))
+}
+
+// An abort discards the pending key whether or not it can be read: reading
+// is not needed to delete.
+func TestRotateRequestKeyAbort_DiscardsAPendingKeyItCannotRead(t *testing.T) {
+	deps, faulty := pendingRotation(t,
+		config.PendingDragPassRequestSigningPrivateKey,
+		config.PendingDragPassRequestSigningPublicKey)
+
+	resp := HandleRotateRequestKeyAbort(deps, proto.RotateRequestKeyAbortRequest{})
+	if !resp.Success || !resp.Data.(proto.RotateRequestKeyAbortResponseData).Aborted {
+		t.Fatalf("abort: %+v, want aborted", resp)
+	}
+	after := storedItems(faulty)
+	for key := range after {
+		if key == config.Service+"|"+config.PendingDragPassRequestSigningPrivateKey ||
+			key == config.Service+"|"+config.PendingDragPassRequestSigningPublicKey {
+			t.Fatalf("pending item %q survived the abort", key)
+		}
+	}
+
+	again := HandleRotateRequestKeyAbort(deps, proto.RotateRequestKeyAbortRequest{})
+	if !again.Success || again.Data.(proto.RotateRequestKeyAbortResponseData).Aborted {
+		t.Fatalf("a second abort: %+v, want success with nothing aborted", again)
+	}
+}
+
+// request_key_binding answers like the other readers: not_found for a key
+// that is not there, storage_failure for one that could not be read.
+func TestRequestKeyBinding_AbsentAndUnreadableKey(t *testing.T) {
+	c := newRecoveryProofCase(t)
+	setupHandlerKeyPair(t, c.store)
+	request := proto.ArchiveLoginScope{AppLogin: *c.deps.ArchiveRequestLogin}
+
+	unreadable := c.deps
+	unreadable.Store = &getFaultStore{SecretStore: c.store,
+		fail: map[string]error{config.DragPassRequestSigningPublicKey: errKeyringRead}}
+	wantCode(t, HandleRequestKeyBinding(unreadable, request), string(errs.ErrCodeStorageFailure))
+
+	if err := c.store.Delete(config.Service, config.DragPassRequestSigningPublicKey); err != nil {
+		t.Fatalf("delete pub: %v", err)
+	}
+	wantCode(t, HandleRequestKeyBinding(c.deps, request), string(errs.ErrCodeNotFound))
+}
