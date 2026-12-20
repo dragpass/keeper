@@ -199,7 +199,7 @@ func signRequestCanonical(d Deps, canonical string) proto.BaseResponse {
 	// it the server could not find the key and would refuse the signature.
 	pubB64, absent, err := readRequestKeyItem(d.Store, keychain.GetRequestSigningPublicKey)
 	if err != nil || absent {
-		d.Logger.Printf("sign request: request public key unavailable: %v", err)
+		d.Logger.Println("sign request: request public key unavailable")
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "request signing public key is unavailable")
 	}
 

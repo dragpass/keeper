@@ -115,15 +115,43 @@ func TestRequestKeyStatus_UnreadableKeyIsNotAnAbsentKey(t *testing.T) {
 	}
 }
 
+// The answer of a prepare names the old key by its fingerprint. Without the
+// public key it would name the fingerprint of nothing, and a pending key
+// would be staged for a rotation the server cannot match.
 func TestRotateRequestKeyPrepare_UnreadableKeyIsNotAnAbsentKey(t *testing.T) {
-	deps, before := requestKeyReadFailure(t, config.DragPassRequestSigningPrivateKey)
+	for name, item := range map[string]string{
+		"private key": config.DragPassRequestSigningPrivateKey,
+		"public key":  config.DragPassRequestSigningPublicKey,
+	} {
+		t.Run(name, func(t *testing.T) {
+			deps, before := requestKeyReadFailure(t, item)
 
-	wantCode(t, HandleRotateRequestKeyPrepare(deps,
-		proto.RotateRequestKeyPrepareRequest{ChallengeToken: rotationTestChallenge}),
-		string(errs.ErrCodeStorageFailure))
+			wantCode(t, HandleRotateRequestKeyPrepare(deps,
+				proto.RotateRequestKeyPrepareRequest{ChallengeToken: rotationTestChallenge}),
+				string(errs.ErrCodeStorageFailure))
 
-	after := deps.Store.(*getFaultStore).SecretStore.(interface{ Snapshot() map[string]string }).Snapshot()
-	if len(after) != len(before) {
-		t.Fatalf("a pending key was staged: %d items, was %d", len(after), len(before))
+			after := deps.Store.(*getFaultStore).SecretStore.(interface{ Snapshot() map[string]string }).Snapshot()
+			if len(after) != len(before) {
+				t.Fatalf("a pending key was staged: %d items, was %d", len(after), len(before))
+			}
+		})
 	}
+}
+
+// An unreadable private key behind a readable public key: the status and
+// the idempotent generate read only the public key and still answer, and a
+// signature is refused without a verdict.
+func TestRequestKey_UnreadablePrivateKeyBehindItsPublicKey(t *testing.T) {
+	deps, _ := requestKeyReadFailure(t, config.DragPassRequestSigningPrivateKey)
+
+	status := HandleRequestKeyStatus(deps, proto.RequestKeyStatusRequest{})
+	if !status.Success || !status.Data.(proto.RequestKeyStatusResponseData).HasActive {
+		t.Fatalf("status reads the public key: %+v", status)
+	}
+	if resp := HandleRequestKeyGenerate(deps, proto.RequestKeyGenerateRequest{}); !resp.Success {
+		t.Fatalf("generate returns the existing key: %+v", resp)
+	}
+	wantCode(t, HandleSignRequest(deps, proto.SignRequestRequest{
+		CanonicalRequest: requestKeyTestCanonical,
+	}), string(errs.ErrCodeStorageFailure))
 }
