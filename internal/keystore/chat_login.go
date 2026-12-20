@@ -135,6 +135,10 @@ func (a *App) ClaimChatRuntimeBound(ctx context.Context, holder, session string,
 		return ChatRuntimeClaim{}, "storage_failure"
 	}
 	claim := a.ClaimChatRuntime(holder, session, remaining, epoch)
+	if claim.Unavailable {
+		// The stored epoch could not be read: nothing was decided.
+		return ChatRuntimeClaim{}, "storage_failure"
+	}
 	if claim.Granted {
 		a.chatRuntime.mu.Lock()
 		a.chatRuntime.bindingGeneration = generation
