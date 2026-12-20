@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -44,8 +45,15 @@ func fingerprintBase64Public(b64 string) string {
 func HandleRequestKeyGenerate(d Deps, req proto.RequestKeyGenerateRequest) proto.BaseResponse {
 	d.Logger.Println("request key generate processing...")
 
-	// If an active key already exists, return only its meta (idempotent).
-	if existing, err := keychain.GetRequestSigningPublicKey(d.Store); err == nil && existing != "" {
+	// If an active key already exists, return only its meta (idempotent). A
+	// key that could not be read is not created anew: the new one would
+	// replace the key the server knows this device by.
+	existing, absent, err := readRequestKeyItem(d.Store, keychain.GetRequestSigningPublicKey)
+	if err != nil {
+		d.Logger.Printf("request key generate: active key unreadable: %v", err)
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "request signing key is unreadable")
+	}
+	if !absent {
 		fp := fingerprintBase64Public(existing)
 		d.Logger.Println("request key generate: active key already present, returning meta")
 		return proto.BaseResponse{Success: true, Data: proto.RequestKeyGenerateResponseData{
@@ -95,8 +103,12 @@ func HandleRequestKeyGenerate(d Deps, req proto.RequestKeyGenerateRequest) proto
 func HandleRequestKeyStatus(d Deps, req proto.RequestKeyStatusRequest) proto.BaseResponse {
 	d.Logger.Println("request key status processing...")
 
-	pubB64, err := keychain.GetRequestSigningPublicKey(d.Store)
-	if err != nil || pubB64 == "" {
+	pubB64, absent, err := readRequestKeyItem(d.Store, keychain.GetRequestSigningPublicKey)
+	if err != nil {
+		d.Logger.Printf("request key status: active key unreadable: %v", err)
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "request signing key is unreadable")
+	}
+	if absent {
 		return proto.BaseResponse{Success: true, Data: proto.RequestKeyStatusResponseData{
 			HasActive: false,
 		}}
@@ -159,12 +171,36 @@ func checkStoredDeviceID(d Deps, deviceID, field string) (proto.BaseResponse, bo
 	return proto.BaseResponse{}, true
 }
 
+// readRequestKeyItem reads one request key item. absent reports an item that
+// is not stored, or is stored empty. Every other failure of the read comes
+// back as err: clients take "no request key" as leave to send a request
+// unsigned or to enroll a new key, so a key that could not be read must not
+// be answered as an absent one (lv202).
+func readRequestKeyItem(store keychain.SecretStore, read func(keychain.SecretStore) (string, error)) (value string, absent bool, err error) {
+	value, err = read(store)
+	if errors.Is(err, keychain.ErrSecretNotFound) || (err == nil && value == "") {
+		return "", true, nil
+	}
+	return value, false, err
+}
+
 func signRequestCanonical(d Deps, canonical string) proto.BaseResponse {
 
-	privB64, err := keychain.GetRequestSigningPrivateKey(d.Store)
-	if err != nil || privB64 == "" {
+	privB64, absent, err := readRequestKeyItem(d.Store, keychain.GetRequestSigningPrivateKey)
+	if err != nil {
+		d.Logger.Printf("sign request: request key unreadable: %v", err)
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "request signing key is unreadable")
+	}
+	if absent {
 		d.Logger.Println("sign request: no active request key")
 		return errs.CodeResponse(errs.ErrCodeNotFound, "request signing key not found. enroll first")
+	}
+	// The signature names its key by the public key's fingerprint. Without
+	// it the server could not find the key and would refuse the signature.
+	pubB64, absent, err := readRequestKeyItem(d.Store, keychain.GetRequestSigningPublicKey)
+	if err != nil || absent {
+		d.Logger.Printf("sign request: request public key unavailable: %v", err)
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "request signing public key is unavailable")
 	}
 
 	rawPriv, err := base64.StdEncoding.DecodeString(privB64)
@@ -186,8 +222,6 @@ func signRequestCanonical(d Deps, canonical string) proto.BaseResponse {
 
 	sig := ed25519.Sign(ed25519.PrivateKey(rawPriv), []byte(canonical))
 	sigB64 := base64.StdEncoding.EncodeToString(sig)
-
-	pubB64, _ := keychain.GetRequestSigningPublicKey(d.Store)
 
 	d.Logger.Println("sign request: ed25519 signature produced")
 	return proto.BaseResponse{Success: true, Data: proto.SignRequestResponseData{
