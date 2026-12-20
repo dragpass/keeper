@@ -68,7 +68,9 @@ type action struct {
 	// such a caller without waiting for a locked keyring to be unlocked
 	// (lv197), so it never raises the system's unlock prompt. Each one is
 	// tested on a keyring that stays locked
-	// (TestPingIsAnsweredOnALockedKeyringWithoutAnUnlockWait).
+	// (TestPingIsAnsweredOnALockedKeyringWithoutAnUnlockWait,
+	// TestGroupSessionCloseRunsOnALockedKeyringWithoutAnUnlockWait), and
+	// TestOnlyDeclaredActionsSkipTheKeyringUnlock pins the list.
 	noKeyring bool
 }
 
