@@ -71,6 +71,19 @@ func (a *App) unlockWait(ctx context.Context, callerDeadline time.Time) time.Dur
 // does: a caller that left, or whose frame deadline passed, during it gets
 // the caller-gone refusal (lv173, lv193), any other failure keyringLocked.
 func (a *App) ensureKeyringUnlocked(ctx context.Context, callerDeadline time.Time) (proto.BaseResponse, bool) {
+	return a.admitKeyring(ctx, callerDeadline, a.unlockWait(ctx, callerDeadline))
+}
+
+// requireKeyringUnlocked is ensureKeyringUnlocked for a frame the user did
+// not cause (lv197): it waits for nothing, so it raises no unlock prompt and
+// joins none. A keyring found locked answers keyringLocked at once; an
+// unlocked one admits the frame as usual. The Unlocker raises no prompt for
+// a ctx that has already ended, which is what a zero wait hands it.
+func (a *App) requireKeyringUnlocked(ctx context.Context, callerDeadline time.Time) (proto.BaseResponse, bool) {
+	return a.admitKeyring(ctx, callerDeadline, 0)
+}
+
+func (a *App) admitKeyring(ctx context.Context, callerDeadline time.Time, wait time.Duration) (proto.BaseResponse, bool) {
 	unlocker, ok := a.Store.(keychain.Unlocker)
 	if !ok {
 		return proto.BaseResponse{}, true
@@ -79,8 +92,13 @@ func (a *App) ensureKeyringUnlocked(ctx context.Context, callerDeadline time.Tim
 	if parent == nil {
 		parent = context.Background()
 	}
-	waitCtx, cancel := context.WithTimeout(parent, a.unlockWait(ctx, callerDeadline))
+	waitCtx, cancel := context.WithTimeout(parent, wait)
 	defer cancel()
+	if wait <= 0 {
+		// No wait must be an ended ctx whatever the parent's own timer
+		// did: it is what keeps the Unlocker from raising a prompt.
+		cancel()
+	}
 	if unlocker.EnsureUnlocked(waitCtx) == nil {
 		return proto.BaseResponse{}, true
 	}

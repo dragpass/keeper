@@ -53,8 +53,11 @@ type SecretStore interface {
 // entry calls EnsureUnlocked before it takes any Keeper lock; the store's
 // Get, Set and Delete never prompt. It returns nil once the keyring is
 // unlocked and ErrKeyringLocked when ctx ends first or the unlock was
-// declined; leaving early never makes the store act later. Stores without
-// it (macOS, Windows, memory, E2E mock) need no unlock step.
+// declined; leaving early never makes the store act later. A ctx that has
+// already ended raises no prompt and joins none: it only reports whether the
+// keyring is unlocked now (lv197 relies on this for frames the user did not
+// cause). Stores without it (macOS, Windows, memory, E2E mock) need no
+// unlock step.
 type Unlocker interface {
 	EnsureUnlocked(ctx context.Context) error
 }

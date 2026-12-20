@@ -2,6 +2,7 @@ package keystore
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -46,6 +47,22 @@ func (s *stayLockedStore) Delete(string, string) error {
 }
 
 var _ keychain.Unlocker = (*stayLockedStore)(nil)
+
+// promptCountingStore is a locked keyring that tells an unlock wait that
+// could raise the system prompt from one that cannot: the Secret Service
+// client raises no prompt for a caller whose ctx has already ended
+// (secretservice.EnsureUnlocked). Every unlock ends locked.
+type promptCountingStore struct {
+	stayLockedStore
+	prompts atomic.Int32 // unlock waits entered with time left
+}
+
+func (s *promptCountingStore) EnsureUnlocked(ctx context.Context) error {
+	if ctx.Err() == nil {
+		s.prompts.Add(1)
+	}
+	return s.stayLockedStore.EnsureUnlocked(ctx)
+}
 
 // lv197 O1: ping reads no keyring item, so it is answered on a locked
 // keyring without the unlock wait: it raises no system prompt, reads no
@@ -174,5 +191,75 @@ func TestAnActionThatNeedsTheKeyringStillWaitsForTheUnlock(t *testing.T) {
 	}
 	if store.unlocks.Load() != 1 || store.items.Load() != 0 {
 		t.Fatalf("unlock waits = %d, item calls = %d; want one wait and no item call", store.unlocks.Load(), store.items.Load())
+	}
+}
+
+// lv197 O4a: a frame that says the user did not cause it (top-level
+// "background": true) never raises the system unlock prompt. On a locked
+// keyring it is refused keyring_locked at once, without an item call, on the
+// stdio loop and through a proxy host. The same frame without the mark still
+// waits, so the user's own action still gets the prompt.
+func TestBackgroundFrameOnALockedKeyringRaisesNoPrompt(t *testing.T) {
+	const marked = `{"action":"device_account_status","request_id":"b","background":true}`
+	const unmarked = `{"action":"device_account_status","request_id":"u","deadline_unix_ms":%d}`
+	entries := map[string]func(a *App, msg string) proto.BaseResponse{
+		"native messaging": func(a *App, msg string) proto.BaseResponse { return a.HandleRequest([]byte(msg)) },
+		"proxied frame": func(a *App, msg string) proto.BaseResponse {
+			return a.HandleProxiedRequest(context.Background(), []byte(msg))
+		},
+	}
+	for name, send := range entries {
+		t.Run(name, func(t *testing.T) {
+			now := time.Unix(1_900_000_000, 0)
+			store := &promptCountingStore{}
+			app := NewApp(Deps{Store: store, Logger: testdouble.NewMemoryLogger(), Clock: func() time.Time { return now }})
+
+			started := time.Now()
+			resp := send(app, marked)
+			if resp.Success || resp.ErrorCode != "keyring_locked" || resp.RequestID != "b" {
+				t.Fatalf("background frame on a locked keyring: %+v, want keyring_locked for request b", resp)
+			}
+			if waited := time.Since(started); waited > 2*time.Second {
+				t.Errorf("background frame waited %s for an unlock, want an answer at once", waited)
+			}
+			if n := store.prompts.Load(); n != 0 {
+				t.Errorf("background frame entered %d unlock wait(s) that can prompt, want none", n)
+			}
+			if n := store.items.Load(); n != 0 {
+				t.Errorf("background frame made %d keyring item call(s), want none", n)
+			}
+
+			resp = send(app, fmt.Sprintf(unmarked, now.Add(1100*time.Millisecond).UnixMilli()))
+			if resp.Success || resp.ErrorCode != "keyring_locked" {
+				t.Fatalf("ordinary frame on a locked keyring: %+v, want keyring_locked after its wait", resp)
+			}
+			if n := store.prompts.Load(); n != 1 {
+				t.Errorf("ordinary frame entered %d unlock wait(s) that can prompt, want one", n)
+			}
+		})
+	}
+}
+
+// A background frame on an unlocked keyring runs as any other frame: on a
+// store without an unlock step (macOS, Windows) and on one whose keyring
+// reports unlocked (Linux), which is asked with an ended ctx.
+func TestBackgroundFrameRunsOnAnUnlockedKeyring(t *testing.T) {
+	const marked = `{"action":"device_account_status","request_id":"b","background":true}`
+	unlocked := newUnlockingStore() // not armed: every EnsureUnlocked finds it unlocked
+	for name, store := range map[string]keychain.SecretStore{
+		"no unlock step":   testdouble.NewMemorySecretStore(),
+		"unlocked keyring": unlocked,
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := NewApp(Deps{Store: store, Logger: testdouble.NewMemoryLogger()})
+			resp := app.HandleRequest([]byte(marked))
+			if !resp.Success || resp.RequestID != "b" {
+				t.Fatalf("background frame on an unlocked keyring: %+v, want its answer", resp)
+			}
+		})
+	}
+	if unlocked.unlocks.Load() != 1 || unlocked.lastWait() > 0 {
+		t.Fatalf("the unlocked keyring was asked %d time(s) with %s left, want once with no time left",
+			unlocked.unlocks.Load(), unlocked.lastWait())
 	}
 }
