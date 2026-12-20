@@ -21,9 +21,21 @@ func HandleRequestKeyBinding(d Deps, request proto.ArchiveLoginScope) proto.Base
 		if err != nil {
 			return archiveOwnerRefusal(err)
 		}
-		pub, err := keychain.GetRequestSigningPublicKey(d.Store)
+		// An absent key is not_found, as for every reader of the request
+		// key; only a read that failed is a storage failure (lv205).
+		pub, absent, err := readRequestKeyItem(d.Store, keychain.GetRequestSigningPublicKey)
 		if err != nil {
 			return errs.CodeResponse(errs.ErrCodeStorageFailure, "request key is unavailable")
+		}
+		if absent {
+			// No key at all is not_found. A private key without its
+			// public key is a damaged pair, which sign_request answers
+			// as a storage failure; so does a private key that cannot
+			// be read.
+			if _, noPrivate, err := readRequestKeyItem(d.Store, keychain.GetRequestSigningPrivateKey); err != nil || !noPrivate {
+				return errs.CodeResponse(errs.ErrCodeStorageFailure, "request key is unavailable")
+			}
+			return errs.CodeResponse(errs.ErrCodeNotFound, "valid request key required")
 		}
 		raw, err := base64.StdEncoding.DecodeString(pub)
 		if err != nil || len(raw) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(raw) != pub {
