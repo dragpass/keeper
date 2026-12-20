@@ -257,9 +257,12 @@ func TestGatedAdmissionWaitThenCallerGoneDoesNotRevoke(t *testing.T) {
 		t.Fatalf("a reset whose App left during admission: %+v", response)
 	}
 	app.chatRuntime.mu.Lock()
-	current := app.currentEpochLocked().token()
+	loaded, err := app.currentEpochLocked()
 	app.chatRuntime.mu.Unlock()
-	if current != epoch {
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current := loaded.token(); current != epoch {
 		t.Fatal("the runtime epoch moved for a request whose App had left")
 	}
 	if logs.Contains("reset device identity request processing") {

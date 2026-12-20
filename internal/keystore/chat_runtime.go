@@ -29,6 +29,11 @@
 // revocation: an App handler already admitted finishes before the purge runs,
 // and none is admitted after it.
 //
+// The epoch record is a keyring item. A read that failed is never taken for
+// an absent record, and a revocation is recorded before its action runs, or
+// the action is refused (lv200): see currentEpochLocked and
+// admitRevocationLocked.
+//
 // Every grant (a first claim, a renewal, a move to another session) carries a
 // new random lease id, and a release names the one it ends (lv74). The holder
 // id is shared by the tabs of one App profile, so a release that reaches
@@ -43,6 +48,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"sync"
 	"time"
@@ -50,6 +56,8 @@ import (
 	"github.com/dragpass/keeper/config"
 
 	"github.com/dragpass/keeper/internal/keystore/dispatch"
+	"github.com/dragpass/keeper/internal/keystore/errs"
+	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
@@ -82,6 +90,9 @@ type chatRuntimeLease struct {
 	// epoch is loaded from the store on first use and moved by revocations.
 	epoch       chatRuntimeEpoch
 	epochLoaded bool
+	// epochUnwritten: the store does not hold epoch yet (its write failed).
+	// The next use of the epoch writes it again.
+	epochUnwritten bool
 }
 
 // chatRuntimeEpoch is persisted so a restart can neither reuse an old value
@@ -115,43 +126,147 @@ func newChatRuntimeLeaseID() string {
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
-// currentEpochLocked loads the epoch record, creating it when missing or
-// unreadable. A fresh record revokes every earlier epoch, which fails closed.
-// A failed write keeps the in-memory value; the next revocation tries again.
-func (a *App) currentEpochLocked() chatRuntimeEpoch {
+// currentEpochLocked loads the epoch record once per process. It creates the
+// record only when the item is absent or its stored value does not parse; a
+// fresh record revokes every earlier epoch, which fails closed.
+//
+// A read that failed for any other reason (a locked keyring, a refused or
+// broken keychain call) is not an absent epoch (lv200): it is returned as an
+// error, nothing is minted and nothing is written, and the next call reads
+// again. Minting there would answer the runtime that holds the stored epoch
+// "chat was reset", which makes the App clear its chat records.
+func (a *App) currentEpochLocked() (chatRuntimeEpoch, error) {
 	l := &a.chatRuntime
 	if l.epochLoaded {
-		return l.epoch
+		if l.epochUnwritten {
+			_ = a.persistEpochLocked()
+		}
+		return l.epoch, nil
 	}
-	l.epochLoaded = true
-	if raw, err := a.Store.Get(config.Service, chatRuntimeEpochAccount); err == nil {
+	raw, err := a.Store.Get(config.Service, chatRuntimeEpochAccount)
+	switch {
+	case err == nil:
 		var stored chatRuntimeEpoch
 		if json.Unmarshal([]byte(raw), &stored) == nil && stored.ID != "" {
-			l.epoch = stored
-			return l.epoch
+			l.epoch, l.epochLoaded = stored, true
+			return l.epoch, nil
 		}
+		// A damaged record is replaced below.
+	case !errors.Is(err, keychain.ErrSecretNotFound):
+		return chatRuntimeEpoch{}, err
 	}
-	l.epoch = chatRuntimeEpoch{ID: newChatRuntimeEpochID()}
-	a.persistEpochLocked()
-	return l.epoch
+	l.epoch, l.epochLoaded = chatRuntimeEpoch{ID: newChatRuntimeEpochID()}, true
+	_ = a.persistEpochLocked()
+	return l.epoch, nil
 }
 
-func (a *App) persistEpochLocked() {
+// persistEpochLocked writes the in-memory epoch. A failed write keeps the
+// in-memory value and marks it unwritten, so the next use writes it again.
+func (a *App) persistEpochLocked() error {
 	raw, _ := json.Marshal(a.chatRuntime.epoch)
-	if err := a.Store.Set(config.Service, chatRuntimeEpochAccount, string(raw)); err != nil {
+	err := a.Store.Set(config.Service, chatRuntimeEpochAccount, string(raw))
+	a.chatRuntime.epochUnwritten = err != nil
+	if err != nil {
 		a.Logger.Printf("chat runtime epoch could not be persisted: %v", err)
 	}
+	return err
 }
 
-// revokeLocked moves the epoch and drops the lease. It runs at admission,
-// before the erasing handler, so a restart after the erasure cannot hand the
-// old epoch back.
+// revokeLocked moves the epoch and drops the lease after a change that is
+// already made: a purge that erased state, a chat login that committed. It
+// cannot be refused any more. A stored epoch that cannot be read is replaced
+// by a fresh one, which revokes every earlier epoch as a revocation should.
+// A failed write is repeated at the next use of the epoch; until one
+// succeeds, a Keeper restart reads the epoch of before.
 func (a *App) revokeLocked(reason string) {
 	l := &a.chatRuntime
-	current := a.currentEpochLocked()
-	l.epoch = chatRuntimeEpoch{ID: current.ID, Generation: current.Generation + 1, Reason: reason}
-	a.persistEpochLocked()
+	if current, err := a.currentEpochLocked(); err == nil {
+		l.epoch = chatRuntimeEpoch{ID: current.ID, Generation: current.Generation + 1, Reason: reason}
+	} else {
+		l.epoch, l.epochLoaded = chatRuntimeEpoch{ID: newChatRuntimeEpochID(), Reason: reason}, true
+	}
+	_ = a.persistEpochLocked()
 	l.clearLocked()
+}
+
+// revokeRecordedLocked moves the epoch for a revocation made at admission,
+// before its action runs (lv200). The new epoch is written first: when the
+// stored epoch cannot be read or the new one cannot be written, nothing
+// moves and the error refuses the action, so nothing is erased under an
+// epoch a restart would bring back.
+func (a *App) revokeRecordedLocked(reason string) error {
+	l := &a.chatRuntime
+	current, err := a.currentEpochLocked()
+	if err != nil {
+		return err
+	}
+	wasUnwritten := l.epochUnwritten
+	l.epoch = chatRuntimeEpoch{ID: current.ID, Generation: current.Generation + 1, Reason: reason}
+	if err := a.persistEpochLocked(); err != nil {
+		// Back to what it was, including that it may still have to be
+		// written: an epoch minted here whose own write failed, or a write
+		// just abandoned that the keyring may apply late over it.
+		l.epoch = current
+		l.epochUnwritten = wasUnwritten || errors.Is(err, keychain.ErrKeyringOutcomeUnknown)
+		return err
+	}
+	l.clearLocked()
+	return nil
+}
+
+// confirmEpochWritableLocked is the admission check of a revocation that is
+// applied only after its action erased something (lv200): the epoch record
+// is read and written back unchanged, so an action whose revocation could
+// not be recorded now is refused before it erases.
+//
+// What is written back is what the store holds now, not this process's copy:
+// another Keeper process on the same keyring (a standalone Native Messaging
+// host) may have recorded a revocation since this one loaded the epoch, and
+// writing the older copy would undo it. A newer stored epoch is adopted and
+// this process's lease under the old one ends.
+func (a *App) confirmEpochWritableLocked() error {
+	l := &a.chatRuntime
+	if _, err := a.currentEpochLocked(); err != nil {
+		return err
+	}
+	if l.epochUnwritten {
+		// The in-memory epoch is the newer one; writing it is the check.
+		return a.persistEpochLocked()
+	}
+	raw, err := a.Store.Get(config.Service, chatRuntimeEpochAccount)
+	switch {
+	case err == nil:
+		var stored chatRuntimeEpoch
+		if json.Unmarshal([]byte(raw), &stored) == nil && stored.ID != "" && stored != l.epoch {
+			l.epoch = stored
+			l.clearLocked()
+		}
+	case !errors.Is(err, keychain.ErrSecretNotFound):
+		return err
+	}
+	return a.persistEpochLocked()
+}
+
+// admitRevocationLocked runs the admission step of a revoking action and
+// refuses it with a storage failure when the epoch cannot be recorded.
+func (a *App) admitRevocationLocked(action, reason string) (proto.BaseResponse, bool) {
+	var err error
+	if dispatch.ChatRuntimeRevocationDeferred(action) {
+		err = a.confirmEpochWritableLocked()
+	} else {
+		err = a.revokeRecordedLocked(reason)
+	}
+	if err != nil {
+		return chatRuntimeEpochUnavailable(), false
+	}
+	return proto.BaseResponse{}, true
+}
+
+// chatRuntimeEpochUnavailable answers a call that needed the epoch record
+// while the keyring could not read or write it. Nothing was decided: the
+// caller keeps what it holds and tries again.
+func chatRuntimeEpochUnavailable() proto.BaseResponse {
+	return errs.CodeResponse(errs.ErrCodeStorageFailure, "chat runtime epoch storage failed")
 }
 
 // revokedReasonLocked is why the current epoch replaced the caller's. A
@@ -192,6 +307,9 @@ type ChatRuntimeClaim struct {
 	LeaseID    string
 	BusyHolder string
 	Revoked    string
+	// Unavailable: the stored epoch could not be read, so nothing was
+	// decided and nothing granted (lv200). The claim is tried again.
+	Unavailable bool
 }
 
 // ClaimChatRuntime grants, renews or rebinds the lease for holderID on
@@ -204,7 +322,10 @@ func (a *App) ClaimChatRuntime(holderID, session string, sessionRemaining time.D
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := a.Clock()
-	epoch := a.currentEpochLocked()
+	epoch, err := a.currentEpochLocked()
+	if err != nil {
+		return ChatRuntimeClaim{Unavailable: true}
+	}
 	if heldEpoch != "" && heldEpoch != epoch.token() {
 		return ChatRuntimeClaim{Revoked: a.revokedReasonLocked()}
 	}
@@ -355,7 +476,11 @@ func (a *App) chatRuntimeGate(caller chatRuntimeCaller) dispatch.Gate {
 			if caller.epoch == "" {
 				return leaseRequired(), false
 			}
-			if caller.epoch != a.currentEpochLocked().token() {
+			epoch, err := a.currentEpochLocked()
+			if err != nil {
+				return chatRuntimeEpochUnavailable(), false
+			}
+			if caller.epoch != epoch.token() {
 				return ChatRuntimeRevokedResponse(a.revokedReasonLocked()), false
 			}
 			if !live || caller.session == "" || l.session != caller.session {
@@ -364,8 +489,10 @@ func (a *App) chatRuntimeGate(caller chatRuntimeCaller) dispatch.Gate {
 			if refusal, ok := a.chatLoginAdmissionWaiting(caller); !ok {
 				return refusal, false
 			}
-			if revokes && !dispatch.ChatRuntimeRevocationDeferred(action) {
-				a.revokeLocked(revocation)
+			if revokes {
+				if refusal, ok := a.admitRevocationLocked(action, revocation); !ok {
+					return refusal, false
+				}
 			}
 			return proto.BaseResponse{}, true
 		}
@@ -374,8 +501,10 @@ func (a *App) chatRuntimeGate(caller chatRuntimeCaller) dispatch.Gate {
 		// action is App-only and was refused above. The rest is the kill
 		// harness build (nativeFramesDriveChat).
 		if revokes {
+			if refusal, ok := a.admitRevocationLocked(action, revocation); !ok {
+				return refusal, false
+			}
 			if !dispatch.ChatRuntimeRevocationDeferred(action) {
-				a.revokeLocked(revocation)
 				l.extensionAt = now
 			}
 			return proto.BaseResponse{}, true
