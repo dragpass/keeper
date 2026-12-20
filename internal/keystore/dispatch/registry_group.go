@@ -14,8 +14,11 @@ func groupActions() map[string]action {
 		proto.ActionDEKRewrapWithOldKeyToSelf: wrap(handlers.HandleDEKRewrapWithOldKeyToSelf).appOnlyAction(),
 
 		// Group DEK opaque handle
-		proto.ActionGroupSessionOpen:  wrap(handlers.HandleGroupSessionOpen).onMCP(),
-		proto.ActionGroupSessionClose: wrap(handlers.HandleGroupSessionClose).onMCP(),
+		proto.ActionGroupSessionOpen: wrap(handlers.HandleGroupSessionOpen).onMCP(),
+		// Drops an in-memory handle and reads no keyring item: a client
+		// closes its handles when the screen locks or its session ends,
+		// which must work, and must raise no prompt, on a locked keyring.
+		proto.ActionGroupSessionClose: wrap(handlers.HandleGroupSessionClose).onMCP().withoutKeyring(),
 
 		// Admin-path raw-free composite actions (Group DEK never crosses into JS).
 		// App-only: a Group DEK wrapped to a key the caller holds opens bound
