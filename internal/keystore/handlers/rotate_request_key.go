@@ -152,19 +152,24 @@ func HandleRotateRequestKeyPromote(d Deps, req proto.RotateRequestKeyPromoteRequ
 
 // HandleRotateRequestKeyAbort — rotation step 3 (cleanup).
 // Force-discard the pending slot. If both are absent → aborted=false (idempotent).
-// The items are deleted without being read first: a pending key that could
-// not be read is discarded all the same (lv205).
+// An item the store reports absent is skipped, as before; one that could not
+// be read is deleted all the same, since reading is not needed to discard
+// it (lv205).
 func HandleRotateRequestKeyAbort(d Deps, req proto.RotateRequestKeyAbortRequest) proto.BaseResponse {
 	d.Logger.Println("rotate request key abort processing...")
 
 	deletedAny := false
 	for _, pending := range []struct {
 		name   string
+		read   func(keychain.SecretStore) (string, error)
 		delete func(keychain.SecretStore) error
 	}{
-		{"priv", keychain.DeletePendingRequestSigningPrivateKey},
-		{"pub", keychain.DeletePendingRequestSigningPublicKey},
+		{"priv", keychain.GetPendingRequestSigningPrivateKey, keychain.DeletePendingRequestSigningPrivateKey},
+		{"pub", keychain.GetPendingRequestSigningPublicKey, keychain.DeletePendingRequestSigningPublicKey},
 	} {
+		if _, absent, err := readRequestKeyItem(d.Store, pending.read); err == nil && absent {
+			continue
+		}
 		err := pending.delete(d.Store)
 		if errors.Is(err, keychain.ErrSecretNotFound) {
 			continue
