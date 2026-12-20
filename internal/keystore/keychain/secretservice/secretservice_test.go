@@ -215,6 +215,55 @@ func TestNoPromptWhenTheCallerCannotWait(t *testing.T) {
 	}
 }
 
+// lv197: a caller with no time left still learns that the collection is
+// unlocked. The state is read before the caller's time is looked at, so a
+// frame the user did not cause runs on an unlocked keyring; checking the
+// time first would refuse every such frame forever.
+func TestEndedContextOnAnUnlockedCollectionIsAdmitted(t *testing.T) {
+	bus := newFakeBus()
+	c := New(bus, time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.EnsureUnlocked(ctx); err != nil {
+		t.Fatalf("EnsureUnlocked with no time left on an unlocked collection: %v, want nil", err)
+	}
+	if u, p := bus.count("Unlock"), bus.count("Prompt"); u+p != 0 {
+		t.Fatalf("unlocked collection: Unlock=%d Prompt=%d, want none", u, p)
+	}
+}
+
+// lv197: a caller with no time left joins no unlock already in progress and
+// leaves it as it is: the caller that raised the prompt keeps waiting on it.
+func TestEndedContextDoesNotJoinAnUnlockInProgress(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+	waiting := make(chan error, 1)
+	go func() { waiting <- ensureWithin(c, 5*time.Second) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for bus.count("Unlock") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the first caller never started an unlock")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	unlocks := bus.count("Unlock")
+
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.EnsureUnlocked(ended); !errors.Is(err, ErrLocked) {
+		t.Fatalf("EnsureUnlocked with no time left beside a prompt: %v, want ErrLocked", err)
+	}
+	if got := bus.count("Unlock"); got != unlocks {
+		t.Fatalf("Unlock calls = %d after the ended caller, want %d (no new prompt)", got, unlocks)
+	}
+	select {
+	case err := <-waiting:
+		t.Fatalf("the waiting caller's unlock ended (%v) because another caller had no time", err)
+	default:
+	}
+}
+
 // Step 3: a Completed signal for another prompt does not end the wait.
 func TestForeignPromptSignalDoesNotEndTheWait(t *testing.T) {
 	bus := newFakeBus()

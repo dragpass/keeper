@@ -19,6 +19,12 @@ func TestBackgroundFrame(t *testing.T) {
 		`{"action":"device_account_status","payload":{"background":true}}`:  false,
 		`{"action":"device_account_status","background":true`:               false,
 		`not json`: false,
+		// As encoding/json reads every envelope field: the key matches
+		// without regard to case and the last duplicate wins, as for action
+		// and deadline_unix_ms. Either way the worst case is a kept prompt.
+		`{"action":"device_account_status","BACKGROUND":true}`:                    true,
+		`{"action":"device_account_status","background": true }`:                  true,
+		`{"action":"device_account_status","background":true,"background":false}`: false,
 	} {
 		if got := BackgroundFrame([]byte(frame)); got != want {
 			t.Errorf("BackgroundFrame(%s) = %v, want %v", frame, got, want)

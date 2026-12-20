@@ -94,6 +94,11 @@ func (a *App) admitKeyring(ctx context.Context, callerDeadline time.Time, wait t
 	}
 	waitCtx, cancel := context.WithTimeout(parent, wait)
 	defer cancel()
+	if wait <= 0 {
+		// No wait must be an ended ctx whatever the parent's own timer
+		// did: it is what keeps the Unlocker from raising a prompt.
+		cancel()
+	}
 	if unlocker.EnsureUnlocked(waitCtx) == nil {
 		return proto.BaseResponse{}, true
 	}

@@ -240,11 +240,26 @@ func TestBackgroundFrameOnALockedKeyringRaisesNoPrompt(t *testing.T) {
 	}
 }
 
-// A background frame on an unlocked keyring runs as any other frame.
+// A background frame on an unlocked keyring runs as any other frame: on a
+// store without an unlock step (macOS, Windows) and on one whose keyring
+// reports unlocked (Linux), which is asked with an ended ctx.
 func TestBackgroundFrameRunsOnAnUnlockedKeyring(t *testing.T) {
-	app := NewApp(Deps{Store: testdouble.NewMemorySecretStore(), Logger: testdouble.NewMemoryLogger()})
-	resp := app.HandleRequest([]byte(`{"action":"device_account_status","request_id":"b","background":true}`))
-	if !resp.Success || resp.RequestID != "b" {
-		t.Fatalf("background frame on an unlocked keyring: %+v, want its answer", resp)
+	const marked = `{"action":"device_account_status","request_id":"b","background":true}`
+	unlocked := newUnlockingStore() // not armed: every EnsureUnlocked finds it unlocked
+	for name, store := range map[string]keychain.SecretStore{
+		"no unlock step":   testdouble.NewMemorySecretStore(),
+		"unlocked keyring": unlocked,
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := NewApp(Deps{Store: store, Logger: testdouble.NewMemoryLogger()})
+			resp := app.HandleRequest([]byte(marked))
+			if !resp.Success || resp.RequestID != "b" {
+				t.Fatalf("background frame on an unlocked keyring: %+v, want its answer", resp)
+			}
+		})
+	}
+	if unlocked.unlocks.Load() != 1 || unlocked.lastWait() > 0 {
+		t.Fatalf("the unlocked keyring was asked %d time(s) with %s left, want once with no time left",
+			unlocked.unlocks.Load(), unlocked.lastWait())
 	}
 }
