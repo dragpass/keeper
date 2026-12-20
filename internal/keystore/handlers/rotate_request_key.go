@@ -41,8 +41,12 @@ func HandleRotateRequestKeyPrepare(d Deps, req proto.RotateRequestKeyPrepareRequ
 		return errs.Response(err)
 	}
 	// 1) OLD priv.
-	oldPrivB64, err := keychain.GetRequestSigningPrivateKey(d.Store)
-	if err != nil || oldPrivB64 == "" {
+	oldPrivB64, absent, err := readRequestKeyItem(d.Store, keychain.GetRequestSigningPrivateKey)
+	if err != nil {
+		d.Logger.Printf("rotate prepare: request key unreadable: %v", err)
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "request signing key is unreadable")
+	}
+	if absent {
 		d.Logger.Println("rotate prepare: no active request key — enroll first")
 		return errs.CodeResponse(errs.ErrCodeNotFound, "no active request signing key. enroll first")
 	}
@@ -53,7 +57,13 @@ func HandleRotateRequestKeyPrepare(d Deps, req proto.RotateRequestKeyPrepareRequ
 	}
 	defer secure.Zeroize(oldPriv)
 
-	oldPubB64, _ := keychain.GetRequestSigningPublicKey(d.Store)
+	// The answer names the old key by this fingerprint; without it nothing
+	// is staged.
+	oldPubB64, absent, err := readRequestKeyItem(d.Store, keychain.GetRequestSigningPublicKey)
+	if err != nil || absent {
+		d.Logger.Println("rotate prepare: request public key unavailable")
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "request signing public key is unavailable")
+	}
 
 	// 2) generate NEW keypair + save into pending slot.
 	newPub, newPriv, err := ed25519.GenerateKey(d.Random())
