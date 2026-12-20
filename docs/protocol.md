@@ -45,7 +45,9 @@ changes one thing: on Linux, when the login keyring is locked, Keeper does
 not wait for an unlock for the frame, so it raises no unlock prompt and joins
 none already shown, and answers `keyring_locked` without running the action
 as soon as it has read the collection's state (a read bounded by the 5 s
-Secret Service call deadline; see "Keyring unlock on Linux"). A marked frame
+Secret Service call deadline; see "Keyring unlock on Linux"). The actions
+that touch no keyring item (`ping`, `group_session_close`) are the
+exception: they run on a locked keyring, marked or not. A marked frame
 whose own deadline has passed gets the caller-gone refusal like any other,
 and one that meets a Secret Service that cannot be asked runs like any
 other. With the keyring unlocked, and on

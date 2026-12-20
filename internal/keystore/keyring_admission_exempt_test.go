@@ -122,8 +122,10 @@ func TestGroupSessionCloseRunsOnALockedKeyringWithoutAnUnlockWait(t *testing.T) 
 			marked := append([]byte(`{"background":true,`), frame[1:]...)
 			return a.HandleRequest(marked)
 		},
-		"app session": func(a *App, frame []byte) proto.BaseResponse {
-			return a.HandleAppRequest(context.Background(), "session", "", frame)
+		// The entry the App's /v1/group-dek/close route takes: a fenced
+		// request that is not chat work.
+		"app route": func(a *App, frame []byte) proto.BaseResponse {
+			return a.HandleAppFencedRequest(context.Background(), "session", "", "generation", false, frame)
 		},
 	}
 	for name, send := range entries {
