@@ -106,6 +106,61 @@ func TestPingIsAnsweredOnALockedKeyringWithoutAnUnlockWait(t *testing.T) {
 	}
 }
 
+// group_session_close drops a Group DEK handle that lives only in memory. It
+// reads no keyring item, so it is answered on a locked keyring without the
+// unlock wait (lv197 round B2): the Extension closes its handles when the
+// screen locks and when its session ends, which is when the keyring may be
+// locked as well. Waiting, the close raised the system prompt with no user
+// action and was then refused, and the handle stayed open until its TTL.
+func TestGroupSessionCloseRunsOnALockedKeyringWithoutAnUnlockWait(t *testing.T) {
+	entries := map[string]func(a *App, frame []byte) proto.BaseResponse{
+		"native messaging": func(a *App, frame []byte) proto.BaseResponse { return a.HandleRequest(frame) },
+		"proxied frame": func(a *App, frame []byte) proto.BaseResponse {
+			return a.HandleProxiedRequest(context.Background(), frame)
+		},
+		"background frame": func(a *App, frame []byte) proto.BaseResponse {
+			marked := append([]byte(`{"background":true,`), frame[1:]...)
+			return a.HandleRequest(marked)
+		},
+		"app session": func(a *App, frame []byte) proto.BaseResponse {
+			return a.HandleAppRequest(context.Background(), "session", "", frame)
+		},
+	}
+	for name, send := range entries {
+		t.Run(name, func(t *testing.T) {
+			store := &stayLockedStore{}
+			app := NewApp(Deps{Store: store, Logger: testdouble.NewMemoryLogger()})
+			handle, _, err := app.GroupSessions.Open(make([]byte, 32))
+			if err != nil {
+				t.Fatalf("open a group session: %v", err)
+			}
+			frame := []byte(fmt.Sprintf(
+				`{"action":"group_session_close","request_id":"c","payload":{"group_handle":%s}}`,
+				strconv.Quote(handle)))
+
+			answered := make(chan proto.BaseResponse, 1)
+			go func() { answered <- send(app, frame) }()
+			select {
+			case resp := <-answered:
+				if !resp.Success || resp.RequestID != "c" {
+					t.Fatalf("group_session_close on a locked keyring: %+v, want success", resp)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("group_session_close waited for the keyring to be unlocked")
+			}
+			if n := app.GroupSessions.Size(); n != 0 {
+				t.Errorf("%d group session(s) still open after the close", n)
+			}
+			if n := store.unlocks.Load(); n != 0 {
+				t.Errorf("the close asked for the keyring to be unlocked %d time(s), want none", n)
+			}
+			if n := store.items.Load(); n != 0 {
+				t.Errorf("the close made %d keyring item call(s), want none", n)
+			}
+		})
+	}
+}
+
 // The exemption holds only where the gate before the handler reads no
 // keyring item either. A chat write and chat work are admitted through the
 // chat login state and the chat runtime epoch, which are keyring items: a
@@ -170,8 +225,9 @@ func TestOnlyDeclaredActionsSkipTheKeyringUnlock(t *testing.T) {
 	if dispatch.SkipsKeyringUnlock("no_such_action") || dispatch.SkipsKeyringUnlock("") {
 		t.Fatal("an unregistered action skips the keyring unlock")
 	}
-	if got := dispatch.KeyringUnlockExemptActions(); !slices.Equal(got, []string{proto.ActionPing}) {
-		t.Fatalf("actions that skip the keyring unlock = %v, want only ping", got)
+	want := []string{proto.ActionGroupSessionClose, proto.ActionPing}
+	if got := dispatch.KeyringUnlockExemptActions(); !slices.Equal(got, want) {
+		t.Fatalf("actions that skip the keyring unlock = %v, want %v", got, want)
 	}
 }
 
