@@ -281,6 +281,10 @@ type chatRuntimeCaller struct {
 	// deadline is the Native Messaging frame's caller deadline on a.Clock
 	// (proto.CallerDeadline, lv193); zero when the frame carries none.
 	deadline time.Time
+	// background is set for a Native Messaging frame whose sender says no
+	// user action caused it (proto.BackgroundFrame, lv197): Keeper raises
+	// no keyring unlock prompt for it.
+	background bool
 }
 
 func leaseRequired() proto.BaseResponse {

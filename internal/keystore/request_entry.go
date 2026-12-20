@@ -41,7 +41,7 @@ func (a *App) HandleProxiedRequest(ctx context.Context, msg []byte) proto.BaseRe
 // deadline (lv193) is read when the frame arrives, before it waits for
 // requestMu, so its time queued counts against it.
 func (a *App) nativeCaller(ctx context.Context, msg []byte) chatRuntimeCaller {
-	caller := chatRuntimeCaller{ctx: ctx}
+	caller := chatRuntimeCaller{ctx: ctx, background: proto.BackgroundFrame(msg)}
 	if deadline, ok := proto.CallerDeadline(msg, a.Clock()); ok {
 		caller.deadline = deadline
 	}
@@ -138,7 +138,11 @@ func (a *App) handleAs(caller chatRuntimeCaller, msg []byte) proto.BaseResponse 
 	// and the chat runtime epoch, which are keyring items: they wait for
 	// the unlock whatever the action is.
 	if caller.chatWrite || caller.chatWork || !skipsKeyringUnlock(msg) {
-		if refusal, ok := a.ensureKeyringUnlocked(caller.ctx, caller.deadline); !ok {
+		unlock := a.ensureKeyringUnlocked
+		if caller.background {
+			unlock = a.requireKeyringUnlocked
+		}
+		if refusal, ok := unlock(caller.ctx, caller.deadline); !ok {
 			return a.refuseBeforeLock(msg, refusal)
 		}
 	}
