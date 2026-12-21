@@ -26,7 +26,12 @@ func replaceStateFile(source, target string) error {
 	if err != nil {
 		return err
 	}
-	return windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+	// The bare Windows error does not say which call refused (lv206): a send
+	// once failed with nothing but "Access is denied.".
+	if err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
+		return fmt.Errorf("replace chat state file: %w", err)
+	}
+	return nil
 }
 
 func windowsLongPath(path string) (string, error) {

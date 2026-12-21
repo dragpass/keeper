@@ -31,7 +31,7 @@ func acquireFileLock(path string, timeout time.Duration) (func(), error) {
 		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 			return false, nil
 		}
-		return false, err
+		return false, fmt.Errorf("lock chat state: %w", err)
 	})
 	if err != nil {
 		_ = file.Close()
