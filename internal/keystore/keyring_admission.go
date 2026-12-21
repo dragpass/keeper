@@ -45,12 +45,21 @@ func skipsKeyringUnlock(msg []byte) bool {
 	return json.Unmarshal(msg, &frame) == nil && dispatch.SkipsKeyringUnlock(frame.Action)
 }
 
-// isDeviceSignout reports whether msg is a device_signout frame.
+// isDeviceSignout reports whether msg is a device_signout frame that the
+// dispatcher would hand to the sign-out handler: the envelope parses as the
+// dispatcher parses it and the payload, when there is one, decodes as the
+// handler's request. A frame that an unlocked keyring would answer
+// validation_error is not a sign-out here either.
 func isDeviceSignout(msg []byte) bool {
-	var frame struct {
-		Action string `json:"action"`
+	var base proto.BaseRequest
+	if json.Unmarshal(msg, &base) != nil || base.Action != proto.ActionDeviceSignout {
+		return false
 	}
-	return json.Unmarshal(msg, &frame) == nil && frame.Action == proto.ActionDeviceSignout
+	if len(base.Payload) == 0 {
+		return true
+	}
+	var request proto.DeviceSignoutRequest
+	return json.Unmarshal(base.Payload, &request) == nil
 }
 
 // closeGroupSessionsOfRefusedSignout runs for a device_signout that the
@@ -59,8 +68,10 @@ func isDeviceSignout(msg []byte) bool {
 // group session handles, which are in memory and each keep a raw Group DEK
 // until their TTL, close anyway. Under requestMu, as every handler runs, so
 // it cannot close a handle in the middle of another action; the unlock wait
-// has ended by now, so nothing waits for a prompt under the lock. No keyring
-// item is touched, and the sign-out itself stays refused.
+// has ended by now, so nothing waits for a prompt under the lock. The
+// refusal is therefore answered only once the action that holds requestMu
+// has finished, as an admitted request would be. No keyring item is
+// touched, and the sign-out itself stays refused.
 func (a *App) closeGroupSessionsOfRefusedSignout(msg []byte) {
 	if !isDeviceSignout(msg) {
 		return
