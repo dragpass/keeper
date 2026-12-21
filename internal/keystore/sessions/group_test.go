@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -271,5 +272,35 @@ func TestGroupSessionLabelStaysWithTheHandle(t *testing.T) {
 		if err := store.UseLabeled(handle, func(_ []byte, label Label) error { got = label.OrgID; return nil }); err != nil || got != want {
 			t.Fatalf("label = %q err=%v, want %q", got, err, want)
 		}
+	}
+}
+
+// lv207: a device sign-out drops what else is kept per handle, so it needs
+// the ids of the handles it closed.
+func TestCloseAllHandles_ReturnsEveryClosedIDAndLeavesNoneOpen(t *testing.T) {
+	store := NewGroupSessionStore(GroupSessionTTL)
+	first, _, err := store.Open(bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := store.Open(bytes.Repeat([]byte{2}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	closed := store.CloseAllHandles()
+	if len(closed) != 2 || !slices.Contains(closed, first) || !slices.Contains(closed, second) {
+		t.Fatalf("closed = %d handle(s), want the two that were open", len(closed))
+	}
+	for _, handle := range []string{first, second} {
+		if err := store.Use(handle, func([]byte) error { return nil }); err == nil {
+			t.Fatal("a handle survived CloseAllHandles")
+		}
+	}
+	if again := store.CloseAllHandles(); len(again) != 0 {
+		t.Fatalf("a second call closed %d handle(s)", len(again))
+	}
+	if n := store.CloseAll(); n != 0 {
+		t.Fatalf("CloseAll after it = %d", n)
 	}
 }

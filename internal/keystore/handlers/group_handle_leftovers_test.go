@@ -22,6 +22,9 @@ func TestDeviceSignout_FailedKeyringWriteStillClosesTheHandles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := deps.MessageChallenges.Put("pending", messageDisplayContext{groupHandle: handle}, deps.Now()); err != nil {
+		t.Fatal(err)
+	}
 	deps.Store = failingDeleteStore{store}
 
 	resp := HandleDeviceSignout(deps, proto.DeviceSignoutRequest{})
@@ -31,29 +34,8 @@ func TestDeviceSignout_FailedKeyringWriteStillClosesTheHandles(t *testing.T) {
 	if err := deps.GroupSessions.Use(handle, func([]byte) error { return nil }); err == nil {
 		t.Fatal("a group session handle survived a sign-out whose keyring write failed")
 	}
-}
-
-func TestGroupSessionClosePurgesPendingRewrapChallenge(t *testing.T) {
-	deps, _, _ := newTestDeps(t)
-	deps.GroupRewrapChallenges = NewGroupRewrapChallengeStore()
-	now := deps.Now()
-	handle := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	other := "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
-	if err := deps.GroupRewrapChallenges.Put("closed", groupRewrapContext{groupHandle: handle}, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := deps.GroupRewrapChallenges.Put("kept", groupRewrapContext{groupHandle: other}, now); err != nil {
-		t.Fatal(err)
-	}
-
-	if resp := HandleGroupSessionClose(deps, proto.GroupSessionCloseRequest{GroupHandle: handle}); !resp.Success {
-		t.Fatalf("close handle: %s", resp.Error)
-	}
-	if _, ok := deps.GroupRewrapChallenges.Peek("closed", now); ok {
-		t.Fatal("a closed Group handle retained a rewrap challenge")
-	}
-	if _, ok := deps.GroupRewrapChallenges.Peek("kept", now); !ok {
-		t.Fatal("the close purged the rewrap challenge of another handle")
+	if n := deps.MessageChallenges.Len(); n != 0 {
+		t.Fatalf("%d challenge(s) of a closed handle survived a sign-out whose keyring write failed", n)
 	}
 }
 
@@ -62,7 +44,6 @@ func TestDeviceSignout_PurgesTheChallengesOfEveryClosedHandle(t *testing.T) {
 	deps.GroupDisplayChallenges = NewGroupDisplayChallengeStore()
 	deps.ChangeBaselineChallenges = NewGroupDisplayChallengeStore()
 	deps.ChangeCompareChallenges = NewGroupDisplayChallengeStore()
-	deps.GroupRewrapChallenges = NewGroupRewrapChallengeStore()
 	now := deps.Now()
 	first, _, err := deps.GroupSessions.Open(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
@@ -82,7 +63,6 @@ func TestDeviceSignout_PurgesTheChallengesOfEveryClosedHandle(t *testing.T) {
 	put(deps.GroupDisplayChallenges.Put("display", groupDisplayContext{groupHandle: second}, now))
 	put(deps.ChangeBaselineChallenges.Put("baseline", groupDisplayContext{groupHandle: first}, now))
 	put(deps.ChangeCompareChallenges.Put("compare", groupDisplayContext{groupHandle: second}, now))
-	put(deps.GroupRewrapChallenges.Put("rewrap", groupRewrapContext{groupHandle: first}, now))
 
 	if resp := HandleDeviceSignout(deps, proto.DeviceSignoutRequest{}); !resp.Success {
 		t.Fatal(resp.Error)
@@ -92,7 +72,6 @@ func TestDeviceSignout_PurgesTheChallengesOfEveryClosedHandle(t *testing.T) {
 		"display":  deps.GroupDisplayChallenges.Len(),
 		"baseline": deps.ChangeBaselineChallenges.Len(),
 		"compare":  deps.ChangeCompareChallenges.Len(),
-		"rewrap":   deps.GroupRewrapChallenges.Len(),
 	}
 	for store, n := range left {
 		if n != 0 {
