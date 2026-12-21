@@ -112,14 +112,7 @@ func HandleDeviceAccountStatus(d Deps, _ proto.DeviceAccountStatusRequest) proto
 // that then fails on the keyring must not leave them open. The pending
 // challenges bound to them go with them.
 func HandleDeviceSignout(d Deps, _ proto.DeviceSignoutRequest) proto.BaseResponse {
-	closed := 0
-	if d.GroupSessions != nil {
-		handles := d.GroupSessions.CloseAllHandles()
-		for _, handle := range handles {
-			purgeHandleChallenges(d, handle)
-		}
-		closed = len(handles)
-	}
+	closed := CloseAllGroupSessions(d)
 	removed, binding, err := keychain.SignOutDevice(d.Store)
 	if err != nil {
 		d.Logger.Printf("device signout error: %s (closed %d group session(s))", deviceIdentityErrorClass(err), closed)
@@ -129,6 +122,22 @@ func HandleDeviceSignout(d Deps, _ proto.DeviceSignoutRequest) proto.BaseRespons
 	return proto.BaseResponse{Success: true, Data: proto.DeviceSignoutResponseData{
 		DeviceMasterRemoved: removed, ClosedGroupSessions: closed, Generation: binding.Generation,
 	}}
+}
+
+// CloseAllGroupSessions closes every group session handle this process
+// holds, drops the pending challenges bound to them, and returns how many
+// handles there were. It touches no keyring item. A device sign-out runs it
+// first, and the request entry runs it for a sign-out it refuses for the
+// keyring before the handler (lv207).
+func CloseAllGroupSessions(d Deps) int {
+	if d.GroupSessions == nil {
+		return 0
+	}
+	handles := d.GroupSessions.CloseAllHandles()
+	for _, handle := range handles {
+		purgeHandleChallenges(d, handle)
+	}
+	return len(handles)
 }
 
 // HandleAccountBindingSignout is the Keeper half of "log out of all devices"

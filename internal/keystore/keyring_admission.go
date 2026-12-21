@@ -7,6 +7,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/dispatch"
 	"github.com/dragpass/keeper/internal/keystore/errs"
+	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -42,6 +43,43 @@ func skipsKeyringUnlock(msg []byte) bool {
 		Action string `json:"action"`
 	}
 	return json.Unmarshal(msg, &frame) == nil && dispatch.SkipsKeyringUnlock(frame.Action)
+}
+
+// isDeviceSignout reports whether msg is a device_signout frame that the
+// dispatcher would hand to the sign-out handler: the envelope parses as the
+// dispatcher parses it and the payload, when there is one, decodes as the
+// handler's request. A frame that an unlocked keyring would answer
+// validation_error is not a sign-out here either.
+func isDeviceSignout(msg []byte) bool {
+	var base proto.BaseRequest
+	if json.Unmarshal(msg, &base) != nil || base.Action != proto.ActionDeviceSignout {
+		return false
+	}
+	if len(base.Payload) == 0 {
+		return true
+	}
+	var request proto.DeviceSignoutRequest
+	return json.Unmarshal(base.Payload, &request) == nil
+}
+
+// closeGroupSessionsOfRefusedSignout runs for a device_signout that the
+// keyring admission refused, before the refusal is answered (lv207 Q1). The
+// handler will not run, but the request names the person's intent: the
+// group session handles, which are in memory and each keep a raw Group DEK
+// until their TTL, close anyway. Under requestMu, as every handler runs, so
+// it cannot close a handle in the middle of another action; the unlock wait
+// has ended by now, so nothing waits for a prompt under the lock. The
+// refusal is therefore answered only once the action that holds requestMu
+// has finished, as an admitted request would be. No keyring item is
+// touched, and the sign-out itself stays refused.
+func (a *App) closeGroupSessionsOfRefusedSignout(msg []byte) {
+	if !isDeviceSignout(msg) {
+		return
+	}
+	a.requestMu.Lock()
+	defer a.requestMu.Unlock()
+	closed := handlers.CloseAllGroupSessions(a.HandlersDeps())
+	a.Logger.Printf("device signout refused before the request lock: closed %d group session(s)", closed)
 }
 
 // unlockWait is how long a request may wait for the keyring to be unlocked:
