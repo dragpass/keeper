@@ -106,15 +106,24 @@ func HandleDeviceAccountStatus(d Deps, _ proto.DeviceAccountStatusRequest) proto
 // group session handles close. The account key, device key, request key, MLS
 // leaf and pins stay, so the next password sign-in on the App restores the
 // device without a recovery key (design Q3).
+//
+// The handles close first, whatever the keyring write does (lv207): they
+// are in memory, each keeps a raw Group DEK until its TTL, and a sign-out
+// that then fails on the keyring must not leave them open. The pending
+// challenges bound to them go with them.
 func HandleDeviceSignout(d Deps, _ proto.DeviceSignoutRequest) proto.BaseResponse {
-	removed, binding, err := keychain.SignOutDevice(d.Store)
-	if err != nil {
-		d.Logger.Printf("device signout error: %s", deviceIdentityErrorClass(err))
-		return deviceIdentityErrorResponse(err)
-	}
 	closed := 0
 	if d.GroupSessions != nil {
-		closed = d.GroupSessions.CloseAll()
+		handles := d.GroupSessions.CloseAllHandles()
+		for _, handle := range handles {
+			purgeHandleChallenges(d, handle)
+		}
+		closed = len(handles)
+	}
+	removed, binding, err := keychain.SignOutDevice(d.Store)
+	if err != nil {
+		d.Logger.Printf("device signout error: %s (closed %d group session(s))", deviceIdentityErrorClass(err), closed)
+		return deviceIdentityErrorResponse(err)
 	}
 	d.Logger.Printf("device signout: device master removed=%t, closed %d group session(s)", removed, closed)
 	return proto.BaseResponse{Success: true, Data: proto.DeviceSignoutResponseData{

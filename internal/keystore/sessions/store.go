@@ -192,14 +192,22 @@ func (s *Store) Close(handleID string) {
 }
 
 // CloseAll destroys and deletes every handle and returns how many there
-// were. A device sign-out uses it: no handle opened before it may outlive it.
+// were.
 func (s *Store) CloseAll() int {
+	return len(s.CloseAllHandles())
+}
+
+// CloseAllHandles destroys and deletes every handle and returns their ids,
+// so the caller can drop what else it keeps per handle. A device sign-out
+// uses it: no handle opened before it may outlive it.
+func (s *Store) CloseAllHandles() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	closed := len(s.entries)
+	closed := make([]string, 0, len(s.entries))
 	for id, entry := range s.entries {
 		entry.secret.Destroy()
 		delete(s.entries, id)
+		closed = append(closed, id)
 	}
 	return closed
 }

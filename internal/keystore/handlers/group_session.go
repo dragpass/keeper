@@ -77,13 +77,22 @@ func HandleGroupSessionClose(d Deps, req proto.GroupSessionCloseRequest) proto.B
 	}
 
 	d.GroupSessions.Close(req.GroupHandle)
-	// Any pending secure-message reveal was authorized against this handle. The
-	// key that would open those messages is gone, so the permission to open them
-	// goes with it rather than waiting out its 30-second deadline.
-	d.MessageChallenges.PurgeHandle(req.GroupHandle)
-	d.GroupDisplayChallenges.PurgeHandle(req.GroupHandle)
-	d.ChangeBaselineChallenges.PurgeHandle(req.GroupHandle)
-	d.ChangeCompareChallenges.PurgeHandle(req.GroupHandle)
+	purgeHandleChallenges(d, req.GroupHandle)
 	d.Logger.Println("group session close successful")
 	return proto.BaseResponse{Success: true, Data: proto.GroupSessionCloseResponseData{}}
+}
+
+// purgeHandleChallenges drops every pending challenge that was authorized
+// against a handle that is now closed: a secure-message reveal, a Group
+// display (an audit display included), a change baseline or comparison.
+// The key they were given for is gone, so the permission goes with it
+// instead of waiting out its deadline. Every store that binds a challenge
+// to a group handle is listed here (lv207). The rewrap store is not one of
+// them: no rewrap context is built with a handle, and a rewrap from a
+// handle checks at execution that the handle is still open.
+func purgeHandleChallenges(d Deps, handle string) {
+	d.MessageChallenges.PurgeHandle(handle)
+	d.GroupDisplayChallenges.PurgeHandle(handle)
+	d.ChangeBaselineChallenges.PurgeHandle(handle)
+	d.ChangeCompareChallenges.PurgeHandle(handle)
 }
