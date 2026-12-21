@@ -143,6 +143,7 @@ func (a *App) handleAs(caller chatRuntimeCaller, msg []byte) proto.BaseResponse 
 			unlock = a.requireKeyringUnlocked
 		}
 		if refusal, ok := unlock(caller.ctx, caller.deadline); !ok {
+			a.closeGroupSessionsOfRefusedSignout(msg)
 			return a.refuseBeforeLock(msg, refusal)
 		}
 	}
