@@ -3536,6 +3536,14 @@ the owner that exited are gone with it, as after any owner restart. A host
 that never sends a frame does not notice that its owner left, so the
 address stays free until some host does.
 
+**Ending a host.** A Chrome-launched host ends when its Native Messaging
+input closes. It also ends on SIGTERM: the frame being handled finishes and
+its answer is written, a handler still running for the App finishes and no
+other starts, the protected memory is purged and the process exits with
+status 0. A proxy host has no process state of its own and exits at once.
+An interrupt purges and exits without waiting. The per-user service
+(`--app-service`) ends through its signal context.
+
 **Requests whose caller left.** The owner runs requests one at a time, so a
 request can wait behind another (for example one whose keyring read waits on
 an unanswered unlock prompt). An App request or a proxied Native Messaging

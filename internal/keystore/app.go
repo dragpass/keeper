@@ -153,6 +153,15 @@ type App struct {
 //	    Store: testdouble.NewMemorySecretStore(),
 //	    Clock: func() time.Time { return fakeNow },
 //	})
+//
+// StopAdmittingRequests waits for the handler that is running, if any, and
+// lets no other start: it takes the request lock and keeps it. A host that
+// was told to end calls it before it exits (lv210), so no request is cut in
+// the middle of its work. Nothing can be handled after it returns.
+func (a *App) StopAdmittingRequests() {
+	a.requestMu.Lock()
+}
+
 func NewApp(deps Deps) *App {
 	app := &App{
 		Store:                     deps.Store,
