@@ -205,6 +205,78 @@ func TestProxyWhoseOwnerIsGoneServesItsOwnStdioWhenTheNewHolderCannotBeProven(t 
 	}
 }
 
+// A holder that is there but does not answer in time is not "gone" and not
+// "unproven": it may be the proven owner, busy or slow to start. Serving
+// alone then would split the state for the rest of this host's life, so the
+// host stays a proxy, fails that frame, and looks again at the next one.
+func TestProxyStaysAProxyWhenTheHolderDoesNotAnswerInTime(t *testing.T) {
+	f := newTakeoverFixture(t)
+	f.loop.reacquireWait = 300 * time.Millisecond
+	_ = f.owner.Close()
+	var silent net.Listener
+	f.loop.beforeReacquire = func() {
+		if silent != nil {
+			return
+		}
+		listener, err := net.Listen("tcp4", f.address)
+		if err != nil {
+			t.Errorf("the silent holder could not take the address: %v", err)
+			return
+		}
+		// Connections are accepted by the kernel and never answered.
+		silent = listener
+	}
+	f.start()
+
+	if resp := f.ask(t, `{"action":"ping","request_id":"undecided"}`); resp.Success {
+		t.Fatalf("frame with a holder that does not answer: %+v, want the failure", resp)
+	}
+	if f.becameOwner.Load() != 0 {
+		t.Fatal("the proxy stopped being a proxy although the holder only did not answer in time")
+	}
+
+	// The holder turns out to be a real owner: the next frame reaches it.
+	_ = silent.Close()
+	listener, err := net.Listen("tcp4", f.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.serve(t, listener)
+	resp := f.ask(t, `{"action":"ping","request_id":"later"}`)
+	if !resp.Success || resp.RequestID != "later" || resp.Data == "served in place" {
+		t.Fatalf("frame after the owner answers again: %+v, want it answered by that owner", resp)
+	}
+	if f.becameOwner.Load() != 0 {
+		t.Fatal("the proxy became an owner although another host holds the address")
+	}
+}
+
+// A frame served in place keeps the bound a forwarded frame has: one that
+// spent its whole proxy wait queued, or whose caller deadline passed, is not
+// run.
+func TestFrameServedInPlaceKeepsTheProxyWaitBound(t *testing.T) {
+	served := 0
+	now := time.Unix(1_800_000_000, 0)
+	loop := &nativeProxyLoop{
+		proxy: &NativeProxy{now: func() time.Time { return now }},
+		serve: func([]byte) proto.BaseResponse {
+			served++
+			return proto.BaseResponse{Success: true}
+		},
+	}
+	frame := []byte(`{"action":"ping","request_id":"q"}`)
+
+	if resp := loop.answer(queuedFrame{message: frame, read: now}); !resp.Success || served != 1 {
+		t.Fatalf("a fresh frame: %+v, served %d", resp, served)
+	}
+	if resp := loop.answer(queuedFrame{message: frame, read: now.Add(-nativeProxyWait(frame))}); resp.Success || served != 1 {
+		t.Fatalf("a frame that spent its wait queued: %+v, served %d; want it refused and not run", resp, served)
+	}
+	if resp := loop.answer(queuedFrame{message: frame, read: now, deadline: now}); resp.Success || served != 1 {
+		t.Fatalf("a frame whose caller deadline passed: %+v, served %d; want it refused and not run", resp, served)
+	}
+}
+
 // A proxy that was given no way to become an owner behaves as before: the
 // frame fails and nothing else changes.
 func TestProxyWithoutATakeoverAnswersTheFailureAsBefore(t *testing.T) {

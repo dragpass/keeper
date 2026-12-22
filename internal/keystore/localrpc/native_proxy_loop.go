@@ -121,19 +121,23 @@ func (l *nativeProxyLoop) run() {
 }
 
 // answer serves a frame in place once this host has stopped being a proxy,
-// and forwards it otherwise. A forward that could not reach the owner at all
-// was never sent, so the owner choice is run again and the same frame is
-// then served in place or forwarded to the owner that holds the address now.
+// and forwards it otherwise. A forward that the owner's address refused was
+// never sent, so the owner choice is run again and the same frame is then
+// served in place or forwarded to the owner that holds the address now. A
+// choice that could not be made fails that frame only.
 func (l *nativeProxyLoop) answer(frame queuedFrame) proto.BaseResponse {
 	if l.serve != nil {
-		return l.serve(frame.message)
+		return l.serveInPlace(frame)
 	}
 	response, err := l.forward(frame)
 	if errors.Is(err, errOwnerUnreachable) && l.becomeOwner != nil {
-		if l.takeOver() {
-			return l.serve(frame.message)
+		switch l.takeOver() {
+		case takeOverServes:
+			return l.serveInPlace(frame)
+		case takeOverProxies:
+			response, err = l.forward(frame)
+		case takeOverUndecided:
 		}
-		response, err = l.forward(frame)
 	}
 	if err != nil {
 		return NativeProxyFailureResponse(frame.message, err)
@@ -141,10 +145,32 @@ func (l *nativeProxyLoop) answer(frame queuedFrame) proto.BaseResponse {
 	return response
 }
 
-// takeOver runs the owner choice and reports whether this host now serves
-// its frames in place. False means another proven owner holds the address
-// and the proxy is addressed to it.
-func (l *nativeProxyLoop) takeOver() bool {
+// serveInPlace runs a frame in this process with the bound a forwarded
+// frame has: one that spent its whole proxy wait queued, or whose caller
+// deadline passed, is not run.
+func (l *nativeProxyLoop) serveInPlace(frame queuedFrame) proto.BaseResponse {
+	if err := l.spent(frame); err != nil {
+		return NativeProxyFailureResponse(frame.message, err)
+	}
+	return l.serve(frame.message)
+}
+
+type takeOverResult int
+
+const (
+	// takeOverServes: this host serves its frames in place from now on.
+	takeOverServes takeOverResult = iota
+	// takeOverProxies: another proven owner holds the address and the proxy
+	// is addressed to it.
+	takeOverProxies
+	// takeOverUndecided: the address is held and its holder did not answer
+	// in time. Nothing changed.
+	takeOverUndecided
+)
+
+// takeOver runs the owner choice for a proxy whose owner's address refused
+// the connection.
+func (l *nativeProxyLoop) takeOver() takeOverResult {
 	if l.beforeReacquire != nil {
 		l.beforeReacquire()
 	}
@@ -152,9 +178,13 @@ func (l *nativeProxyLoop) takeOver() bool {
 	if wait <= 0 {
 		wait = nativeOwnerWait
 	}
-	role, listener := l.proxy.reacquire(wait)
+	role, listener, decided := l.proxy.reacquire(wait)
+	if !decided {
+		log.Printf("The local Keeper owner is gone and the host that holds its address did not answer in time; this host stays a proxy")
+		return takeOverUndecided
+	}
 	if role == RoleProxy {
-		return false
+		return takeOverProxies
 	}
 	if role == RoleOwner {
 		log.Printf("The local Keeper owner is gone; this host took its address")
@@ -162,7 +192,7 @@ func (l *nativeProxyLoop) takeOver() bool {
 		log.Printf("The local Keeper owner is gone and its address is held by an owner that could not be proven; this host serves alone")
 	}
 	l.serve = l.becomeOwner(listener)
-	return true
+	return takeOverServes
 }
 
 // forward sends a frame unless it already spent its whole proxy wait queued.
@@ -171,12 +201,21 @@ func (l *nativeProxyLoop) takeOver() bool {
 // A frame whose caller deadline passed is not sent either; the deadline
 // never lengthens the proxy wait.
 func (l *nativeProxyLoop) forward(frame queuedFrame) (proto.BaseResponse, error) {
-	now := l.proxy.now()
-	if now.Sub(frame.read) >= nativeProxyWait(frame.message) {
-		return proto.BaseResponse{}, errProxyWaitSpent
-	}
-	if !frame.deadline.IsZero() && !now.Before(frame.deadline) {
-		return proto.BaseResponse{}, errCallerDeadlinePassed
+	if err := l.spent(frame); err != nil {
+		return proto.BaseResponse{}, err
 	}
 	return l.proxy.Forward(frame.message)
+}
+
+// spent reports why a frame is not run any more: its proxy wait or its
+// caller deadline passed while it queued.
+func (l *nativeProxyLoop) spent(frame queuedFrame) error {
+	now := l.proxy.now()
+	if now.Sub(frame.read) >= nativeProxyWait(frame.message) {
+		return errProxyWaitSpent
+	}
+	if !frame.deadline.IsZero() && !now.Before(frame.deadline) {
+		return errCallerDeadlinePassed
+	}
+	return nil
 }
