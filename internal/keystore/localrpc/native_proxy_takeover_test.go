@@ -1,0 +1,219 @@
+package localrpc
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/dragpass/keeper/internal/keystore/localsecret"
+	"github.com/dragpass/keeper/internal/keystore/proto"
+)
+
+// lv210: a Chrome-launched host that started while another host held the
+// local address is a proxy for its whole life. When that owner exits, the
+// address is free and nothing serves the App until some later host starts.
+// A proxy that finds its owner gone runs the owner choice again: it takes
+// the address and serves in place, or proves and uses whoever holds it now.
+
+// takeoverFixture is a proxy loop whose owner the test can stop.
+type takeoverFixture struct {
+	secret  localsecret.Secret
+	address string
+	owner   *http.Server
+	in      *io.PipeWriter
+	out     *io.PipeReader
+	loop    *nativeProxyLoop
+	done    chan struct{}
+
+	becameOwner atomic.Int32
+	gotListener atomic.Bool
+	served      atomic.Int32
+}
+
+func newTakeoverFixture(t *testing.T) *takeoverFixture {
+	t.Helper()
+	f := &takeoverFixture{secret: testSecret(t), done: make(chan struct{})}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.address = listener.Addr().String()
+	f.owner = f.serve(t, listener)
+
+	_, _, proxy, err := acquireNativeOwnerAt(f.address, f.secret.NativeProxyKey(), time.Second)
+	if err != nil || proxy == nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	inReader, inWriter := io.Pipe()
+	outReader, outWriter := io.Pipe()
+	f.in, f.out = inWriter, outReader
+	f.loop = &nativeProxyLoop{proxy: proxy, in: inReader, out: outWriter, reacquireWait: time.Second}
+	f.loop.becomeOwner = func(listener net.Listener) func([]byte) proto.BaseResponse {
+		f.becameOwner.Add(1)
+		if listener != nil {
+			f.gotListener.Store(true)
+			t.Cleanup(func() { _ = listener.Close() })
+		}
+		return func(message []byte) proto.BaseResponse {
+			f.served.Add(1)
+			var frame proto.BaseRequest
+			_ = json.Unmarshal(message, &frame)
+			return proto.BaseResponse{Success: true, RequestID: frame.RequestID, Data: "served in place"}
+		}
+	}
+	t.Cleanup(func() {
+		_ = inWriter.Close()
+		_ = outReader.Close()
+	})
+	return f
+}
+
+// serve runs a real owner on listener and returns its HTTP server.
+func (f *takeoverFixture) serve(t *testing.T, listener net.Listener) *http.Server {
+	t.Helper()
+	server := newTestServerWithSecret(t, f.secret)
+	server.now = time.Now
+	server.host = listener.Addr().String()
+	owner := &http.Server{Handler: server.Handler()}
+	go func() { _ = owner.Serve(listener) }()
+	t.Cleanup(func() { _ = owner.Close() })
+	return owner
+}
+
+func (f *takeoverFixture) start() {
+	go func() {
+		defer close(f.done)
+		f.loop.run()
+	}()
+}
+
+func (f *takeoverFixture) ask(t *testing.T, frame string) proto.BaseResponse {
+	t.Helper()
+	go func() {
+		var length [4]byte
+		binary.LittleEndian.PutUint32(length[:], uint32(len(frame)))
+		_, _ = f.in.Write(append(length[:], frame...))
+	}()
+	answers := make(chan proto.BaseResponse, 1)
+	go func() {
+		var length uint32
+		if binary.Read(f.out, binary.LittleEndian, &length) != nil {
+			return
+		}
+		body := make([]byte, length)
+		if _, err := io.ReadFull(f.out, body); err != nil {
+			return
+		}
+		var response proto.BaseResponse
+		if json.Unmarshal(body, &response) == nil {
+			answers <- response
+		}
+	}()
+	select {
+	case response := <-answers:
+		return response
+	case <-time.After(20 * time.Second):
+		t.Fatal("the proxy loop wrote no answer")
+		return proto.BaseResponse{}
+	}
+}
+
+func TestProxyWhoseOwnerIsGoneTakesTheAddressAndServesInPlace(t *testing.T) {
+	f := newTakeoverFixture(t)
+	f.start()
+	if resp := f.ask(t, `{"action":"ping","request_id":"before"}`); !resp.Success {
+		t.Fatalf("ping through the owner: %+v", resp)
+	}
+	if f.becameOwner.Load() != 0 {
+		t.Fatal("the proxy became an owner while its owner answered")
+	}
+
+	_ = f.owner.Close()
+
+	// The frame that finds the owner gone was never sent to it, so it is
+	// served in place, not failed.
+	resp := f.ask(t, `{"action":"ping","request_id":"gone"}`)
+	if !resp.Success || resp.RequestID != "gone" || resp.Data != "served in place" {
+		t.Fatalf("frame that found the owner gone: %+v, want it served in place", resp)
+	}
+	if f.becameOwner.Load() != 1 || !f.gotListener.Load() {
+		t.Fatalf("became owner %d time(s), listener %v; want once, with the address", f.becameOwner.Load(), f.gotListener.Load())
+	}
+
+	// Every later frame is served in place too, without another choice.
+	if resp := f.ask(t, `{"action":"ping","request_id":"after"}`); resp.Data != "served in place" {
+		t.Fatalf("later frame: %+v", resp)
+	}
+	if f.becameOwner.Load() != 1 || f.served.Load() != 2 {
+		t.Fatalf("became owner %d time(s), served %d frame(s); want 1 and 2", f.becameOwner.Load(), f.served.Load())
+	}
+}
+
+func TestProxyWhoseOwnerIsGoneUsesTheHostThatTookTheAddressFirst(t *testing.T) {
+	f := newTakeoverFixture(t)
+	_ = f.owner.Close()
+	// Another host wins the address before this proxy looks.
+	f.loop.beforeReacquire = func() {
+		listener, err := net.Listen("tcp4", f.address)
+		if err != nil {
+			t.Errorf("the second owner could not take the address: %v", err)
+			return
+		}
+		f.serve(t, listener)
+	}
+	f.start()
+
+	resp := f.ask(t, `{"action":"ping","request_id":"raced"}`)
+	if !resp.Success || resp.RequestID != "raced" || resp.Data == "served in place" {
+		t.Fatalf("frame after another host took the address: %+v, want it answered by that owner", resp)
+	}
+	if f.becameOwner.Load() != 0 {
+		t.Fatal("the proxy became an owner although another host holds the address")
+	}
+}
+
+func TestProxyWhoseOwnerIsGoneServesItsOwnStdioWhenTheNewHolderCannotBeProven(t *testing.T) {
+	f := newTakeoverFixture(t)
+	_ = f.owner.Close()
+	// Something that cannot prove the local secret holds the address now.
+	f.loop.beforeReacquire = func() {
+		listener, err := net.Listen("tcp4", f.address)
+		if err != nil {
+			t.Errorf("the squatter could not take the address: %v", err)
+			return
+		}
+		squatter := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		})}
+		go func() { _ = squatter.Serve(listener) }()
+		t.Cleanup(func() { _ = squatter.Close() })
+	}
+	f.start()
+
+	resp := f.ask(t, `{"action":"ping","request_id":"alone"}`)
+	if !resp.Success || resp.Data != "served in place" {
+		t.Fatalf("frame with an unproven holder: %+v, want it served in place", resp)
+	}
+	if f.becameOwner.Load() != 1 || f.gotListener.Load() {
+		t.Fatalf("became owner %d time(s), listener %v; want once, without the address", f.becameOwner.Load(), f.gotListener.Load())
+	}
+}
+
+// A proxy that was given no way to become an owner behaves as before: the
+// frame fails and nothing else changes.
+func TestProxyWithoutATakeoverAnswersTheFailureAsBefore(t *testing.T) {
+	f := newTakeoverFixture(t)
+	f.loop.becomeOwner = nil
+	_ = f.owner.Close()
+	f.start()
+
+	if resp := f.ask(t, `{"action":"ping","request_id":"plain"}`); resp.Success {
+		t.Fatalf("frame with the owner gone and no takeover: %+v, want the failure", resp)
+	}
+}

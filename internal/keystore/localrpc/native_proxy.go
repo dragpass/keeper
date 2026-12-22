@@ -52,6 +52,11 @@ const (
 
 var errOwnerUnproven = errors.New("local listener did not prove the Keeper local secret")
 
+// errOwnerUnreachable: no connection to the owner's address could be made,
+// so the request was never sent. A proxy that sees it runs the owner choice
+// again (lv210): the owner it proved at start is gone.
+var errOwnerUnreachable = errors.New("local Keeper owner could not be reached; the request was not sent")
+
 // ErrOwnerOutcomeUnknown — the owner received the request and no valid
 // answer came back: it may have run it.
 var ErrOwnerOutcomeUnknown = errors.New("local Keeper owner may have run the request; no answer came back")
@@ -228,6 +233,9 @@ func (p *NativeProxy) forwardOnce(message []byte) (proto.BaseResponse, error) {
 	}
 	response, err := nativeProxyClient(wait).Do(request)
 	if err != nil {
+		if !written && isDialFailure(err) {
+			return proto.BaseResponse{}, errOwnerUnreachable
+		}
 		return proto.BaseResponse{}, afterWrite("local Keeper owner did not complete the request")
 	}
 	defer response.Body.Close()
@@ -253,6 +261,28 @@ func (p *NativeProxy) forwardOnce(message []byte) (proto.BaseResponse, error) {
 		return proto.BaseResponse{}, afterWrite("local Keeper owner returned malformed response data")
 	}
 	return result, nil
+}
+
+// isDialFailure reports whether err is a connection that could not be made
+// at all, on any platform: the address has no listener.
+func isDialFailure(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// reacquire runs the owner choice again for a proxy whose owner is gone
+// (lv210), with the rule of a starting host: take the address when it is
+// free, else prove whoever holds it and proxy to that owner, else serve
+// alone. On RoleProxy the proxy is already addressed to the new owner.
+func (p *NativeProxy) reacquire(wait time.Duration) (NativeRole, net.Listener) {
+	role, listener, next, err := acquireNativeOwnerAt(p.address, p.key, wait)
+	if err != nil {
+		return RoleStandalone, nil
+	}
+	if role == RoleProxy && next != nil {
+		p.instance = next.instance
+	}
+	return role, listener
 }
 
 // sealedLimit bounds a sealed envelope: base64 growth plus JSON framing.

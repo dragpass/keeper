@@ -3503,6 +3503,22 @@ request must carry an allowed `Origin`, `Host` equal to the listener address,
 `cross-site`. Browsers enforce those; a local process can forge them, so they
 are not the authentication.
 
+**When the owner exits.** A Chrome-launched owner lives as long as the one
+Native Messaging connection it serves, and its address is free once it
+exits. A host that started while that owner held the address is a proxy. A
+proxy whose forward cannot connect to the address at all (the frame was not
+sent) runs the owner choice of a starting host again: it takes the address
+when it is free and from then on serves the App and its own Native Messaging
+connection in place, with the process state it did not create at start; or
+it proves the host that holds the address now and proxies to it; or, when
+the holder cannot prove the local secret, it serves its own connection alone
+and sends that holder nothing. The frame that found the owner gone is then
+served or forwarded like any other. The host keeps reading the same input
+through the change. Group session handles, recovery sessions and every other
+process-local state of the owner that exited are gone with it, as after any
+owner restart. A host that never sends a frame does not notice that its
+owner left, so the address stays free until some host does.
+
 **Requests whose caller left.** The owner runs requests one at a time, so a
 request can wait behind another (for example one whose keyring read waits on
 an unanswered unlock prompt). An App request or a proxied Native Messaging

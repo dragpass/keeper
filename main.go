@@ -172,13 +172,49 @@ func main() {
 			}
 		}
 		if role == localrpc.RoleProxy {
-			runNativeProxyMessageLoop(proxy)
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("Critical Panic Recovered: %v", r)
+				}
+			}()
+			// A proxy whose owner is gone runs the owner choice again
+			// (lv210). When that makes this host the owner, or leaves it
+			// alone, it gets the process App it skipped at start and serves
+			// the rest of its Native Messaging connection in place.
+			runNativeProxyMessageLoop(proxy, func(taken net.Listener) func([]byte) keystore.BaseResponse {
+				app := startProcessApp(ctx, taken, secret, address)
+				return func(message []byte) keystore.BaseResponse {
+					resp := app.HandleRequest(message)
+					secure.Zeroize(message)
+					return resp
+				}
+			})
 			return
 		}
 		if role == localrpc.RoleStandalone {
 			log.Printf("Keeper local address is held by an owner that could not be proven; running standalone")
 		}
 	}
+	app := startProcessApp(ctx, listener, secret, address)
+	defer func() {
+		if r := recover(); r != nil {
+			app.Logger.Printf("Critical Panic Recovered: %v", r)
+		}
+	}()
+	if *appService {
+		<-ctx.Done()
+		return
+	}
+
+	runMessageLoop(app)
+	stop()
+}
+
+// startProcessApp prepares the one App of this process and, when this host
+// holds the local address, serves the App RPC on listener. A host that
+// starts as the owner, the per-user service, a standalone host (listener
+// nil) and a proxy that took over (lv210) all come through here.
+func startProcessApp(ctx context.Context, listener net.Listener, secret localsecret.Secret, address string) *keystore.App {
 	if err := proc.DisableCoreDumps(); err != nil {
 		log.Printf("Warning: Failed to disable core dumps: %v", err)
 	}
@@ -206,11 +242,6 @@ func main() {
 
 	logger.Println("DragPass Keeper started")
 	logMLSLibrary(app)
-	defer func() {
-		if r := recover(); r != nil {
-			logger.Printf("Critical Panic Recovered: %v", r)
-		}
-	}()
 	if listener != nil {
 		service, err := localrpc.New(app, localrpc.AppOrigins(os.Getenv), secret)
 		if err != nil {
@@ -223,13 +254,7 @@ func main() {
 		}()
 		logger.Printf("Keeper App RPC listening on %s", address)
 	}
-	if *appService {
-		<-ctx.Done()
-		return
-	}
-
-	runMessageLoop(app)
-	stop()
+	return app
 }
 
 // localRPCEnabled keeps an e2e Keeper (mock keyring) off the shared loopback
@@ -239,8 +264,8 @@ func localRPCEnabled(getenv func(string) string) bool {
 	return !e2eModeEnabled(getenv) || getenv(localsecret.DirEnvVar) != ""
 }
 
-func runNativeProxyMessageLoop(proxy *localrpc.NativeProxy) {
-	localrpc.ServeNativeProxy(proxy, os.Stdin, os.Stdout)
+func runNativeProxyMessageLoop(proxy *localrpc.NativeProxy, becomeOwner func(net.Listener) func([]byte) keystore.BaseResponse) {
+	localrpc.ServeNativeProxy(proxy, os.Stdin, os.Stdout, becomeOwner)
 }
 
 func runMessageLoop(app *keystore.App) {

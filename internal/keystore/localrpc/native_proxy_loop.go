@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/dispatch"
@@ -36,6 +37,20 @@ type nativeProxyLoop struct {
 	out   io.Writer
 	// afterRead runs after a frame was read and stamped. Nil outside tests.
 	afterRead func()
+
+	// becomeOwner is how this host stops being a proxy (lv210). It is
+	// called once, when the owner is gone and the owner choice made this
+	// host the owner (listener is the address it now holds) or left it alone
+	// (listener nil: the address is held by something that cannot be
+	// proven). It prepares what an owner needs and answers the function
+	// that serves a frame in place. Nil keeps the host a proxy for life.
+	becomeOwner func(listener net.Listener) func(message []byte) proto.BaseResponse
+	// serve is set once this host serves its frames in place.
+	serve func(message []byte) proto.BaseResponse
+	// reacquireWait bounds the owner choice; zero means nativeOwnerWait.
+	reacquireWait time.Duration
+	// beforeReacquire runs before the owner choice. Nil outside tests.
+	beforeReacquire func()
 }
 
 // queuedFrame is a frame, or the read error that ended the input, with the
@@ -50,9 +65,12 @@ type queuedFrame struct {
 }
 
 // ServeNativeProxy runs the proxy loop until the client closes its input or
-// an answer cannot be written.
-func ServeNativeProxy(proxy *NativeProxy, in io.Reader, out io.Writer) {
-	(&nativeProxyLoop{proxy: proxy, in: in, out: out}).run()
+// an answer cannot be written. becomeOwner (see nativeProxyLoop) lets the
+// host take over when its owner is gone; the loop keeps reading the same
+// input, so no frame is lost in the change.
+func ServeNativeProxy(proxy *NativeProxy, in io.Reader, out io.Writer,
+	becomeOwner func(listener net.Listener) func(message []byte) proto.BaseResponse) {
+	(&nativeProxyLoop{proxy: proxy, in: in, out: out, becomeOwner: becomeOwner}).run()
 }
 
 func (l *nativeProxyLoop) run() {
@@ -94,15 +112,57 @@ func (l *nativeProxyLoop) run() {
 			log.Printf("Native Messaging proxy could not read a request: %v", frame.err)
 			return
 		}
-		response, err := l.forward(frame)
-		if err != nil {
-			response = NativeProxyFailureResponse(frame.message, err)
-		}
+		response := l.answer(frame)
 		if err := msgr.SendResponse(response); err != nil {
 			log.Printf("Native Messaging proxy could not write a response: %v", err)
 			return
 		}
 	}
+}
+
+// answer serves a frame in place once this host has stopped being a proxy,
+// and forwards it otherwise. A forward that could not reach the owner at all
+// was never sent, so the owner choice is run again and the same frame is
+// then served in place or forwarded to the owner that holds the address now.
+func (l *nativeProxyLoop) answer(frame queuedFrame) proto.BaseResponse {
+	if l.serve != nil {
+		return l.serve(frame.message)
+	}
+	response, err := l.forward(frame)
+	if errors.Is(err, errOwnerUnreachable) && l.becomeOwner != nil {
+		if l.takeOver() {
+			return l.serve(frame.message)
+		}
+		response, err = l.forward(frame)
+	}
+	if err != nil {
+		return NativeProxyFailureResponse(frame.message, err)
+	}
+	return response
+}
+
+// takeOver runs the owner choice and reports whether this host now serves
+// its frames in place. False means another proven owner holds the address
+// and the proxy is addressed to it.
+func (l *nativeProxyLoop) takeOver() bool {
+	if l.beforeReacquire != nil {
+		l.beforeReacquire()
+	}
+	wait := l.reacquireWait
+	if wait <= 0 {
+		wait = nativeOwnerWait
+	}
+	role, listener := l.proxy.reacquire(wait)
+	if role == RoleProxy {
+		return false
+	}
+	if role == RoleOwner {
+		log.Printf("The local Keeper owner is gone; this host took its address")
+	} else {
+		log.Printf("The local Keeper owner is gone and its address is held by an owner that could not be proven; this host serves alone")
+	}
+	l.serve = l.becomeOwner(listener)
+	return true
 }
 
 // forward sends a frame unless it already spent its whole proxy wait queued.
