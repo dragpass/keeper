@@ -3304,6 +3304,7 @@ message. Codes are stable enums; messages are not.
 |`crypto_failure`|AES-GCM unwrap, RSA-OAEP, or signature verification failed.|Hard fail — payload was tampered or wrong key. No retry.|
 |`storage_failure`|OS Keychain access denied / file permission. On Linux also a keyring call that found the login collection locked inside Keeper's locks (see "Keyring unlock on Linux").|Surface to user as a permission prompt.|
 |`keyring_locked`|Linux: the login keyring stayed locked for the request's whole unlock wait, or the unlock was cancelled, or the frame was marked `background: true` and found it locked (see "Keyring unlock on Linux" and "Background frames"). The action did not run and nothing was read or written.|For a user's own action, ask the user to unlock the keyring and try again. For a background frame, show nothing and try again later. Not a fault of Keeper or its items.|
+|`owner_unavailable`|(0.0.62 bundle) Answered only by a proxying host: the owner it proxied to is gone (its address refused the connection) and the owner choice could not be made in time, so the frame was sent to no owner and nothing ran. See "When the owner exits". A Keeper before this code answers the same failure as `Keeper owner request failed` without a code.|Wait and try again: a later frame finds an owner or makes this host one. Do not go on as if Keeper had refused the action.|
 |`unsupported`|Unknown `action` name, or protocol version mismatch.|Prompt user to upgrade Keeper.|
 |`internal_error`|Unexpected error not covered by the above.|Bug — capture for diagnostics.|
 |`archive_split_authority_required`|`archive_split_prepare` / `archive_key_split`: no valid prepared challenge and server-signed split decision for this exact request and current archive key, or the org's archive key is still the device-wide fallback slot. Nothing was read, written or returned.|Prepare again and request a fresh split decision; an org on the device-wide slot rotates its archive key first. Existing quorum recovery is unaffected.|
@@ -3518,8 +3519,9 @@ listens there, and the frame was not sent) runs the owner choice again:
   own connection alone and sends that holder nothing, for the rest of its
   life;
 - the holder does not answer within 5 s: nothing changes. That frame is
-  answered with the plain `Keeper owner request failed`, the host stays a
-  proxy, and it looks again at its next frame. Unlike a starting host it
+  answered `owner_unavailable` under its request id (the error text stays
+  `Keeper owner request failed`), the host stays a proxy, and it looks
+  again at its next frame. Unlike a starting host it
   does not run alone here: the holder may be the proven owner, busy or
   still starting, and a second process with state of its own beside it
   would not go away.
@@ -4114,7 +4116,7 @@ sealed with AAD `"dragpass-keeper-native-proxy-response-v2\n" + instance + "\n"
 the answer did not open), the host answers a
 `credential_http_request` or `credential_exec_request` with
 `credential_outcome_unknown` under the request's `request_id`: the owner may
-have run it. Any other failure is the plain `Keeper owner request failed`. The proxy and the owner keep a request open 10 s, except the two
+have run it. A frame for which no owner could be reached is answered `owner_unavailable` under its `request_id` (see "When the owner exits"). Any other failure is the plain `Keeper owner request failed`. The proxy and the owner keep a request open 10 s, except the two
 credential sinks: 35 s for `credential_http_request` and 65 s for
 `credential_exec_request`, their own timeout plus a margin. A
 listener that cannot prove the secret (another account's

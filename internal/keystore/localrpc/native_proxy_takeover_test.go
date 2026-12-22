@@ -289,3 +289,50 @@ func TestProxyWithoutATakeoverAnswersTheFailureAsBefore(t *testing.T) {
 		t.Fatalf("frame with the owner gone and no takeover: %+v, want the failure", resp)
 	}
 }
+
+// lv210 O4: the failure of a frame that no Keeper owner could be reached for
+// carries its own code and the frame's request id, so a client can wait for
+// an owner instead of going on as if Keeper had refused. Every other proxy
+// failure keeps the plain answer.
+func TestProxyFailureForAnUnreachableOwnerCarriesItsCode(t *testing.T) {
+	frame := []byte(`{"action":"device_account_status","request_id":"r-1"}`)
+
+	got := NativeProxyFailureResponse(frame, errOwnerUnreachable)
+	if got.Success || got.ErrorCode != "owner_unavailable" || got.RequestID != "r-1" {
+		t.Fatalf("unreachable owner: %+v, want owner_unavailable under the request id", got)
+	}
+	if got.Error != "Keeper owner request failed" {
+		t.Fatalf("unreachable owner: error text %q changed", got.Error)
+	}
+
+	for name, err := range map[string]error{
+		"proxy wait spent":       errProxyWaitSpent,
+		"caller deadline passed": errCallerDeadlinePassed,
+		"an unknown outcome":     ErrOwnerOutcomeUnknown,
+	} {
+		if got := NativeProxyFailureResponse(frame, err); got.ErrorCode == "owner_unavailable" {
+			t.Errorf("%s was answered owner_unavailable", name)
+		}
+	}
+}
+
+// Through the loop: the holder does not answer, the host stays a proxy and
+// the frame is answered with the code.
+func TestProxyAnswersTheCodeWhenTheOwnerChoiceCouldNotBeMade(t *testing.T) {
+	f := newTakeoverFixture(t)
+	f.loop.reacquireWait = 300 * time.Millisecond
+	_ = f.owner.Close()
+	f.loop.beforeReacquire = func() {
+		listener, err := net.Listen("tcp4", f.address)
+		if err != nil {
+			return
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+	}
+	f.start()
+
+	resp := f.ask(t, `{"action":"ping","request_id":"coded"}`)
+	if resp.Success || resp.ErrorCode != "owner_unavailable" || resp.RequestID != "coded" {
+		t.Fatalf("frame with no owner reachable: %+v, want owner_unavailable", resp)
+	}
+}

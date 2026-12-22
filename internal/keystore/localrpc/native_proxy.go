@@ -352,7 +352,8 @@ func nativeProxyWait(message []byte) time.Duration {
 // treat it as a failure it can retry.
 func NativeProxyFailureResponse(message []byte, err error) proto.BaseResponse {
 	failed := proto.BaseResponse{Success: false, Error: "Keeper owner request failed"}
-	if !errors.Is(err, ErrOwnerOutcomeUnknown) {
+	unreachable := errors.Is(err, errOwnerUnreachable)
+	if !unreachable && !errors.Is(err, ErrOwnerOutcomeUnknown) {
 		return failed
 	}
 	var envelope struct {
@@ -360,6 +361,14 @@ func NativeProxyFailureResponse(message []byte, err error) proto.BaseResponse {
 		RequestID string `json:"request_id"`
 	}
 	if json.Unmarshal(message, &envelope) != nil {
+		return failed
+	}
+	if unreachable {
+		// No owner was reached and the frame was sent to none (lv210): its
+		// own code lets a client wait for an owner instead of going on as
+		// if Keeper had refused.
+		failed.RequestID = envelope.RequestID
+		failed.ErrorCode = string(errs.ErrCodeOwnerUnavailable)
 		return failed
 	}
 	switch envelope.Action {
