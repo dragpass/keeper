@@ -3,6 +3,8 @@
 package localrpc
 
 import (
+	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -15,16 +17,28 @@ import (
 // no listener and a service manager or a person could not stop a host
 // without SIGKILL.
 
+// waitForExit reports whether the host's process ended within the wait. It
+// looks at the process without reaping it: the harness cleanup of
+// startNativeHost is the one caller of cmd.Wait, and a second Wait beside it
+// can leave a failing test hanging.
 func waitForExit(t *testing.T, h *nativeHost, within time.Duration) bool {
 	t.Helper()
-	exited := make(chan struct{})
-	go func() { _ = h.cmd.Wait(); close(exited) }()
-	select {
-	case <-exited:
-		return true
-	case <-time.After(within):
-		return false
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		if hostHasExited(h) {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
+	return hostHasExited(h)
+}
+
+// hostHasExited is true once the process is gone or is a zombie waiting to
+// be reaped (its state letter in ps is Z).
+func hostHasExited(h *nativeHost) bool {
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(h.cmd.Process.Pid)).Output()
+	state := strings.TrimSpace(string(out))
+	return err != nil || state == "" || strings.HasPrefix(state, "Z")
 }
 
 func TestOwnerNativeHostEndsOnSIGTERM(t *testing.T) {

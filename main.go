@@ -189,8 +189,6 @@ func main() {
 			runNativeProxyMessageLoop(proxy, func(taken net.Listener) func([]byte) keystore.BaseResponse {
 				app := startProcessApp(ctx, taken, secret, address)
 				return func(message []byte) keystore.BaseResponse {
-					hostBusy.Lock()
-					defer hostBusy.Unlock()
 					resp := app.HandleRequest(message)
 					secure.Zeroize(message)
 					return resp
@@ -218,7 +216,8 @@ func main() {
 }
 
 // hostBusy is held by the Native Messaging loop from a frame's handling to
-// its answer being written, and processApp is the App of this process once
+// its answer being written (by the proxy loop too, for a frame it serves in
+// place after a takeover), and processApp is the App of this process once
 // it has one (a proxy has none until it takes over). endHostOnSIGTERM reads
 // both.
 var (
@@ -305,8 +304,10 @@ func localRPCEnabled(getenv func(string) string) bool {
 	return !e2eModeEnabled(getenv) || getenv(localsecret.DirEnvVar) != ""
 }
 
+// The loop holds hostBusy from the handling of a frame it serves in place
+// until that frame's answer is written, as runMessageLoop does.
 func runNativeProxyMessageLoop(proxy *localrpc.NativeProxy, becomeOwner func(net.Listener) func([]byte) keystore.BaseResponse) {
-	localrpc.ServeNativeProxy(proxy, os.Stdin, os.Stdout, becomeOwner)
+	localrpc.ServeNativeProxy(proxy, os.Stdin, os.Stdout, becomeOwner, &hostBusy)
 }
 
 func runMessageLoop(app *keystore.App) {

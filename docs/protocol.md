@@ -3539,12 +3539,27 @@ that never sends a frame does not notice that its owner left, so the
 address stays free until some host does.
 
 **Ending a host.** A Chrome-launched host ends when its Native Messaging
-input closes. It also ends on SIGTERM: the frame being handled finishes and
-its answer is written, a handler still running for the App finishes and no
-other starts, the protected memory is purged and the process exits with
-status 0. A proxy host has no process state of its own and exits at once.
-An interrupt purges and exits without waiting. The per-user service
-(`--app-service`) ends through its signal context.
+input closes. It also ends on SIGTERM: the frame it is handling finishes and
+its answer is written (for a host that serves its own frames: an owner, a
+standalone host, a proxy that took over), a handler still running for the
+App finishes and no other starts, the protected memory is purged and the
+process exits with status 0. A proxy host has no process state of its own
+and exits at once; a frame it was forwarding gets no answer from it, and
+the owner may still run that frame. An interrupt purges and exits without
+waiting. The per-user service (`--app-service`) ends through its signal
+context. Three things follow from the order of these steps:
+
+- An owner stops listening as soon as the signal arrives, before the
+  handler it is running has finished. A proxy whose next frame is refused
+  then takes the address, so for that moment two hosts hold process state.
+  Before this, an owner that got SIGTERM went on with no listener for as
+  long as its connection lasted.
+- An App request whose handler was running when the signal arrived
+  completes its work, but the host exits before the answer is sent. A
+  proxied credential request in that state is answered
+  `credential_outcome_unknown` by its proxy.
+- A host whose answer cannot be written because nothing reads its output
+  does not end on SIGTERM; nothing bounds that wait.
 
 **Requests whose caller left.** The owner runs requests one at a time, so a
 request can wait behind another (for example one whose keyring read waits on
