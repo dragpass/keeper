@@ -95,12 +95,9 @@ func TestSecondNativeHostTakesTheAddressWhenTheFirstOneExits(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatalf("the first host did not exit when its input closed\n%s", first.stderr.String())
 	}
-	if addressAnswersHealth(address) {
-		t.Fatal("the address still answers after its owner exited")
-	}
 
-	// The second host's next frame finds the owner gone, takes the address
-	// and answers the frame itself.
+	// The second host's next frame is answered by the second host itself: it
+	// finds the owner gone on this forward, or its timer already did (O6).
 	if resp := askHost(t, second, `{"action":"ping","request_id":"b2"}`); !resp.Success || resp.RequestID != "b2" {
 		t.Fatalf("second host ping after the first exited: %+v\n%s", resp, second.stderr.String())
 	}
@@ -118,5 +115,46 @@ func TestSecondNativeHostTakesTheAddressWhenTheFirstOneExits(t *testing.T) {
 	}
 	if strings.Contains(third.stderr.String(), "DragPass Keeper started") {
 		t.Fatalf("the third host did not proxy to the second\n%s", third.stderr.String())
+	}
+}
+
+// lv210 O6: the same two hosts, and the second sends nothing after the first
+// exits. The VM round of 2026-12-22 measured 28 s and 36 s without a listener
+// in that state, ended only by the next frame of some host.
+func TestSecondNativeHostTakesTheAddressWithoutAFrameWhenTheFirstOneExits(t *testing.T) {
+	dir := t.TempDir()
+	address := freeLoopbackAddress(t)
+
+	first := startNativeHost(t, dir, address)
+	if resp := askHost(t, first, `{"action":"ping","request_id":"a1"}`); !resp.Success {
+		t.Fatalf("first host ping: %+v\n%s", resp, first.stderr.String())
+	}
+	second := startNativeHost(t, dir, address)
+	if resp := askHost(t, second, `{"action":"ping","request_id":"b1"}`); !resp.Success {
+		t.Fatalf("second host ping through the first: %+v\n%s", resp, second.stderr.String())
+	}
+
+	_ = first.stdin.Close()
+	exited := make(chan struct{})
+	go func() { _ = first.cmd.Wait(); close(exited) }()
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the first host did not exit when its input closed\n%s", first.stderr.String())
+	}
+
+	// No frame is sent to the second host.
+	deadline := time.Now().Add(15 * time.Second)
+	for !addressAnswersHealth(address) {
+		if time.Now().After(deadline) {
+			t.Fatalf("nothing serves the address 15 s after its owner exited, although a host still runs\n%s", second.stderr.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !strings.Contains(second.stderr.String(), "The local Keeper owner is gone; this host took its address") {
+		t.Fatalf("the second host did not log the takeover\n%s", second.stderr.String())
+	}
+	if resp := askHost(t, second, `{"action":"ping","request_id":"b2"}`); !resp.Success || resp.RequestID != "b2" {
+		t.Fatalf("second host ping after it took the address: %+v\n%s", resp, second.stderr.String())
 	}
 }

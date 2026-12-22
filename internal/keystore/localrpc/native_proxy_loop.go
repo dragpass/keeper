@@ -19,6 +19,17 @@ import (
 // to dispatch.MaxMessageSize each, so the bound stays small.
 const nativeProxyReadAhead = 4
 
+// nativeOwnerProbeInterval is how often a proxy with nothing to forward looks
+// whether its owner's address still accepts connections (lv210 O6). It bounds
+// how long the address stays without a listener after the owner exits while
+// a proxy host runs.
+const nativeOwnerProbeInterval = 2 * time.Second
+
+// nativeOwnerProbeTimeout bounds one look. A refusal is immediate on Linux
+// and macOS; Windows answers a connection to a port nothing listens on only
+// after its own retries, about two seconds.
+const nativeOwnerProbeTimeout = 3 * time.Second
+
 // errProxyWaitSpent: the frame spent its whole proxy wait queued behind other
 // forwards and was not sent. The owner never received it, so the answer is
 // the plain failure, never an unknown outcome.
@@ -59,6 +70,10 @@ type nativeProxyLoop struct {
 	reacquireWait time.Duration
 	// beforeReacquire runs before the owner choice. Nil outside tests.
 	beforeReacquire func()
+	// probeEvery is how often a proxy that has no frame to forward looks
+	// whether its owner's address still accepts connections (lv210 O6).
+	// Zero never looks.
+	probeEvery time.Duration
 }
 
 // queuedFrame is a frame, or the read error that ended the input, with the
@@ -75,10 +90,13 @@ type queuedFrame struct {
 // ServeNativeProxy runs the proxy loop until the client closes its input or
 // an answer cannot be written. becomeOwner (see nativeProxyLoop) lets the
 // host take over when its owner is gone; the loop keeps reading the same
-// input, so no frame is lost in the change.
+// input, so no frame is lost in the change. The host finds its owner gone
+// when it forwards a frame, and by looking every nativeOwnerProbeInterval
+// while it has none.
 func ServeNativeProxy(proxy *NativeProxy, in io.Reader, out io.Writer,
 	becomeOwner func(listener net.Listener) func(message []byte) proto.BaseResponse, busy sync.Locker) {
-	(&nativeProxyLoop{proxy: proxy, in: in, out: out, becomeOwner: becomeOwner, busy: busy}).run()
+	(&nativeProxyLoop{proxy: proxy, in: in, out: out, becomeOwner: becomeOwner, busy: busy,
+		probeEvery: nativeOwnerProbeInterval}).run()
 }
 
 func (l *nativeProxyLoop) run() {
@@ -112,22 +130,52 @@ func (l *nativeProxyLoop) run() {
 			}
 		}
 	}()
-	for frame := range queue {
-		if frame.err == io.EOF {
-			return
+	// The timer runs on this goroutine, between frames: a look and the owner
+	// choice it may start never run beside a forward or a frame served in
+	// place. A tick that falls due during a frame is dropped by the ticker;
+	// that frame's forward meets the refusal itself.
+	var look <-chan time.Time
+	if l.probeEvery > 0 && l.becomeOwner != nil {
+		ticker := time.NewTicker(l.probeEvery)
+		defer ticker.Stop()
+		look = ticker.C
+	}
+	for {
+		select {
+		case frame, open := <-queue:
+			if !open || frame.err == io.EOF {
+				return
+			}
+			if frame.err != nil {
+				log.Printf("Native Messaging proxy could not read a request: %v", frame.err)
+				return
+			}
+			response := l.answer(frame)
+			err := msgr.SendResponse(response)
+			l.release()
+			if err != nil {
+				log.Printf("Native Messaging proxy could not write a response: %v", err)
+				return
+			}
+		case <-look:
+			l.lookForOwner()
 		}
-		if frame.err != nil {
-			log.Printf("Native Messaging proxy could not read a request: %v", frame.err)
-			return
-		}
-		response := l.answer(frame)
-		err := msgr.SendResponse(response)
-		l.release()
-		if err != nil {
-			log.Printf("Native Messaging proxy could not write a response: %v", err)
-			return
+		if l.serve != nil {
+			// An owner has no owner to look for.
+			look = nil
 		}
 	}
+}
+
+// lookForOwner is the timer's turn of a proxy (lv210 O6): when the owner's
+// address refuses a connection, it runs the owner choice a refused forward
+// runs. There is no frame here, so a host that takes over serves its next
+// one in place and holds no busy lock until then.
+func (l *nativeProxyLoop) lookForOwner() {
+	if l.serve != nil || !l.proxy.ownerRefuses() {
+		return
+	}
+	l.takeOver()
 }
 
 // answer serves a frame in place once this host has stopped being a proxy,

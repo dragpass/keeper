@@ -265,6 +265,21 @@ func (p *NativeProxy) forwardOnce(message []byte) (proto.BaseResponse, error) {
 	return result, nil
 }
 
+// ownerRefuses reports whether the owner's address refuses connections,
+// which is what a forward meets when the owner has exited (lv210 O6).
+//
+// Only a refusal counts, as for a forward: an address that accepts, resets
+// or does not answer in time may be a live owner, and the choice must not
+// be run beside one. The connection carries nothing and is closed at once.
+func (p *NativeProxy) ownerRefuses() bool {
+	conn, err := net.DialTimeout("tcp4", p.address, nativeOwnerProbeTimeout)
+	if err != nil {
+		return isConnectionRefused(err)
+	}
+	_ = conn.Close()
+	return false
+}
+
 // reacquire runs the owner choice again for a proxy whose owner is gone
 // (lv210), with the rule of a starting host: take the address when it is
 // free (RoleOwner), else prove whoever holds it and proxy to that owner

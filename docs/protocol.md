@@ -3507,8 +3507,11 @@ are not the authentication.
 **When the owner exits.** A Chrome-launched owner lives as long as the one
 Native Messaging connection it serves, and its address is free once it
 exits. A host that started while that owner held the address is a proxy. A
-proxy whose forward is refused by the address (connection refused: nothing
-listens there, and the frame was not sent) runs the owner choice again:
+proxy finds its owner gone in two ways: a forward is refused by the address
+(connection refused: nothing listens there, and the frame was not sent), or,
+while it has no frame to forward, the connection it opens to the address
+every 2 s is refused (it carries nothing and is closed at once). Either way
+it runs the owner choice again:
 
 - the address is free: the host takes it and from then on serves the App
   and its own Native Messaging connection in place, with the process state
@@ -3521,7 +3524,7 @@ listens there, and the frame was not sent) runs the owner choice again:
 - the holder does not answer within 5 s: nothing changes. That frame is
   answered `owner_unavailable` under its request id (the error text stays
   `Keeper owner request failed`), the host stays a proxy, and it looks
-  again at its next frame. Unlike a starting host it
+  again at its next frame or its next look. Unlike a starting host it
   does not run alone here: the holder may be the proven owner, busy or
   still starting, and a second process with state of its own beside it
   would not go away.
@@ -3534,9 +3537,12 @@ deadline passed, is not run). The host keeps reading the same input through
 the change. If preparing the process state fails, the host exits as a
 starting owner would, and the frames it had read get no answer. Group
 session handles, recovery sessions and every other process-local state of
-the owner that exited are gone with it, as after any owner restart. A host
-that never sends a frame does not notice that its owner left, so the
-address stays free until some host does.
+the owner that exited are gone with it, as after any owner restart. The
+looks run between frames, on the goroutine that forwards them, so the owner
+choice never runs beside a forward. While some proxy host runs, the address
+is therefore without a listener for about one look and the time the new
+owner needs to prepare its process state; with no host left it stays free
+until the browser starts one.
 
 **Ending a host.** A Chrome-launched host ends when its Native Messaging
 input closes. It also ends on SIGTERM: the frame it is handling finishes and
@@ -3550,8 +3556,9 @@ waiting. The per-user service (`--app-service`) ends through its signal
 context. Three things follow from the order of these steps:
 
 - An owner stops listening as soon as the signal arrives, before the
-  handler it is running has finished. A proxy whose next frame is refused
-  then takes the address, so for that moment two hosts hold process state.
+  handler it is running has finished. A proxy whose next frame or look is
+  refused then takes the address, so for that moment two hosts hold process
+  state.
   Before this, an owner that got SIGTERM went on with no listener for as
   long as its connection lasted.
 - An App request whose handler was running when the signal arrived
