@@ -199,6 +199,14 @@ func deviceIdentityErrorClass(err error) string {
 		return "invalid stored device key"
 	case errors.Is(err, errDeviceIDGeneration):
 		return "generation"
+	// Which keychain failure it was (lv211). Only the class is logged, never
+	// the store's own text.
+	case errors.Is(err, keychain.ErrProcessLockTimeout):
+		return "keychain lock timeout"
+	case errors.Is(err, keychain.ErrKeyringLocked):
+		return "keyring locked"
+	case errors.Is(err, keychain.ErrKeyringOutcomeUnknown):
+		return "keyring write outcome unknown"
 	default:
 		return "keychain"
 	}
