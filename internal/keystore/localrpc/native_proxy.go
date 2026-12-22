@@ -272,7 +272,7 @@ func (p *NativeProxy) forwardOnce(message []byte) (proto.BaseResponse, error) {
 // or does not answer in time may be a live owner, and the choice must not
 // be run beside one. The connection carries nothing and is closed at once.
 func (p *NativeProxy) ownerRefuses() bool {
-	conn, err := net.DialTimeout("tcp4", p.address, nativeOwnerProbeTimeout)
+	conn, err := net.DialTimeout("tcp4", p.address, nativeOwnerProbeTimeout())
 	if err != nil {
 		return isConnectionRefused(err)
 	}

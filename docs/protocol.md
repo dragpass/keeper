@@ -3521,10 +3521,11 @@ it runs the owner choice again:
 - the holder answers without proving the local secret: the host serves its
   own connection alone and sends that holder nothing, for the rest of its
   life;
-- the holder does not answer within 5 s: nothing changes. That frame is
-  answered `owner_unavailable` under its request id (the error text stays
-  `Keeper owner request failed`), the host stays a proxy, and it looks
-  again at its next frame or its next look. Unlike a starting host it
+- the holder does not answer within 5 s: nothing changes. A frame that
+  found the owner gone is answered `owner_unavailable` under its request
+  id (the error text stays `Keeper owner request failed`); a look has no
+  frame and answers nothing. The host stays a proxy and looks again at
+  its next frame or its next look. Unlike a starting host it
   does not run alone here: the holder may be the proven owner, busy or
   still starting, and a second process with state of its own beside it
   would not go away.
@@ -3539,10 +3540,14 @@ starting owner would, and the frames it had read get no answer. Group
 session handles, recovery sessions and every other process-local state of
 the owner that exited are gone with it, as after any owner restart. The
 looks run between frames, on the goroutine that forwards them, so the owner
-choice never runs beside a forward. While some proxy host runs, the address
-is therefore without a listener for about one look and the time the new
-owner needs to prepare its process state; with no host left it stays free
-until the browser starts one.
+choice never runs beside a forward, and a frame that was read is handled
+before a look that fell due. While some proxy host runs, the address is
+bound again within one interval of the owner's exit (a look itself takes
+about 2 s on Windows, where a refusal is reported only after the system's
+retries); the new owner accepts connections from then on and answers them
+once it has prepared its process state. With no host left the address
+stays free until the browser starts one. A per-user service that is
+waiting for the address competes with the proxies for it and can lose.
 
 **Ending a host.** A Chrome-launched host ends when its Native Messaging
 input closes. It also ends on SIGTERM: the frame it is handling finishes and

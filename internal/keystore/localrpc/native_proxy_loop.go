@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"runtime"
 	"sync"
 	"time"
 
@@ -26,9 +27,17 @@ const nativeProxyReadAhead = 4
 const nativeOwnerProbeInterval = 2 * time.Second
 
 // nativeOwnerProbeTimeout bounds one look. A refusal is immediate on Linux
-// and macOS; Windows answers a connection to a port nothing listens on only
-// after its own retries, about two seconds.
-const nativeOwnerProbeTimeout = 3 * time.Second
+// and macOS, and a look that waits longer there meets a live owner that is
+// not accepting (a full accept queue drops the connection attempt): the
+// bound is short, so such an owner does not keep the loop from its frames.
+// Windows answers a connection to a port nothing listens on only after its
+// own retries, about two seconds, so the bound has to be longer there.
+func nativeOwnerProbeTimeout() time.Duration {
+	if runtime.GOOS == "windows" {
+		return 3 * time.Second
+	}
+	return 500 * time.Millisecond
+}
 
 // errProxyWaitSpent: the frame spent its whole proxy wait queued behind other
 // forwards and was not sent. The owner never received it, so the answer is
@@ -132,33 +141,51 @@ func (l *nativeProxyLoop) run() {
 	}()
 	// The timer runs on this goroutine, between frames: a look and the owner
 	// choice it may start never run beside a forward or a frame served in
-	// place. A tick that falls due during a frame is dropped by the ticker;
-	// that frame's forward meets the refusal itself.
+	// place. Of the ticks that fall due during a frame the ticker keeps one,
+	// so a look follows a frame that took longer than the interval.
 	var look <-chan time.Time
 	if l.probeEvery > 0 && l.becomeOwner != nil {
 		ticker := time.NewTicker(l.probeEvery)
 		defer ticker.Stop()
 		look = ticker.C
 	}
+	// handle answers one queued frame; false ends the loop.
+	handle := func(frame queuedFrame, open bool) bool {
+		if !open || frame.err == io.EOF {
+			return false
+		}
+		if frame.err != nil {
+			log.Printf("Native Messaging proxy could not read a request: %v", frame.err)
+			return false
+		}
+		response := l.answer(frame)
+		err := msgr.SendResponse(response)
+		l.release()
+		if err != nil {
+			log.Printf("Native Messaging proxy could not write a response: %v", err)
+			return false
+		}
+		return true
+	}
 	for {
+		var frame queuedFrame
+		var open, queued bool
 		select {
-		case frame, open := <-queue:
-			if !open || frame.err == io.EOF {
-				return
-			}
-			if frame.err != nil {
-				log.Printf("Native Messaging proxy could not read a request: %v", frame.err)
-				return
-			}
-			response := l.answer(frame)
-			err := msgr.SendResponse(response)
-			l.release()
-			if err != nil {
-				log.Printf("Native Messaging proxy could not write a response: %v", err)
-				return
-			}
+		case frame, open = <-queue:
+			queued = true
 		case <-look:
-			l.lookForOwner()
+			// What was read comes first: a frame's forward meets a refusal
+			// itself, and a host whose input has ended must not take the
+			// address on its way out.
+			select {
+			case frame, open = <-queue:
+				queued = true
+			default:
+				l.lookForOwner()
+			}
+		}
+		if queued && !handle(frame, open) {
+			return
 		}
 		if l.serve != nil {
 			// An owner has no owner to look for.

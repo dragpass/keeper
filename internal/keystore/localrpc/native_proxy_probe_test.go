@@ -1,6 +1,8 @@
 package localrpc
 
 import (
+	"encoding/binary"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -118,5 +120,44 @@ func TestOwnerRefusesOnlyWhenNothingListens(t *testing.T) {
 	_ = listener.Close()
 	if !proxy.ownerRefuses() {
 		t.Fatal("an address nothing listens on was not reported as refusing")
+	}
+}
+
+// A host whose browser connection has ended is about to exit. A look that
+// fell due while it was busy must not make it take the address first: it
+// would prepare an owner's state only to drop it, and the address would be
+// free again right after.
+func TestProxyWhoseInputEndedDoesNotTakeTheAddressOnAPendingLook(t *testing.T) {
+	for round := 0; round < 20; round++ {
+		f := newTakeoverFixture(t)
+		f.loop.probeEvery = 5 * time.Millisecond
+		f.start()
+
+		// The loop answers this frame and then blocks writing the answer,
+		// since nothing reads its output yet.
+		frame := `{"action":"ping","request_id":"held"}`
+		var length [4]byte
+		binary.LittleEndian.PutUint32(length[:], uint32(len(frame)))
+		if _, err := f.in.Write(append(length[:], frame...)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
+
+		// Meanwhile the owner exits, the input ends and a look falls due.
+		_ = f.owner.Close()
+		_ = f.in.Close()
+		time.Sleep(20 * time.Millisecond)
+
+		// The answer is read: the loop is free, with the end of input and a
+		// look both waiting.
+		go func() { _, _ = io.Copy(io.Discard, f.out) }()
+		select {
+		case <-f.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the loop did not end with its input")
+		}
+		if got := f.becameOwner.Load(); got != 0 {
+			t.Fatalf("round %d: a host whose input had ended took the address", round)
+		}
 	}
 }
