@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/dispatch"
@@ -47,6 +48,13 @@ type nativeProxyLoop struct {
 	becomeOwner func(listener net.Listener) func(message []byte) proto.BaseResponse
 	// serve is set once this host serves its frames in place.
 	serve func(message []byte) proto.BaseResponse
+	// busy is held from the handling of a frame served in place until its
+	// answer is written, so whoever ends the host (SIGTERM, lv210) can wait
+	// for that frame. A forwarded frame does not hold it: a proxy has
+	// nothing of its own in flight. Nil outside a real host.
+	busy sync.Locker
+	// holding reports that this goroutine holds busy for the current frame.
+	holding bool
 	// reacquireWait bounds the owner choice; zero means nativeOwnerWait.
 	reacquireWait time.Duration
 	// beforeReacquire runs before the owner choice. Nil outside tests.
@@ -69,8 +77,8 @@ type queuedFrame struct {
 // host take over when its owner is gone; the loop keeps reading the same
 // input, so no frame is lost in the change.
 func ServeNativeProxy(proxy *NativeProxy, in io.Reader, out io.Writer,
-	becomeOwner func(listener net.Listener) func(message []byte) proto.BaseResponse) {
-	(&nativeProxyLoop{proxy: proxy, in: in, out: out, becomeOwner: becomeOwner}).run()
+	becomeOwner func(listener net.Listener) func(message []byte) proto.BaseResponse, busy sync.Locker) {
+	(&nativeProxyLoop{proxy: proxy, in: in, out: out, becomeOwner: becomeOwner, busy: busy}).run()
 }
 
 func (l *nativeProxyLoop) run() {
@@ -113,7 +121,9 @@ func (l *nativeProxyLoop) run() {
 			return
 		}
 		response := l.answer(frame)
-		if err := msgr.SendResponse(response); err != nil {
+		err := msgr.SendResponse(response)
+		l.release()
+		if err != nil {
 			log.Printf("Native Messaging proxy could not write a response: %v", err)
 			return
 		}
@@ -152,7 +162,20 @@ func (l *nativeProxyLoop) serveInPlace(frame queuedFrame) proto.BaseResponse {
 	if err := l.spent(frame); err != nil {
 		return NativeProxyFailureResponse(frame.message, err)
 	}
+	if l.busy != nil && !l.holding {
+		l.busy.Lock()
+		l.holding = true
+	}
 	return l.serve(frame.message)
+}
+
+// release ends the hold serveInPlace took for the frame whose answer was
+// just written.
+func (l *nativeProxyLoop) release() {
+	if l.holding {
+		l.holding = false
+		l.busy.Unlock()
+	}
 }
 
 type takeOverResult int

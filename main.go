@@ -9,6 +9,8 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/awnumar/memguard"
@@ -134,6 +136,9 @@ func main() {
 	log.SetOutput(os.Stderr)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if !*appService {
+		endHostOnSIGTERM()
+	}
 	var listener net.Listener
 	var secret localsecret.Secret
 	address, err := localrpc.Address(e2eModeEnabled(os.Getenv) && os.Getenv(localsecret.DirEnvVar) != "", os.Getenv)
@@ -210,6 +215,40 @@ func main() {
 	stop()
 }
 
+// hostBusy is held by the Native Messaging loop from a frame's handling to
+// its answer being written (by the proxy loop too, for a frame it serves in
+// place after a takeover), and processApp is the App of this process once
+// it has one (a proxy has none until it takes over). endHostOnSIGTERM reads
+// both.
+var (
+	hostBusy   sync.Mutex
+	processApp atomic.Pointer[keystore.App]
+)
+
+// endHostOnSIGTERM ends a Chrome-launched host on SIGTERM (lv210 O5). The
+// signal context of main stops only the App RPC listener and the sweeper,
+// so a host used to go on serving its Native Messaging connection and a
+// service manager or a person could not stop it without SIGKILL.
+//
+// It lets the frame being handled finish and its answer be written, then
+// waits for any handler still running for the App (an App RPC request) and
+// lets no other start, purges the protected memory and exits. The per-user
+// service ends through its context instead, and an interrupt is handled by
+// memguard.CatchInterrupt as before.
+func endHostOnSIGTERM() {
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	go func() {
+		<-term
+		log.Printf("Keeper received SIGTERM; ending")
+		hostBusy.Lock()
+		if app := processApp.Load(); app != nil {
+			app.StopAdmittingRequests()
+		}
+		memguard.SafeExit(0)
+	}()
+}
+
 // startProcessApp prepares the one App of this process and, when this host
 // holds the local address, serves the App RPC on listener. A host that
 // starts as the owner, the per-user service, a standalone host (listener
@@ -220,6 +259,7 @@ func startProcessApp(ctx context.Context, listener net.Listener, secret localsec
 	}
 
 	app := newProcessApp()
+	processApp.Store(app)
 	logger := app.Logger
 
 	if err := keystore.LoadBinaryInfo(); err != nil {
@@ -264,8 +304,10 @@ func localRPCEnabled(getenv func(string) string) bool {
 	return !e2eModeEnabled(getenv) || getenv(localsecret.DirEnvVar) != ""
 }
 
+// The loop holds hostBusy from the handling of a frame it serves in place
+// until that frame's answer is written, as runMessageLoop does.
 func runNativeProxyMessageLoop(proxy *localrpc.NativeProxy, becomeOwner func(net.Listener) func([]byte) keystore.BaseResponse) {
-	localrpc.ServeNativeProxy(proxy, os.Stdin, os.Stdout, becomeOwner)
+	localrpc.ServeNativeProxy(proxy, os.Stdin, os.Stdout, becomeOwner, &hostBusy)
 }
 
 func runMessageLoop(app *keystore.App) {
@@ -294,12 +336,16 @@ func runMessageLoop(app *keystore.App) {
 			continue
 		}
 
-		// Handle the request
+		// Handle the request. hostBusy is held until the answer is written,
+		// so a SIGTERM lets this frame finish first.
+		hostBusy.Lock()
 		resp := app.HandleRequest(msg)
 		secure.Zeroize(msg)
 
 		// Send response
-		if err := msgr.SendResponse(resp); err != nil {
+		err = msgr.SendResponse(resp)
+		hostBusy.Unlock()
+		if err != nil {
 			logger.Printf("Failed to send response: %v", err)
 			break
 		}

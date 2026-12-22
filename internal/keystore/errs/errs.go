@@ -45,6 +45,12 @@ const (
 	// again; nothing is wrong with Keeper or its items.
 	ErrCodeKeyringLocked ErrorCode = "keyring_locked"
 
+	// ErrCodeOwnerUnavailable — a proxying host could reach no Keeper owner
+	// for the frame (lv210): the owner it proxied to is gone and the owner
+	// choice could not be made in time. The frame was sent to no owner and
+	// nothing ran. Only a proxy host answers it.
+	ErrCodeOwnerUnavailable ErrorCode = "owner_unavailable"
+
 	// ErrCodeUnsupported: unsupported action or protocol version. The
 	// Extension prompts the user to upgrade Keeper.
 	ErrCodeUnsupported ErrorCode = "unsupported"

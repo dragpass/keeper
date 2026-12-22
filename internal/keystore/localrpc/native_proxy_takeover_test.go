@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -288,4 +289,98 @@ func TestProxyWithoutATakeoverAnswersTheFailureAsBefore(t *testing.T) {
 	if resp := f.ask(t, `{"action":"ping","request_id":"plain"}`); resp.Success {
 		t.Fatalf("frame with the owner gone and no takeover: %+v, want the failure", resp)
 	}
+}
+
+// lv210 O4: the failure of a frame that no Keeper owner could be reached for
+// carries its own code and the frame's request id, so a client can wait for
+// an owner instead of going on as if Keeper had refused. Every other proxy
+// failure keeps the plain answer.
+func TestProxyFailureForAnUnreachableOwnerCarriesItsCode(t *testing.T) {
+	frame := []byte(`{"action":"device_account_status","request_id":"r-1"}`)
+
+	got := NativeProxyFailureResponse(frame, errOwnerUnreachable)
+	if got.Success || got.ErrorCode != "owner_unavailable" || got.RequestID != "r-1" {
+		t.Fatalf("unreachable owner: %+v, want owner_unavailable under the request id", got)
+	}
+	if got.Error != "Keeper owner request failed" {
+		t.Fatalf("unreachable owner: error text %q changed", got.Error)
+	}
+
+	for name, err := range map[string]error{
+		"proxy wait spent":       errProxyWaitSpent,
+		"caller deadline passed": errCallerDeadlinePassed,
+		"an unknown outcome":     ErrOwnerOutcomeUnknown,
+	} {
+		if got := NativeProxyFailureResponse(frame, err); got.ErrorCode == "owner_unavailable" {
+			t.Errorf("%s was answered owner_unavailable", name)
+		}
+	}
+}
+
+// Through the loop: the holder does not answer, the host stays a proxy and
+// the frame is answered with the code.
+func TestProxyAnswersTheCodeWhenTheOwnerChoiceCouldNotBeMade(t *testing.T) {
+	f := newTakeoverFixture(t)
+	f.loop.reacquireWait = 300 * time.Millisecond
+	_ = f.owner.Close()
+	f.loop.beforeReacquire = func() {
+		listener, err := net.Listen("tcp4", f.address)
+		if err != nil {
+			return
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+	}
+	f.start()
+
+	resp := f.ask(t, `{"action":"ping","request_id":"coded"}`)
+	if resp.Success || resp.ErrorCode != "owner_unavailable" || resp.RequestID != "coded" {
+		t.Fatalf("frame with no owner reachable: %+v, want owner_unavailable", resp)
+	}
+}
+
+// lv210 O5: a frame served in place holds the host's busy lock from its
+// handling until its answer is written, so a host told to end can wait for
+// it. A frame that is only forwarded holds nothing.
+func TestFrameServedInPlaceHoldsBusyUntilItsAnswerIsWritten(t *testing.T) {
+	f := newTakeoverFixture(t)
+	var busy sync.Mutex
+	f.loop.busy = &busy
+	heldWhileServing := make(chan bool, 4)
+	becomeOwner := f.loop.becomeOwner
+	f.loop.becomeOwner = func(listener net.Listener) func([]byte) proto.BaseResponse {
+		serve := becomeOwner(listener)
+		return func(message []byte) proto.BaseResponse {
+			heldWhileServing <- !busy.TryLock()
+			return serve(message)
+		}
+	}
+	f.start()
+
+	// Forwarded to the owner: nothing is held.
+	if resp := f.ask(t, `{"action":"ping","request_id":"fwd"}`); !resp.Success {
+		t.Fatalf("forwarded frame: %+v", resp)
+	}
+	if !busy.TryLock() {
+		t.Fatal("a forwarded frame left the busy lock held")
+	}
+	busy.Unlock()
+
+	_ = f.owner.Close()
+	for _, id := range []string{"takes-over", "after"} {
+		if resp := f.ask(t, `{"action":"ping","request_id":"`+id+`"}`); resp.Data != "served in place" {
+			t.Fatalf("frame %s: %+v, want it served in place", id, resp)
+		}
+		if held := <-heldWhileServing; !held {
+			t.Fatalf("frame %s was served in place without the busy lock", id)
+		}
+	}
+	// Released once the answer was written.
+	deadline := time.Now().Add(2 * time.Second)
+	for !busy.TryLock() {
+		if time.Now().After(deadline) {
+			t.Fatal("the busy lock stayed held after the answer was written")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	busy.Unlock()
 }
