@@ -3503,6 +3503,39 @@ request must carry an allowed `Origin`, `Host` equal to the listener address,
 `cross-site`. Browsers enforce those; a local process can forge them, so they
 are not the authentication.
 
+**When the owner exits.** A Chrome-launched owner lives as long as the one
+Native Messaging connection it serves, and its address is free once it
+exits. A host that started while that owner held the address is a proxy. A
+proxy whose forward is refused by the address (connection refused: nothing
+listens there, and the frame was not sent) runs the owner choice again:
+
+- the address is free: the host takes it and from then on serves the App
+  and its own Native Messaging connection in place, with the process state
+  it did not create at start;
+- another host holds it and proves the local secret: the proxy is addressed
+  to that owner and stays a proxy;
+- the holder answers without proving the local secret: the host serves its
+  own connection alone and sends that holder nothing, for the rest of its
+  life;
+- the holder does not answer within 5 s: nothing changes. That frame is
+  answered with the plain `Keeper owner request failed`, the host stays a
+  proxy, and it looks again at its next frame. Unlike a starting host it
+  does not run alone here: the holder may be the proven owner, busy or
+  still starting, and a second process with state of its own beside it
+  would not go away.
+
+A connection that fails another way (a reset, a timeout) is not taken for
+an owner that is gone. In the first three cases the frame that found the
+owner gone is then served or forwarded; a frame served in place keeps the
+proxy's bound (one that spent its proxy wait queued, or whose caller
+deadline passed, is not run). The host keeps reading the same input through
+the change. If preparing the process state fails, the host exits as a
+starting owner would, and the frames it had read get no answer. Group
+session handles, recovery sessions and every other process-local state of
+the owner that exited are gone with it, as after any owner restart. A host
+that never sends a frame does not notice that its owner left, so the
+address stays free until some host does.
+
 **Requests whose caller left.** The owner runs requests one at a time, so a
 request can wait behind another (for example one whose keyring read waits on
 an unanswered unlock prompt). An App request or a proxied Native Messaging

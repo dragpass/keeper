@@ -52,6 +52,13 @@ const (
 
 var errOwnerUnproven = errors.New("local listener did not prove the Keeper local secret")
 
+// errOwnerUnreachable: the owner's address refused the connection, so
+// nothing listens there and the request was never sent. A proxy that sees
+// it runs the owner choice again (lv210): the owner it proved at start is
+// gone. A connection that failed another way (a reset from a full accept
+// queue, a timeout) can come from an owner that is alive, and is not this.
+var errOwnerUnreachable = errors.New("local Keeper owner could not be reached; the request was not sent")
+
 // ErrOwnerOutcomeUnknown — the owner received the request and no valid
 // answer came back: it may have run it.
 var ErrOwnerOutcomeUnknown = errors.New("local Keeper owner may have run the request; no answer came back")
@@ -228,6 +235,9 @@ func (p *NativeProxy) forwardOnce(message []byte) (proto.BaseResponse, error) {
 	}
 	response, err := nativeProxyClient(wait).Do(request)
 	if err != nil {
+		if !written && isConnectionRefused(err) {
+			return proto.BaseResponse{}, errOwnerUnreachable
+		}
 		return proto.BaseResponse{}, afterWrite("local Keeper owner did not complete the request")
 	}
 	defer response.Body.Close()
@@ -253,6 +263,37 @@ func (p *NativeProxy) forwardOnce(message []byte) (proto.BaseResponse, error) {
 		return proto.BaseResponse{}, afterWrite("local Keeper owner returned malformed response data")
 	}
 	return result, nil
+}
+
+// reacquire runs the owner choice again for a proxy whose owner is gone
+// (lv210), with the rule of a starting host: take the address when it is
+// free (RoleOwner), else prove whoever holds it and proxy to that owner
+// (RoleProxy, the proxy is then addressed to it), else serve alone when the
+// holder answered without proving the local secret (RoleStandalone).
+//
+// decided is false when the holder neither proved nor failed the proof
+// within wait: it may be the proven owner, busy or still starting. A host
+// that started would run alone then; a host that already proxies must not,
+// since it would hold state of its own beside a live owner for the rest of
+// its life. It stays a proxy and looks again at its next frame.
+func (p *NativeProxy) reacquire(wait time.Duration) (role NativeRole, listener net.Listener, decided bool) {
+	deadline := time.Now().Add(wait)
+	for {
+		if listener, err := net.Listen("tcp4", p.address); err == nil {
+			return RoleOwner, listener, true
+		}
+		err := p.prove()
+		if err == nil {
+			return RoleProxy, nil, true
+		}
+		if errors.Is(err, errOwnerUnproven) {
+			return RoleStandalone, nil, true
+		}
+		if !time.Now().Before(deadline) {
+			return RoleProxy, nil, false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // sealedLimit bounds a sealed envelope: base64 growth plus JSON framing.
