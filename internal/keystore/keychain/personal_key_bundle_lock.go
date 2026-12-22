@@ -13,6 +13,12 @@ const (
 
 var errPersonalKeyBundleLockTimeout = errors.New("personal key bundle lock timeout")
 
+// ErrProcessLockTimeout is what the keychain process lock answers when
+// neither half could be taken in time: another request of this process, or
+// another Keeper process, held it. Exported so a handler's log can tell it
+// from a failure of the keyring itself (lv211).
+var ErrProcessLockTimeout = errPersonalKeyBundleLockTimeout
+
 // personalKeyBundleMu is the in-process half: a one-slot channel, so a
 // caller in this process waits for it no longer than another process waits
 // for the file lock (lv175 W5). A holder stuck in a slow keyring call then
