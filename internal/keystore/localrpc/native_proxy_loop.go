@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"runtime"
 	"sync"
 	"time"
 
@@ -18,6 +19,25 @@ import (
 // only understates its wait (today's behavior for that frame). Frames are up
 // to dispatch.MaxMessageSize each, so the bound stays small.
 const nativeProxyReadAhead = 4
+
+// nativeOwnerProbeInterval is how often a proxy with nothing to forward looks
+// whether its owner's address still accepts connections (lv210 O6). It bounds
+// how long the address stays without a listener after the owner exits while
+// a proxy host runs.
+const nativeOwnerProbeInterval = 2 * time.Second
+
+// nativeOwnerProbeTimeout bounds one look. A refusal is immediate on Linux
+// and macOS, and a look that waits longer there meets a live owner that is
+// not accepting (a full accept queue drops the connection attempt): the
+// bound is short, so such an owner does not keep the loop from its frames.
+// Windows answers a connection to a port nothing listens on only after its
+// own retries, about two seconds, so the bound has to be longer there.
+func nativeOwnerProbeTimeout() time.Duration {
+	if runtime.GOOS == "windows" {
+		return 3 * time.Second
+	}
+	return 500 * time.Millisecond
+}
 
 // errProxyWaitSpent: the frame spent its whole proxy wait queued behind other
 // forwards and was not sent. The owner never received it, so the answer is
@@ -59,6 +79,10 @@ type nativeProxyLoop struct {
 	reacquireWait time.Duration
 	// beforeReacquire runs before the owner choice. Nil outside tests.
 	beforeReacquire func()
+	// probeEvery is how often a proxy that has no frame to forward looks
+	// whether its owner's address still accepts connections (lv210 O6).
+	// Zero never looks.
+	probeEvery time.Duration
 }
 
 // queuedFrame is a frame, or the read error that ended the input, with the
@@ -75,10 +99,13 @@ type queuedFrame struct {
 // ServeNativeProxy runs the proxy loop until the client closes its input or
 // an answer cannot be written. becomeOwner (see nativeProxyLoop) lets the
 // host take over when its owner is gone; the loop keeps reading the same
-// input, so no frame is lost in the change.
+// input, so no frame is lost in the change. The host finds its owner gone
+// when it forwards a frame, and by looking every nativeOwnerProbeInterval
+// while it has none.
 func ServeNativeProxy(proxy *NativeProxy, in io.Reader, out io.Writer,
 	becomeOwner func(listener net.Listener) func(message []byte) proto.BaseResponse, busy sync.Locker) {
-	(&nativeProxyLoop{proxy: proxy, in: in, out: out, becomeOwner: becomeOwner, busy: busy}).run()
+	(&nativeProxyLoop{proxy: proxy, in: in, out: out, becomeOwner: becomeOwner, busy: busy,
+		probeEvery: nativeOwnerProbeInterval}).run()
 }
 
 func (l *nativeProxyLoop) run() {
@@ -112,22 +139,70 @@ func (l *nativeProxyLoop) run() {
 			}
 		}
 	}()
-	for frame := range queue {
-		if frame.err == io.EOF {
-			return
+	// The timer runs on this goroutine, between frames: a look and the owner
+	// choice it may start never run beside a forward or a frame served in
+	// place. Of the ticks that fall due during a frame the ticker keeps one,
+	// so a look follows a frame that took longer than the interval.
+	var look <-chan time.Time
+	if l.probeEvery > 0 && l.becomeOwner != nil {
+		ticker := time.NewTicker(l.probeEvery)
+		defer ticker.Stop()
+		look = ticker.C
+	}
+	// handle answers one queued frame; false ends the loop.
+	handle := func(frame queuedFrame, open bool) bool {
+		if !open || frame.err == io.EOF {
+			return false
 		}
 		if frame.err != nil {
 			log.Printf("Native Messaging proxy could not read a request: %v", frame.err)
-			return
+			return false
 		}
 		response := l.answer(frame)
 		err := msgr.SendResponse(response)
 		l.release()
 		if err != nil {
 			log.Printf("Native Messaging proxy could not write a response: %v", err)
+			return false
+		}
+		return true
+	}
+	for {
+		var frame queuedFrame
+		var open, queued bool
+		select {
+		case frame, open = <-queue:
+			queued = true
+		case <-look:
+			// What was read comes first: a frame's forward meets a refusal
+			// itself, and a host whose input has ended must not take the
+			// address on its way out.
+			select {
+			case frame, open = <-queue:
+				queued = true
+			default:
+				l.lookForOwner()
+			}
+		}
+		if queued && !handle(frame, open) {
 			return
 		}
+		if l.serve != nil {
+			// An owner has no owner to look for.
+			look = nil
+		}
 	}
+}
+
+// lookForOwner is the timer's turn of a proxy (lv210 O6): when the owner's
+// address refuses a connection, it runs the owner choice a refused forward
+// runs. There is no frame here, so a host that takes over serves its next
+// one in place and holds no busy lock until then.
+func (l *nativeProxyLoop) lookForOwner() {
+	if l.serve != nil || !l.proxy.ownerRefuses() {
+		return
+	}
+	l.takeOver()
 }
 
 // answer serves a frame in place once this host has stopped being a proxy,
