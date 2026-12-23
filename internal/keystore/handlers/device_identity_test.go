@@ -680,3 +680,55 @@ func mapsEqual(a, b map[string]string) bool {
 	}
 	return true
 }
+
+// lv215: once a chat login is committed the binding is moved only by that
+// commit, and a plain account_binding_set is refused. That refusal is not a
+// keychain failure: a VM round showed it 41 times, twice a minute, as
+// "account binding set error: keychain" with the keyring in order.
+func TestAccountBindingSet_AfterAChatLoginCommitNamesTheRefusal(t *testing.T) {
+	deps, log, store := newTestDeps(t)
+	seedActiveKeypairForRotateTest(t, store)
+	const intent = "AAAAAAAAAAAAAAAAAAAAAB"
+	if err := keychain.PrepareChatLogin(store, intent, "", 0); err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if _, _, err := keychain.CommitChatLogin(store, intent, leafTestAccountID, identityTestAlias); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	before, _, _ := keychain.GetAccountBinding(store)
+
+	for _, renew := range []bool{false, true} {
+		resp := HandleAccountBindingSet(deps, proto.AccountBindingSetRequest{
+			AccountID: leafTestAccountID, Alias: identityTestAlias, Renew: renew,
+		})
+		if resp.Success || resp.ErrorCode != string(errs.ErrCodeChatSessionSuperseded) {
+			t.Fatalf("renew=%t: %+v, want chat_session_superseded", renew, resp)
+		}
+	}
+	if !log.Contains("account binding set error: chat login present") {
+		t.Fatalf("the log does not name the refusal:\n%s", strings.Join(log.Messages(), "\n"))
+	}
+	if log.Contains("account binding set error: keychain") {
+		t.Fatal("the refusal is still logged as a keychain failure")
+	}
+	after, _, _ := keychain.GetAccountBinding(store)
+	if after != before {
+		t.Fatalf("a refused set changed the binding: %+v -> %+v", before, after)
+	}
+}
+
+// The other failures keep their answer.
+func TestAccountBindingSet_AKeychainFailureIsStillAStorageFailure(t *testing.T) {
+	deps, log, store := newTestDeps(t)
+	seedActiveKeypairForRotateTest(t, store)
+	if err := store.Set(config.Service, config.AccountBinding, "not json"); err != nil {
+		t.Fatal(err)
+	}
+	resp := HandleAccountBindingSet(deps, proto.AccountBindingSetRequest{AccountID: leafTestAccountID, Alias: identityTestAlias})
+	if resp.Success || resp.ErrorCode != string(errs.ErrCodeStorageFailure) {
+		t.Fatalf("a malformed binding = %+v, want storage_failure", resp)
+	}
+	if log.Contains("chat login present") {
+		t.Fatal("a storage failure was logged as the chat login refusal")
+	}
+}
