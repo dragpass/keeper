@@ -49,4 +49,7 @@ type PingResponseData struct {
 	ChatContract      int      `json:"chat_contract"`
 	ChatCapabilities  []string `json:"chat_capabilities"`
 	GroupCapabilities []string `json:"group_capabilities"`
+	// BinaryReplaced is sent, as true, only when the file this process
+	// was started from is no longer the one at Path (lv220).
+	BinaryReplaced bool `json:"binary_replaced,omitempty"`
 }
