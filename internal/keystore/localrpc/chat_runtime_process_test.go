@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,16 @@ type nativeHost struct {
 	stdin  io.WriteCloser
 	stdout io.ReadCloser
 	stderr *processOutput
+
+	waited  sync.Once
+	waitErr error
+}
+
+// wait reaps the process once and answers how it ended to every caller: the
+// harness cleanup and a test that reads the exit status share one cmd.Wait.
+func (h *nativeHost) wait() error {
+	h.waited.Do(func() { h.waitErr = h.cmd.Wait() })
+	return h.waitErr
 }
 
 func startNativeHost(t *testing.T, dir, address string) *nativeHost {
@@ -50,7 +61,7 @@ func startNativeHost(t *testing.T, dir, address string) *nativeHost {
 	t.Cleanup(func() {
 		_ = stdin.Close()
 		done := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(done) }()
+		go func() { _ = host.wait(); close(done) }()
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):

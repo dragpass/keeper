@@ -134,6 +134,9 @@ func main() {
 
 	// Stdout is sent to the Chrome extension, so we log to Stderr
 	log.SetOutput(os.Stderr)
+	// After memguard.CatchInterrupt above, which resets every signal
+	// registration made before it.
+	handleBrokenPipe()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if !*appService {
@@ -194,6 +197,8 @@ func main() {
 					return resp
 				}
 			})
+			stop()
+			finishAdmittedWork()
 			return
 		}
 		if role == localrpc.RoleStandalone {
@@ -212,7 +217,10 @@ func main() {
 	}
 
 	runMessageLoop(app)
+	// As on SIGTERM: the listener goes first, so another host can take the
+	// address while a handler for the App is still finishing here.
 	stop()
+	finishAdmittedWork()
 }
 
 // hostBusy is held by the Native Messaging loop from a frame's handling to
@@ -242,11 +250,21 @@ func endHostOnSIGTERM() {
 		<-term
 		log.Printf("Keeper received SIGTERM; ending")
 		hostBusy.Lock()
-		if app := processApp.Load(); app != nil {
-			app.StopAdmittingRequests()
-		}
+		finishAdmittedWork()
 		memguard.SafeExit(0)
 	}()
+}
+
+// finishAdmittedWork is the last step before a host exits, on SIGTERM and
+// when its Native Messaging connection closed (the end of its input, or an
+// answer it could not write: lv216): the request running for the App
+// finishes, as may those already waiting for their turn, and none that
+// arrives later starts. A proxy that never took over has no process App
+// and nothing to wait for.
+func finishAdmittedWork() {
+	if app := processApp.Load(); app != nil {
+		app.StopAdmittingRequests()
+	}
 }
 
 // startProcessApp prepares the one App of this process and, when this host
@@ -346,7 +364,9 @@ func runMessageLoop(app *keystore.App) {
 		err = msgr.SendResponse(resp)
 		hostBusy.Unlock()
 		if err != nil {
-			logger.Printf("Failed to send response: %v", err)
+			// The browser closed its side of the output (lv216): the
+			// connection is over, as at the end of the input.
+			logger.Printf("Chrome extension closed the connection: an answer could not be written: %v", err)
 			break
 		}
 	}

@@ -152,6 +152,7 @@ func (l *nativeProxyLoop) run() {
 	// handle answers one queued frame; false ends the loop.
 	handle := func(frame queuedFrame, open bool) bool {
 		if !open || frame.err == io.EOF {
+			log.Printf("Chrome extension closed the connection")
 			return false
 		}
 		if frame.err != nil {
@@ -162,7 +163,7 @@ func (l *nativeProxyLoop) run() {
 		err := msgr.SendResponse(response)
 		l.release()
 		if err != nil {
-			log.Printf("Native Messaging proxy could not write a response: %v", err)
+			log.Printf("Chrome extension closed the connection: the proxy could not write an answer: %v", err)
 			return false
 		}
 		return true
