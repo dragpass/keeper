@@ -3551,28 +3551,38 @@ stays free until the browser starts one. A per-user service that is
 waiting for the address competes with the proxies for it and can lose.
 
 **Ending a host.** A Chrome-launched host ends when its Native Messaging
-input closes. It also ends on SIGTERM: the frame it is handling finishes and
-its answer is written (for a host that serves its own frames: an owner, a
-standalone host, a proxy that took over), a handler still running for the
-App finishes and no other starts, the protected memory is purged and the
-process exits with status 0. A proxy host has no process state of its own
-and exits at once; a frame it was forwarding gets no answer from it, and
-the owner may still run that frame. An interrupt purges and exits without
-waiting. The per-user service (`--app-service`) ends through its signal
-context. Three things follow from the order of these steps:
+connection closes: at the end of its input, or when an answer cannot be
+written because the browser closed its side of the output. The browser
+closes both when the extension drops its port, so a host that is answering
+a frame at that moment meets the second. Off Windows the host handles
+SIGPIPE so that such a write returns an error and does not kill the
+process. Either way the host logs "Chrome extension closed the connection"
+and reads no further frame. It also ends on SIGTERM: the frame it is
+handling finishes and its answer is written (for a host that serves its own
+frames: an owner, a standalone host, a proxy that took over). In all three
+cases a handler still running for the App finishes and no other starts,
+the protected memory is purged and the process exits with status 0. A
+proxy host has no process state of its own and exits at once; a frame it
+was forwarding gets no answer from it, and the owner may still run that
+frame. An interrupt purges and exits without waiting. The per-user service
+(`--app-service`) ends through its signal context. Four things follow from
+the order of these steps:
 
-- An owner stops listening as soon as the signal arrives, before the
-  handler it is running has finished. A proxy whose next frame or look is
-  refused then takes the address, so for that moment two hosts hold process
-  state.
+- An owner stops listening as soon as the signal arrives or its connection
+  closes, before the handler it is running has finished. A proxy whose next
+  frame or look is refused, or a host started then, takes the address, so
+  for that moment two hosts hold process state.
   Before this, an owner that got SIGTERM went on with no listener for as
   long as its connection lasted.
-- An App request whose handler was running when the signal arrived
-  completes its work, but the host exits before the answer is sent. A
-  proxied credential request in that state is answered
-  `credential_outcome_unknown` by its proxy.
+- An App request whose handler was running at that moment completes its
+  work, but the host exits before the answer is sent. A proxied credential
+  request in that state is answered `credential_outcome_unknown` by its
+  proxy.
 - A host whose answer cannot be written because nothing reads its output
   does not end on SIGTERM; nothing bounds that wait.
+- Nothing bounds the wait for the App's handler either: a host whose
+  handler waits (for example on an unanswered keyring unlock prompt) stays
+  until it finishes.
 
 **Requests whose caller left.** The owner runs requests one at a time, so a
 request can wait behind another (for example one whose keyring read waits on

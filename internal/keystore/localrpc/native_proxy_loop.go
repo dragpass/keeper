@@ -162,7 +162,7 @@ func (l *nativeProxyLoop) run() {
 		err := msgr.SendResponse(response)
 		l.release()
 		if err != nil {
-			log.Printf("Native Messaging proxy could not write a response: %v", err)
+			log.Printf("Chrome extension closed the connection: the proxy could not write an answer: %v", err)
 			return false
 		}
 		return true
