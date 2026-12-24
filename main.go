@@ -137,6 +137,12 @@ func main() {
 	// After memguard.CatchInterrupt above, which resets every signal
 	// registration made before it.
 	handleBrokenPipe()
+	// Once, before the role is chosen: what ping answers of this binary is
+	// what the process was started from. A proxy that takes over later must
+	// not read the file then at its path for its own (lv220).
+	if err := keystore.LoadBinaryInfo(); err != nil {
+		log.Printf("Warning: Failed to calculate binary info: %v", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if !*appService {
@@ -279,10 +285,6 @@ func startProcessApp(ctx context.Context, listener net.Listener, secret localsec
 	app := newProcessApp()
 	processApp.Store(app)
 	logger := app.Logger
-
-	if err := keystore.LoadBinaryInfo(); err != nil {
-		logger.Printf("Warning: Failed to calculate binary info: %v", err)
-	}
 
 	// Group DEK opaque handle reaper. Sweeps every 1 minute and destroys
 	// LockedBuffers, even for handles that the Extension forgot to close
