@@ -50,6 +50,9 @@ const (
 	// choice could not be made in time. The frame was sent to no owner and
 	// nothing ran. Only a proxy host answers it.
 	ErrCodeOwnerUnavailable ErrorCode = "owner_unavailable"
+	// ErrCodeChatSessionSuperseded — the request met a committed (or
+	// committing) chat login that it does not belong to.
+	ErrCodeChatSessionSuperseded ErrorCode = "chat_session_superseded"
 
 	// ErrCodeUnsupported: unsupported action or protocol version. The
 	// Extension prompts the user to upgrade Keeper.

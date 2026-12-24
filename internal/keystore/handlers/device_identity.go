@@ -199,6 +199,10 @@ func deviceIdentityErrorClass(err error) string {
 		return "invalid stored device key"
 	case errors.Is(err, errDeviceIDGeneration):
 		return "generation"
+	// Not a storage failure: a chat login is committed, and its commit is
+	// what moves the binding (lv215).
+	case errors.Is(err, keychain.ErrChatLoginStale):
+		return "chat login present"
 	// Which keychain failure it was (lv211). Only the class is logged, never
 	// the store's own text.
 	case errors.Is(err, keychain.ErrProcessLockTimeout):
@@ -222,6 +226,10 @@ func deviceIdentityErrorResponse(err error) proto.BaseResponse {
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, keychain.ErrInvalidAccountBinding.Error())
 	case errors.Is(err, keychain.ErrUnreadableLeaf):
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, keychain.ErrUnreadableLeaf.Error())
+	// The code the chat routes answer for the same refusal, so a caller
+	// does not take it for a broken keychain (lv215).
+	case errors.Is(err, keychain.ErrChatLoginStale):
+		return errs.CodeResponse(errs.ErrCodeChatSessionSuperseded, "a chat login is committed; its commit moves the binding")
 	default:
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "device identity storage failed")
 	}
