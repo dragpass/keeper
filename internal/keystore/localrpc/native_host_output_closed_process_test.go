@@ -32,7 +32,7 @@ func writeFrame(t *testing.T, h *nativeHost, frame string) {
 func endedInOrder(t *testing.T, h *nativeHost, who string) {
 	t.Helper()
 	if !waitForExit(t, h, 10*time.Second) {
-		t.Fatalf("%s still runs 10 s after its answer could not be written\n%s", who, h.stderr.String())
+		t.Fatalf("%s still runs 10 s after its connection closed\n%s", who, h.stderr.String())
 	}
 	if err := h.wait(); err != nil {
 		t.Fatalf("%s did not exit with status 0: %v\n%s", who, err, h.stderr.String())
@@ -61,6 +61,27 @@ func TestOwnerNativeHostEndsInOrderWhenItsOutputIsClosed(t *testing.T) {
 	if addressAnswersHealth(address) {
 		t.Fatal("the address still answers after its owner ended")
 	}
+}
+
+// A proxy whose input ended says so too: it used to end without a line, so
+// its log did not tell an orderly end from a death.
+func TestProxyNativeHostSaysSoWhenItsInputEnds(t *testing.T) {
+	dir := t.TempDir()
+	address := freeLoopbackAddress(t)
+	owner := startNativeHost(t, dir, address)
+	if resp := askHost(t, owner, `{"action":"ping","request_id":"o1"}`); !resp.Success {
+		t.Fatalf("owner ping: %+v\n%s", resp, owner.stderr.String())
+	}
+	proxy := startNativeHost(t, dir, address)
+	if resp := askHost(t, proxy, `{"action":"ping","request_id":"p1"}`); !resp.Success {
+		t.Fatalf("proxy ping: %+v\n%s", resp, proxy.stderr.String())
+	}
+
+	if err := proxy.stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	endedInOrder(t, proxy, "the proxy host")
 }
 
 func TestProxyNativeHostEndsInOrderWhenItsOutputIsClosed(t *testing.T) {

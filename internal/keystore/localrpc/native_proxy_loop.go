@@ -152,6 +152,7 @@ func (l *nativeProxyLoop) run() {
 	// handle answers one queued frame; false ends the loop.
 	handle := func(frame queuedFrame, open bool) bool {
 		if !open || frame.err == io.EOF {
+			log.Printf("Chrome extension closed the connection")
 			return false
 		}
 		if frame.err != nil {

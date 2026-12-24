@@ -134,6 +134,8 @@ func main() {
 
 	// Stdout is sent to the Chrome extension, so we log to Stderr
 	log.SetOutput(os.Stderr)
+	// After memguard.CatchInterrupt above, which resets every signal
+	// registration made before it.
 	handleBrokenPipe()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -255,9 +257,10 @@ func endHostOnSIGTERM() {
 
 // finishAdmittedWork is the last step before a host exits, on SIGTERM and
 // when its Native Messaging connection closed (the end of its input, or an
-// answer it could not write: lv216): a handler still running for the App
-// finishes and no other starts. A proxy that never took over has no process
-// App and nothing to wait for.
+// answer it could not write: lv216): the request running for the App
+// finishes, as may those already waiting for their turn, and none that
+// arrives later starts. A proxy that never took over has no process App
+// and nothing to wait for.
 func finishAdmittedWork() {
 	if app := processApp.Load(); app != nil {
 		app.StopAdmittingRequests()

@@ -3556,15 +3556,18 @@ written because the browser closed its side of the output. The browser
 closes both when the extension drops its port, so a host that is answering
 a frame at that moment meets the second. Off Windows the host handles
 SIGPIPE so that such a write returns an error and does not kill the
-process. Either way the host logs "Chrome extension closed the connection"
-and reads no further frame. It also ends on SIGTERM: the frame it is
-handling finishes and its answer is written (for a host that serves its own
-frames: an owner, a standalone host, a proxy that took over). In all three
-cases a handler still running for the App finishes and no other starts,
-the protected memory is purged and the process exits with status 0. A
-proxy host has no process state of its own and exits at once; a frame it
-was forwarding gets no answer from it, and the owner may still run that
-frame. An interrupt purges and exits without waiting. The per-user service
+process. In both cases the host logs "Chrome extension closed the
+connection" and reads no further frame. It also ends on SIGTERM: the frame
+it is handling finishes and its answer is written (for a host that serves
+its own frames: an owner, a standalone host, a proxy that took over). In
+all three cases a host with process state then waits for the request that
+is running for the App and for those already waiting for their turn, runs
+none that arrives later, purges the protected memory and exits with status
+0. A proxy host has no process state of its own. On SIGTERM it exits at
+once; a frame it was forwarding gets no answer from it, and the owner may
+still run that frame. A proxy whose connection closed learns of it at its
+next read or write, so after a forward in flight has returned. An
+interrupt purges and exits without waiting. The per-user service
 (`--app-service`) ends through its signal context. Four things follow from
 the order of these steps:
 
@@ -3575,14 +3578,16 @@ the order of these steps:
   Before this, an owner that got SIGTERM went on with no listener for as
   long as its connection lasted.
 - An App request whose handler was running at that moment completes its
-  work, but the host exits before the answer is sent. A proxied credential
-  request in that state is answered `credential_outcome_unknown` by its
-  proxy.
+  work, but the host may exit before the answer is sent. A proxied
+  credential request in that state is answered `credential_outcome_unknown`
+  by its proxy.
 - A host whose answer cannot be written because nothing reads its output
   does not end on SIGTERM; nothing bounds that wait.
-- Nothing bounds the wait for the App's handler either: a host whose
-  handler waits (for example on an unanswered keyring unlock prompt) stays
-  until it finishes.
+- Nothing bounds the wait for a running request either. On Linux a request
+  waits for the keyring unlock before its turn, not while it runs (see
+  "Keyring unlock on Linux"): such a request is not waited for and never
+  runs. On macOS a keyring call inside a running request keeps the host
+  until it returns.
 
 **Requests whose caller left.** The owner runs requests one at a time, so a
 request can wait behind another (for example one whose keyring read waits on
