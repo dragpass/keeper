@@ -41,7 +41,10 @@ func LoadBinaryInfo() error {
 		return err
 	}
 	BinaryHash = hex.EncodeToString(hasher.Sum(nil))
-	// From the open file, so it describes the file that was hashed.
+	// From the open file, so it describes the file that was hashed. It
+	// also has to be: on Windows a FileInfo from os.Stat reads the file's
+	// identity by path only when it is compared, and would then name the
+	// file that replaced this one.
 	if info, err := file.Stat(); err == nil {
 		binaryAtStart = info
 	}

@@ -16,7 +16,15 @@ func writeBinary(t *testing.T, path, content string) os.FileInfo {
 	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(path)
+	// From the open file, as LoadBinaryInfo takes it: on Windows a FileInfo
+	// from os.Stat reads the file's identity by path only when it is asked
+	// for, which would be the file that replaced this one.
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
 	if err != nil {
 		t.Fatal(err)
 	}
