@@ -35,7 +35,14 @@ func (h *nativeHost) wait() error {
 
 func startNativeHost(t *testing.T, dir, address string) *nativeHost {
 	t.Helper()
-	cmd := exec.Command(builtKeeper(t))
+	return startNativeHostFrom(t, builtKeeper(t), dir, address)
+}
+
+// startNativeHostFrom starts the host from binary: a test that changes the
+// file a host runs from gives it a copy of its own.
+func startNativeHostFrom(t *testing.T, binary, dir, address string) *nativeHost {
+	t.Helper()
+	cmd := exec.Command(binary)
 	cmd.Env = []string{
 		"KEEPER_E2E_MODE=1",
 		localsecret.DirEnvVar + "=" + filepath.Join(dir, "local"),
