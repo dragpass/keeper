@@ -15,7 +15,8 @@
 // of 3 times). So the Bus has no Dismiss. A prompt nobody answers stays up
 // until the user answers or cancels it, or gnome-shell cancels it (screen
 // lock); meanwhile every caller that finds the collection locked waits on
-// that one prompt (single flight) instead of raising another. The flight
+// that one prompt (single flight) instead of raising another. After a
+// cancel no prompt is raised for RestAfterCancel (lv224). The flight
 // also ends when the collection is found unlocked or the service's owner
 // changed (the daemon died with its prompt, and a new one was started), so a
 // lost Completed signal cannot leave every later caller waiting on it.
@@ -60,6 +61,10 @@ var (
 	ErrObjectLocked = errors.New("secret service: object is locked")
 )
 
+// errPromptCancelled is the unlock whose prompt the person cancelled. It is
+// ErrLocked to every caller; the client tells it apart to rest after it.
+var errPromptCancelled = fmt.Errorf("%w: the unlock prompt was cancelled", ErrLocked)
+
 // PromptCompleted is a Prompt.Completed signal.
 type PromptCompleted struct {
 	Path      string
@@ -94,14 +99,27 @@ type Bus interface {
 	DeleteItem(ctx context.Context, item string) (prompt string, err error)
 }
 
+// RestAfterCancel is how long the client raises no unlock prompt after the
+// person cancelled one (lv224). One action sends several requests that need
+// the keyring, one after another, and each used to ask again: the next one
+// 50 ms after the cancel, from a frame that was already sent. The rest
+// covers what one action sends after a refusal (the frames in the pipe, a
+// retry after the server's answer); it is short, so that what the person
+// does next asks again.
+const RestAfterCancel = 3 * time.Second
+
 // Client is safe for concurrent use.
 type Client struct {
 	bus          Bus
 	callTimeout  time.Duration
 	pollInterval time.Duration
+	now          func() time.Time
 
 	mu     sync.Mutex
 	flight *unlockFlight
+	// cancelledAt is when an unlock last ended because its prompt was
+	// cancelled; zero when none was.
+	cancelledAt time.Time
 }
 
 // unlockFlight is the one unlock in progress. done closes when its prompt
@@ -113,7 +131,7 @@ type unlockFlight struct {
 
 // New returns a client whose every method call has callTimeout.
 func New(bus Bus, callTimeout time.Duration) *Client {
-	return &Client{bus: bus, callTimeout: callTimeout, pollInterval: PollInterval}
+	return &Client{bus: bus, callTimeout: callTimeout, pollInterval: PollInterval, now: time.Now}
 }
 
 func (c *Client) call() (context.Context, context.CancelFunc) {
@@ -139,12 +157,26 @@ func (c *Client) EnsureUnlocked(ctx context.Context) error {
 		return fmt.Errorf("%w: no time left to wait for an unlock", ErrLocked)
 	}
 	f := c.joinFlight(collection)
+	if f == nil {
+		return fmt.Errorf("%w: the unlock prompt was cancelled a moment ago", ErrLocked)
+	}
 	select {
 	case <-f.done:
 		return f.err
 	case <-ctx.Done():
 		return fmt.Errorf("%w: the unlock prompt was not answered in time", ErrLocked)
 	}
+}
+
+// restingAfterCancelLocked reports whether a prompt was cancelled within
+// the last RestAfterCancel. c.mu is held. A clock that went backwards ends
+// the rest.
+func (c *Client) restingAfterCancelLocked() bool {
+	if c.cancelledAt.IsZero() {
+		return false
+	}
+	since := c.now().Sub(c.cancelledAt)
+	return since >= 0 && since < RestAfterCancel
 }
 
 func (c *Client) collectionState() (string, bool, error) {
@@ -161,11 +193,19 @@ func (c *Client) collectionState() (string, bool, error) {
 	return collection, locked, nil
 }
 
+// joinFlight returns the unlock in progress, starting one when there is
+// none; nil during the rest after a cancel. The rest is looked at in the
+// same hold of c.mu that finds no unlock in progress: the cancelled unlock
+// ends and notes its time in one hold too, so no caller can slip between
+// the two and start another (lv224).
 func (c *Client) joinFlight(collection string) *unlockFlight {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.flight != nil {
 		return c.flight
+	}
+	if c.restingAfterCancelLocked() {
+		return nil
 	}
 	f := &unlockFlight{done: make(chan struct{})}
 	c.flight = f
@@ -173,6 +213,11 @@ func (c *Client) joinFlight(collection string) *unlockFlight {
 		err := c.unlock(collection)
 		c.mu.Lock()
 		c.flight = nil
+		// Only the person's own no rests. A prompt that could not be
+		// raised, or whose service went away, says nothing of the kind.
+		if errors.Is(err, errPromptCancelled) {
+			c.cancelledAt = c.now()
+		}
 		c.mu.Unlock()
 		f.err = err
 		close(f.done)
@@ -226,7 +271,7 @@ func (c *Client) unlock(collection string) error {
 				continue
 			}
 			if signal.Dismissed {
-				return fmt.Errorf("%w: the unlock prompt was cancelled", ErrLocked)
+				return errPromptCancelled
 			}
 			return nil
 		case <-ticker.C:
