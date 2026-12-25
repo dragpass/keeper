@@ -21,7 +21,7 @@ const MaxCallerDeadline = 120 * time.Second
 // Only a positive JSON integer is a deadline. A frame without a usable value
 // (missing, null, zero, negative, fractional, exponent, string, out of range)
 // has no deadline (ok is false) and is handled as before the field existed;
-// Keepers before the 0.0.62 bundle ignore the field. A deadline at or before
+// Keepers before 0.0.62 ignore the field. A deadline at or before
 // now is returned as is: the frame is refused at admission (fail closed).
 func CallerDeadline(msg []byte, now time.Time) (deadline time.Time, ok bool) {
 	// Only the field is decoded, so the payload is not copied.

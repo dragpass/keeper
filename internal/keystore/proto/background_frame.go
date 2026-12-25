@@ -15,7 +15,7 @@ import (
 // field, false, null, a string, a number, a value inside payload or a frame
 // that does not parse is an ordinary frame, handled as before the field
 // existed, so a wrong value can only keep a prompt, never take one from a
-// user's own action. Keepers before the 0.0.62 bundle ignore the field.
+// user's own action. Keepers before 0.0.62 ignore the field.
 func BackgroundFrame(msg []byte) bool {
 	// Only the field is decoded, so the payload is not copied.
 	var envelope struct {
