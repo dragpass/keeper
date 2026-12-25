@@ -156,10 +156,10 @@ func (c *Client) EnsureUnlocked(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("%w: no time left to wait for an unlock", ErrLocked)
 	}
-	if c.restingAfterCancel() {
+	f := c.joinFlight(collection)
+	if f == nil {
 		return fmt.Errorf("%w: the unlock prompt was cancelled a moment ago", ErrLocked)
 	}
-	f := c.joinFlight(collection)
 	select {
 	case <-f.done:
 		return f.err
@@ -168,11 +168,10 @@ func (c *Client) EnsureUnlocked(ctx context.Context) error {
 	}
 }
 
-// restingAfterCancel reports whether a prompt was cancelled within the last
-// RestAfterCancel. A clock that went backwards ends the rest.
-func (c *Client) restingAfterCancel() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// restingAfterCancelLocked reports whether a prompt was cancelled within
+// the last RestAfterCancel. c.mu is held. A clock that went backwards ends
+// the rest.
+func (c *Client) restingAfterCancelLocked() bool {
 	if c.cancelledAt.IsZero() {
 		return false
 	}
@@ -194,11 +193,19 @@ func (c *Client) collectionState() (string, bool, error) {
 	return collection, locked, nil
 }
 
+// joinFlight returns the unlock in progress, starting one when there is
+// none; nil during the rest after a cancel. The rest is looked at in the
+// same hold of c.mu that finds no unlock in progress: the cancelled unlock
+// ends and notes its time in one hold too, so no caller can slip between
+// the two and start another (lv224).
 func (c *Client) joinFlight(collection string) *unlockFlight {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.flight != nil {
 		return c.flight
+	}
+	if c.restingAfterCancelLocked() {
+		return nil
 	}
 	f := &unlockFlight{done: make(chan struct{})}
 	c.flight = f

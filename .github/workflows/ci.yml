@@ -181,3 +181,8 @@ jobs:
           go test -race -tags keeper_e2e ./internal/keystore/keychain
           -run 'TestPersonalKeyBundle(ProcessLockTimesOut|RotationSerializesAcrossProcesses|RecoversAfterRotationProcessCrash)$'
           -count=3
+      # The unlock client's own goroutines: the caller that arrives as a
+      # cancelled unlock ends is found only by the race detector's
+      # scheduling (lv224).
+      - name: secret service client race tests
+        run: go test -race ./internal/keystore/keychain/secretservice -count=1

@@ -322,8 +322,6 @@ func TestConcurrentUnlocksShareOnePrompt(t *testing.T) {
 	}
 }
 
-// A dismissed (cancelled) prompt fails its waiters; the next call raises a
-// new prompt.
 // lv224: a cancel is the person's answer. For a short rest after it the
 // client raises no prompt: the calls that follow (frames already sent, the
 // next steps of the same action) fail locked at once. After the rest a
@@ -392,15 +390,68 @@ func TestUnansweredPromptStartsNoRest(t *testing.T) {
 	if err := ensureWithin(c, 50*time.Millisecond); !errors.Is(err, ErrLocked) {
 		t.Fatalf("unanswered prompt: %v, want ErrLocked", err)
 	}
+	// The second caller's wait ends at its own deadline with the prompt
+	// still shown: it joined the unlock in progress and was not refused at
+	// once, which is what a rest would have done.
+	start := time.Now()
+	if err := ensureWithin(c, 200*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second caller on the shown prompt: %v, want ErrLocked", err)
+	}
+	if waited := time.Since(start); waited < 150*time.Millisecond {
+		t.Fatalf("the second caller was refused after %v: it did not wait on the shown prompt", waited)
+	}
 	result := make(chan error, 1)
 	go func() { result <- ensureWithin(c, 5*time.Second) }()
-	waitFor(t, "the second caller to wait", func() bool { return bus.count("Locked") >= 2 })
+	waitFor(t, "the third caller to ask for the collection's state", func() bool { return bus.count("Locked") >= 3 })
+	time.Sleep(20 * time.Millisecond)
 	bus.complete(fakePrompt, false)
 	if err := <-result; err != nil {
 		t.Fatalf("the caller that joined the shown prompt: %v", err)
 	}
 	if got := bus.count("Prompt"); got != 1 {
-		t.Fatalf("Prompt calls = %d, want the one prompt both waited for", got)
+		t.Fatalf("Prompt calls = %d, want the one prompt all three waited for", got)
+	}
+}
+
+// Callers that arrive just as a cancelled unlock ends: none of them may
+// start a second one. A caller that looked for the rest before the cancel
+// was noted and reached the unlock after it used to raise a second prompt.
+// The window is a few instructions wide: the race detector's scheduling
+// finds it (it failed in about 1 of 60 rounds there before the fix), a
+// plain run almost never does.
+func TestNoCallerStartsAnUnlockRightAfterACancel(t *testing.T) {
+	const rounds, callers = 3000, 16
+	for round := 0; round < rounds; round++ {
+		bus := newFakeBus()
+		bus.setLocked(true)
+		c := New(bus, time.Second)
+		first := make(chan error, 1)
+		go func() { first <- ensureWithin(c, 5*time.Second) }()
+		waitPrompted(t, bus)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for k := 0; k < callers; k++ {
+			wg.Add(1)
+			go func(k int) {
+				defer wg.Done()
+				<-start
+				// Spread the callers over the moment the cancel lands.
+				for spin := 0; spin < (k+round%7)*25; spin++ {
+				}
+				_ = ensureWithin(c, 30*time.Millisecond)
+			}(k)
+		}
+		close(start)
+		bus.complete(fakePrompt, true)
+		<-first
+		wg.Wait()
+		prompts := bus.count("Prompt")
+		// Ends a second unlock, if one was started, so its goroutine exits.
+		bus.complete(fakePrompt, false)
+		if prompts != 1 {
+			t.Fatalf("round %d: Prompt called %d times: a caller started an unlock within the rest", round, prompts)
+		}
 	}
 }
 
