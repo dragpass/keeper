@@ -324,7 +324,89 @@ func TestConcurrentUnlocksShareOnePrompt(t *testing.T) {
 
 // A dismissed (cancelled) prompt fails its waiters; the next call raises a
 // new prompt.
-func TestCancelledPromptFailsAndTheNextCallPromptsAgain(t *testing.T) {
+// lv224: a cancel is the person's answer. For a short rest after it the
+// client raises no prompt: the calls that follow (frames already sent, the
+// next steps of the same action) fail locked at once. After the rest a
+// call prompts again.
+func TestCancelledPromptRestsThenTheNextCallPromptsAgain(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+	clock := time.Unix(1_700_000_000, 0)
+	var mu sync.Mutex
+	c.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return clock
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		clock = clock.Add(d)
+	}
+
+	result := make(chan error, 1)
+	go func() { result <- ensureWithin(c, 5*time.Second) }()
+	waitPrompted(t, bus)
+	bus.complete(fakePrompt, true)
+	if err := <-result; !errors.Is(err, ErrLocked) {
+		t.Fatalf("cancelled prompt: %v, want ErrLocked", err)
+	}
+	waitFor(t, "the cancelled unlock to end", func() bool { return bus.openWatches() == 0 })
+	unlocks, prompts := bus.count("Unlock"), bus.count("Prompt")
+
+	// Within the rest: locked at once, nothing asked of the bus.
+	for _, wait := range []time.Duration{0, time.Second, RestAfterCancel - time.Millisecond} {
+		advance(wait)
+		start := time.Now()
+		if err := ensureWithin(c, 5*time.Second); !errors.Is(err, ErrLocked) {
+			t.Fatalf("call during the rest: %v, want ErrLocked", err)
+		}
+		if time.Since(start) > time.Second {
+			t.Fatal("a call during the rest waited")
+		}
+		advance(-wait)
+	}
+	if bus.count("Unlock") != unlocks || bus.count("Prompt") != prompts {
+		t.Fatalf("a call during the rest asked the bus: Unlock %d -> %d, Prompt %d -> %d",
+			unlocks, bus.count("Unlock"), prompts, bus.count("Prompt"))
+	}
+
+	// After the rest: a prompt again.
+	advance(RestAfterCancel)
+	go func() { result <- ensureWithin(c, 5*time.Second) }()
+	waitPrompted(t, bus)
+	bus.complete(fakePrompt, false)
+	if err := <-result; err != nil {
+		t.Fatalf("prompt after the rest answered: %v", err)
+	}
+}
+
+// Only a cancel rests. A prompt nobody answered is still shown: the next
+// call joins it, as before.
+func TestUnansweredPromptStartsNoRest(t *testing.T) {
+	bus := newFakeBus()
+	bus.setLocked(true)
+	c := New(bus, time.Second)
+
+	if err := ensureWithin(c, 50*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("unanswered prompt: %v, want ErrLocked", err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- ensureWithin(c, 5*time.Second) }()
+	waitFor(t, "the second caller to wait", func() bool { return bus.count("Locked") >= 2 })
+	bus.complete(fakePrompt, false)
+	if err := <-result; err != nil {
+		t.Fatalf("the caller that joined the shown prompt: %v", err)
+	}
+	if got := bus.count("Prompt"); got != 1 {
+		t.Fatalf("Prompt calls = %d, want the one prompt both waited for", got)
+	}
+}
+
+// During the rest a collection that is unlocked (by the person, elsewhere)
+// is admitted: the rest only takes a prompt away.
+func TestRestAdmitsAnUnlockedCollection(t *testing.T) {
 	bus := newFakeBus()
 	bus.setLocked(true)
 	c := New(bus, time.Second)
@@ -336,11 +418,9 @@ func TestCancelledPromptFailsAndTheNextCallPromptsAgain(t *testing.T) {
 	if err := <-result; !errors.Is(err, ErrLocked) {
 		t.Fatalf("cancelled prompt: %v, want ErrLocked", err)
 	}
-	go func() { result <- ensureWithin(c, 5*time.Second) }()
-	waitPrompted(t, bus)
-	bus.complete(fakePrompt, false)
-	if err := <-result; err != nil {
-		t.Fatalf("second prompt answered: %v", err)
+	bus.setLocked(false)
+	if err := ensureWithin(c, time.Second); err != nil {
+		t.Fatalf("unlocked collection during the rest: %v", err)
 	}
 }
 
