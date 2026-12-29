@@ -56,19 +56,13 @@ func seedAllIdentitySlots(t *testing.T, store keychain.SecretStore) map[string]s
 		config.PendingDragPassKeeperPublicKey:  keychain.SavePendingPublicKey,
 		config.PendingSignupPrepareInput:       keychain.SavePendingSignupPrepareInput,
 		config.SessionCode:                     keychain.SaveSessionCode,
+		config.PersonalDeviceWrappedDEK:        keychain.SavePersonalDeviceWrappedDEK,
+		config.DeviceKey:                       keychain.SaveDeviceKey,
 	}
 	for name, fn := range save {
 		if err := fn(store, sentinels[name]); err != nil {
 			t.Fatalf("test setup: save %s: %v", name, err)
 		}
-	}
-	// The wrapped DEK is stored through the release writer, which refuses
-	// without a device key, so the device key goes first.
-	if err := testdouble.SeedDeviceKey(store, sentinels[config.DeviceKey]); err != nil {
-		t.Fatalf("test setup: save %s: %v", config.DeviceKey, err)
-	}
-	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, sentinels[config.PersonalDeviceWrappedDEK]); err != nil {
-		t.Fatalf("test setup: save %s: %v", config.PersonalDeviceWrappedDEK, err)
 	}
 	const serverKey = "SERVER_PUB_PEM_TRUST_ANCHOR"
 	if err := keychain.SaveServerPublicKeyForVersion(store, 1, serverKey); err != nil {

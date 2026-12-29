@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
-	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // Every action payload a route builds or forwards (the App's own bytes, a
@@ -16,7 +16,7 @@ import (
 // the password change carries both passwords through two of them.
 func TestRoutePayloadsAreWipedAfterTheirActions(t *testing.T) {
 	server := newTestServer(t)
-	if err := testdouble.SeedDeviceKey(server.app.Store, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))); err != nil {
+	if err := keychain.SaveDeviceKey(server.app.Store, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))); err != nil {
 		t.Fatal(err)
 	}
 	current := passwordWrap(t, "current-password", bytes.Repeat([]byte{0x22}, 32))

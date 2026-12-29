@@ -19,7 +19,6 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
-	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 func TestApp_HandleRotateDeviceKey_ValidationFailedLogged(t *testing.T) {
@@ -86,8 +85,8 @@ func seedKeychainDeviceKeyForRotate(t *testing.T, store keychain.SecretStore, fi
 	for i := range dk {
 		dk[i] = fillByte
 	}
-	if err := testdouble.SeedDeviceKey(store, base64.StdEncoding.EncodeToString(dk)); err != nil {
-		t.Fatalf("SeedDeviceKey: %v", err)
+	if err := keychain.SaveDeviceKey(store, base64.StdEncoding.EncodeToString(dk)); err != nil {
+		t.Fatalf("SaveDeviceKey: %v", err)
 	}
 	return dk
 }
@@ -100,8 +99,8 @@ func seedKeychainDeviceKeyForRotate(t *testing.T, store keychain.SecretStore, fi
 // when a different deviceKey has been written to the keychain.
 func rotateDualWrap(t *testing.T, deps Deps, store keychain.SecretStore, password string, deviceKey []byte) (passwordWrappedB64, deviceWrappedB64 string) {
 	t.Helper()
-	if err := testdouble.SeedDeviceKey(store, base64.StdEncoding.EncodeToString(deviceKey)); err != nil {
-		t.Fatalf("SeedDeviceKey: %v", err)
+	if err := keychain.SaveDeviceKey(store, base64.StdEncoding.EncodeToString(deviceKey)); err != nil {
+		t.Fatalf("SaveDeviceKey: %v", err)
 	}
 	resp := signupDEKForTest(deps, password)
 	if !resp.Success {

@@ -32,7 +32,7 @@ func TestApp_SaveGetDeviceKey_RoundTripWithMemoryStore(t *testing.T) {
 	app := NewApp(Deps{Store: store})
 
 	const sentinel = "ROUND_TRIP_DEVICE_KEY_VALUE"
-	if err := testdouble.SeedDeviceKey(app.Store, sentinel); err != nil {
+	if err := keychain.SaveDeviceKey(app.Store, sentinel); err != nil {
 		t.Fatalf("saveDeviceKey: %v", err)
 	}
 	if store.Size() != 1 {
@@ -54,7 +54,7 @@ func TestApp_DeleteDeviceKey_RemovesFromMemoryStore(t *testing.T) {
 	store := testdouble.NewMemorySecretStore()
 	app := NewApp(Deps{Store: store})
 
-	if err := testdouble.SeedDeviceKey(app.Store, "v"); err != nil {
+	if err := keychain.SaveDeviceKey(app.Store, "v"); err != nil {
 		t.Fatalf("saveDeviceKey: %v", err)
 	}
 	if err := keychain.DeleteDeviceKey(app.Store); err != nil {
@@ -137,7 +137,7 @@ func TestApp_SaveDeviceKey_TwoAppsAreIsolated(t *testing.T) {
 	app1 := NewApp(Deps{Store: store1})
 	app2 := NewApp(Deps{Store: store2})
 
-	if err := testdouble.SeedDeviceKey(app1.Store, "v1"); err != nil {
+	if err := keychain.SaveDeviceKey(app1.Store, "v1"); err != nil {
 		t.Fatalf("app1.saveDeviceKey: %v", err)
 	}
 	if store2.Size() != 0 {

@@ -117,7 +117,7 @@ func TestAppAccountKeyRotationRewrapsOnlyToThePendingKey(t *testing.T) {
 
 func TestAppDeviceForgetDeletesTheDeviceKeyOnce(t *testing.T) {
 	server, store, _, session, csrf := newKeyedRouteServer(t)
-	_ = testdouble.SeedDeviceKey(store, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32)))
+	_ = keychain.SaveDeviceKey(store, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32)))
 	if code, _, _ := callRoute(t, server, session, csrf, "/v1/device/forget", map[string]any{"scope": "all"}); code != http.StatusBadRequest {
 		t.Fatalf("forget took a field: %d", code)
 	}

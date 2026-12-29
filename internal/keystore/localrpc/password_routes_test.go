@@ -13,7 +13,6 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
-	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 func passwordWrap(t *testing.T, password string, dek []byte) string {
@@ -43,7 +42,7 @@ func openPasswordWrap(t *testing.T, password, wrappedB64 string) ([]byte, error)
 // the device-wrapped DEK it went through stays in Keeper.
 func TestAppPasswordRewrapAnswersOnlyTheNewPasswordWrap(t *testing.T) {
 	server := newTestServer(t)
-	if err := testdouble.SeedDeviceKey(server.app.Store, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))); err != nil {
+	if err := keychain.SaveDeviceKey(server.app.Store, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))); err != nil {
 		t.Fatal(err)
 	}
 	dek := bytes.Repeat([]byte{0x22}, 32)

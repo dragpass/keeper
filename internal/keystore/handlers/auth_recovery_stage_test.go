@@ -71,7 +71,7 @@ func newRecoveryStage(t *testing.T, withAccount bool) *recoveryStage {
 			t.Fatal(err)
 		}
 		setKeychainDeviceKey(t, store, bytes.Repeat([]byte{0x44}, 32))
-		if err := testdouble.SeedPersonalDeviceWrappedDEK(store, "personal-dek"); err != nil {
+		if err := keychain.SavePersonalDeviceWrappedDEK(store, "personal-dek"); err != nil {
 			t.Fatal(err)
 		}
 	}

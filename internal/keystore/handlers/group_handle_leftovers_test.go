@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/errs"
+	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
-	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // lv207: a handle keeps a raw Group DEK in memory until its TTL. A device
@@ -15,7 +15,7 @@ import (
 
 func TestDeviceSignout_FailedKeyringWriteStillClosesTheHandles(t *testing.T) {
 	deps, _, store := newTestDeps(t)
-	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, "wrapped"); err != nil {
+	if err := keychain.SavePersonalDeviceWrappedDEK(store, "wrapped"); err != nil {
 		t.Fatal(err)
 	}
 	handle, _, err := deps.GroupSessions.Open(bytes.Repeat([]byte{7}, 32))

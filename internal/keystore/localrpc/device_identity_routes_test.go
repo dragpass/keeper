@@ -28,11 +28,11 @@ func TestDeviceIdentityRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	const deviceKey = "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo="
-	if err := testdouble.SeedDeviceKey(store, deviceKey); err != nil {
+	if err := keychain.SaveDeviceKey(store, deviceKey); err != nil {
 		t.Fatal(err)
 	}
 	const wrapped = "WRAPPED_DEVICE_MASTER_SENTINEL"
-	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, wrapped); err != nil {
+	if err := keychain.SavePersonalDeviceWrappedDEK(store, wrapped); err != nil {
 		t.Fatal(err)
 	}
 	session, csrf := openTestSession(t, server)

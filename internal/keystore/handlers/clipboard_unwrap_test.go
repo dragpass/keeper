@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/clipboard"
+	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
-	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 func withMemoryClipboard(t *testing.T) (Deps, *clipboard.MemoryClipboard) {
@@ -96,5 +96,5 @@ func TestHandleDEKUnwrapAndDecryptBoundToClipboard_RoundTrip(t *testing.T) {
 }
 
 func saveDeviceKeyForTest(deps Deps, key []byte) error {
-	return testdouble.SeedDeviceKey(deps.Store, base64.StdEncoding.EncodeToString(key))
+	return keychain.SaveDeviceKey(deps.Store, base64.StdEncoding.EncodeToString(key))
 }

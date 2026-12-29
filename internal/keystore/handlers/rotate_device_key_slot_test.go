@@ -172,7 +172,7 @@ func TestRotateDeviceKey_CorruptSlotIsStorageFailure(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			deps, log, store := newTestDeps(t)
 			seedKeychainDeviceKeyForRotate(t, store, 0x25)
-			if err := testdouble.SeedPersonalDeviceWrappedDEK(store, slot); err != nil {
+			if err := keychain.SavePersonalDeviceWrappedDEK(store, slot); err != nil {
 				t.Fatalf("seed slot: %v", err)
 			}
 			dkBefore := storedDeviceKey(t, store)

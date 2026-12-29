@@ -81,7 +81,7 @@ func newPendingDevice(t *testing.T, stage string, withActive bool) *pendingDevic
 		if err := keychain.SaveSessionCode(store, "session-code-of-the-old-key"); err != nil {
 			t.Fatal(err)
 		}
-		if err := testdouble.SeedPersonalDeviceWrappedDEK(store, "personal-dek"); err != nil {
+		if err := keychain.SavePersonalDeviceWrappedDEK(store, "personal-dek"); err != nil {
 			t.Fatal(err)
 		}
 	}

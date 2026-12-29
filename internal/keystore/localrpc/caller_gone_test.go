@@ -225,7 +225,7 @@ func testDeviceKey() string {
 // held request whose App client gave up is not run once the lock frees.
 func TestAppComposedRouteWhoseClientGaveUpDoesNotRunLater(t *testing.T) {
 	owner := newHeldOwner(t, "/v1/device/forget")
-	if err := testdouble.SeedDeviceKey(owner.store, testDeviceKey()); err != nil {
+	if err := keychain.SaveDeviceKey(owner.store, testDeviceKey()); err != nil {
 		t.Fatal(err)
 	}
 	client := owner.openAppClient(t, 200*time.Millisecond)
@@ -251,7 +251,7 @@ func TestAppComposedRouteWhoseClientGaveUpDoesNotRunLater(t *testing.T) {
 // client gave up is not run once the lock frees.
 func TestAppRouteWhoseClientGaveUpDoesNotRunLater(t *testing.T) {
 	owner := newHeldOwner(t, "/v1/device/signout")
-	if err := testdouble.SeedPersonalDeviceWrappedDEK(owner.store, "WRAPPED-DEK"); err != nil {
+	if err := keychain.SavePersonalDeviceWrappedDEK(owner.store, "WRAPPED-DEK"); err != nil {
 		t.Fatal(err)
 	}
 	client := owner.openAppClient(t, 200*time.Millisecond)
@@ -280,7 +280,7 @@ func TestAppRouteWhoseClientGaveUpDoesNotRunLater(t *testing.T) {
 // even though the connection is still open.
 func TestRequestPastItsWriteDeadlineDoesNotRun(t *testing.T) {
 	owner := newHeldOwnerWithWrite(t, "/v1/device/signout", 200*time.Millisecond)
-	if err := testdouble.SeedPersonalDeviceWrappedDEK(owner.store, "WRAPPED-DEK"); err != nil {
+	if err := keychain.SavePersonalDeviceWrappedDEK(owner.store, "WRAPPED-DEK"); err != nil {
 		t.Fatal(err)
 	}
 	client := owner.openAppClient(t, 5*time.Second)
@@ -376,7 +376,7 @@ func TestAdmissionWaitThenCallerGoneIsRefused(t *testing.T) {
 // within its write deadline, runs once the lock frees and its answer arrives.
 func TestQueuedRequestWhoseCallerStillWaitsRuns(t *testing.T) {
 	owner := newHeldOwner(t, "/v1/device/signout")
-	if err := testdouble.SeedPersonalDeviceWrappedDEK(owner.store, "WRAPPED-DEK"); err != nil {
+	if err := keychain.SavePersonalDeviceWrappedDEK(owner.store, "WRAPPED-DEK"); err != nil {
 		t.Fatal(err)
 	}
 	client := owner.openAppClient(t, 5*time.Second)
