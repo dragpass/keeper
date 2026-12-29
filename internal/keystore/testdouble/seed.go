@@ -8,18 +8,25 @@ import (
 // SeedDeviceKey puts key in the device key slot, whatever the slot holds, so
 // a test starts from the state it names. Release code never overwrites a
 // device key this way: it creates one with keychain.EnsureDeviceKey and
-// replaces it through the key bundle rotation. The write does not take the
-// keychain process lock or run the key bundle recovery; a test of either
-// belongs in package keychain.
+// replaces it through the key bundle rotation. The write takes the keychain
+// process lock; it does not run the key bundle recovery, so a test of a
+// pending rotation belongs in package keychain.
 func SeedDeviceKey(store keychain.SecretStore, key string) error {
-	return store.Set(config.Service, config.DeviceKey, key)
+	return keychain.WithKeychainProcessLock(store, func() error {
+		return store.Set(config.Service, config.DeviceKey, key)
+	})
 }
 
-// SeedPersonalDeviceWrappedDEK puts wrapped in the device-wrapped DEK slot,
-// whatever the slot holds and whether or not a device key is stored. Release
-// code writes the slot through keychain.SealPersonalDeviceWrappedDEK,
-// keychain.AdoptPersonalDeviceWrappedDEK and the key bundle rotation. Like
-// SeedDeviceKey it takes no lock and runs no recovery.
+// SeedPersonalDeviceWrappedDEK stores wrapped as the device master through
+// keychain.SealPersonalDeviceWrappedDEK, the writer a release login uses,
+// with a seal that returns wrapped as it is. The write therefore does what
+// every release write of the slot does: it takes the keychain process lock,
+// runs the key bundle recovery and invalidates the stored provenance. A
+// device key must be stored first; without one it returns
+// keychain.ErrNoDeviceKey and writes nothing.
 func SeedPersonalDeviceWrappedDEK(store keychain.SecretStore, wrapped string) error {
-	return store.Set(config.Service, config.PersonalDeviceWrappedDEK, wrapped)
+	_, err := keychain.SealPersonalDeviceWrappedDEK(store, func(string) (string, error) {
+		return wrapped, nil
+	})
+	return err
 }

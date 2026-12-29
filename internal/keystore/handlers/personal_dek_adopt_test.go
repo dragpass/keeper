@@ -262,9 +262,7 @@ func TestPersonalDEKAdopt_RacingLoginKeepsTheLoginWrap(t *testing.T) {
 		go func() {
 			defer done.Done()
 			start.Wait()
-			_, _ = keychain.SealPersonalDeviceWrappedDEK(deps.Store, func(string) (string, error) {
-				return login, nil
-			})
+			_ = testdouble.SeedPersonalDeviceWrappedDEK(deps.Store, login)
 		}()
 		start.Done()
 		done.Wait()
