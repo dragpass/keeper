@@ -105,8 +105,18 @@ func TestProxyThatTakesOverSaysThatItsBinaryWasReplaced(t *testing.T) {
 		t.Fatalf("the owner still runs\n%s", owner.stderr.String())
 	}
 	data := pingData(t, proxy, "p2")
-	if !strings.Contains(proxy.stderr.String(), "this host took its address") {
-		t.Fatalf("the proxy did not take over\n%s", proxy.stderr.String())
+	// The proxy logs the takeover before it serves the frame, so its process
+	// has written the line by now. The test's copy of the process's standard
+	// error is filled by a goroutine of os/exec, which nothing orders before
+	// the read of the answer above: wait for the line instead of reading at
+	// once (a loaded runner read an empty buffer here, lv249).
+	tookOver := func() bool { return strings.Contains(proxy.stderr.String(), "this host took its address") }
+	deadline := time.Now().Add(10 * time.Second)
+	for !tookOver() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the proxy did not take over\n%s", proxy.stderr.String())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if data["hash"] != started {
 		t.Fatalf("hash = %v after the takeover, the process runs %v", data["hash"], started)
