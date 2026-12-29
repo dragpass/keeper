@@ -46,7 +46,7 @@ func caseAcceptsSet(t *testing.T, root *rsa.PrivateKey) {
 	}
 	if root != nil {
 		fp, _ := anchor.ComputeRootKeyFingerprint()
-		if pin, _ := keychain.GetRootPublicKeyFingerprint(store); pin != fp {
+		if pin, _ := store.Get(config.Service, config.DragPassServerRootPublicKeyFingerprint); pin != fp {
 			t.Fatalf("fingerprint pin %q, want %q", pin, fp)
 		}
 	}

@@ -17,6 +17,20 @@ func resetServerKeySlots(t *testing.T, store SecretStore) {
 	_ = krDelete(config.Service, config.DragPassServerRootPublicKeyFingerprint)
 }
 
+// GetRootPublicKeyFingerprint returns the stored root fingerprint, or "" when
+// none is stored. It is here, not in server_keys.go, because no release code
+// reads the slot: refresh_server_keys writes it after it has compared the
+// response's fingerprint with the built-in root key's.
+func GetRootPublicKeyFingerprint(store SecretStore) (string, error) {
+	val, err := store.Get(config.Service, config.DragPassServerRootPublicKeyFingerprint)
+	if err != nil {
+		// keyring's not-found can surface as various error types, so
+		// normalize to an empty value.
+		return "", nil
+	}
+	return val, nil
+}
+
 func TestSaveAndGetServerPublicKeyByVersion(t *testing.T) {
 	store := defaultKeyringStore()
 	resetServerKeySlots(t, store)

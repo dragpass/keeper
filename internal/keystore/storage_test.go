@@ -19,6 +19,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
@@ -206,7 +207,7 @@ func TestApp_SaveRootPublicKeyFingerprint_EmptyIsNoop(t *testing.T) {
 	if err := keychain.SaveRootPublicKeyFingerprint(app.Store, fp); err != nil {
 		t.Fatalf("save real fp: %v", err)
 	}
-	got, err := keychain.GetRootPublicKeyFingerprint(app.Store)
+	got, err := app.Store.Get(config.Service, config.DragPassServerRootPublicKeyFingerprint)
 	if err != nil || got != fp {
 		t.Fatalf("fp round-trip: got=%q err=%v", got, err)
 	}

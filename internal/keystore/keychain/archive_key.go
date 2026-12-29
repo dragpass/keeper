@@ -20,11 +20,6 @@ func SaveArchivePrivateKey(store SecretStore, privatePEM string) error {
 	return store.Set(config.Service, config.OrgArchivePrivateKey, privatePEM)
 }
 
-// GetArchivePrivateKey returns the stored archive private key PEM.
-func GetArchivePrivateKey(store SecretStore) (string, error) {
-	return store.Get(config.Service, config.OrgArchivePrivateKey)
-}
-
 // SaveArchivePublicKey stores the RSA archive public key PEM.
 func SaveArchivePublicKey(store SecretStore, publicPEM string) error {
 	return store.Set(config.Service, config.OrgArchivePublicKey, publicPEM)

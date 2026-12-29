@@ -6,6 +6,15 @@ import (
 	"github.com/dragpass/keeper/config"
 )
 
+// SavePersonalDeviceWrappedDEK stores the device-wrapped DEK, whatever the
+// slot holds and whether or not a device key is stored. Only tests call it,
+// to start from a given wrap: release code writes the slot through
+// SealPersonalDeviceWrappedDEK, AdoptPersonalDeviceWrappedDEK, a signup's
+// promotion and the key bundle rotation, each of which checks what this does
+// not. It stays in this package because it makes the write those make: under
+// the keychain process lock, after the key bundle recovery, with the stored
+// provenance invalidated. TestReleaseCodeDoesNotCallTheTestOnlyWriters fails
+// on a release caller.
 func SavePersonalDeviceWrappedDEK(store SecretStore, wrapped string) error {
 	return withPersonalKeyBundleLock(store, func() error {
 		if err := recoverPersonalKeyBundleLocked(store); err != nil {
