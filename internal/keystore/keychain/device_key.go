@@ -8,16 +8,6 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/secure"
 )
 
-// SaveDeviceKey stores the device key (Base64-encoded 32B AES-GCM key).
-func SaveDeviceKey(store SecretStore, key string) error {
-	return withPersonalKeyBundleLock(store, func() error {
-		if err := recoverPersonalKeyBundleLocked(store); err != nil {
-			return err
-		}
-		return saveDeviceKeyLocked(store, key)
-	})
-}
-
 // GetDeviceKey returns the device key (Base64-encoded 32B AES-GCM key).
 func GetDeviceKey(store SecretStore) (string, error) {
 	var key string

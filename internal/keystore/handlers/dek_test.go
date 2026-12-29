@@ -20,6 +20,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // setKeychainDeviceKey seeds the deviceKey into the test's per-Deps SecretStore
@@ -28,8 +29,8 @@ import (
 // the handler call to refresh the key.
 func setKeychainDeviceKey(t *testing.T, store keychain.SecretStore, deviceKey []byte) {
 	t.Helper()
-	if err := keychain.SaveDeviceKey(store, base64.StdEncoding.EncodeToString(deviceKey)); err != nil {
-		t.Fatalf("SaveDeviceKey: %v", err)
+	if err := testdouble.SeedDeviceKey(store, base64.StdEncoding.EncodeToString(deviceKey)); err != nil {
+		t.Fatalf("SeedDeviceKey: %v", err)
 	}
 }
 
@@ -46,7 +47,7 @@ func setKeychainDeviceKey(t *testing.T, store keychain.SecretStore, deviceKey []
 func signupDEKForTest(d Deps, password string) proto.BaseResponse {
 	pwBuf := memguard.NewBufferFromBytes([]byte(password))
 	defer pwBuf.Destroy()
-	data, resp := generateAndWrapDual(d, pwBuf, keychain.SavePersonalDeviceWrappedDEK)
+	data, resp := generateAndWrapDual(d, pwBuf, testdouble.SeedPersonalDeviceWrappedDEK)
 	if !resp.Success {
 		return resp
 	}

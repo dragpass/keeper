@@ -20,6 +20,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 )
@@ -81,7 +82,7 @@ func TestRefreshServerKeysAcceptsRootSignToolKeySets(t *testing.T) {
 			t.Fatalf("v%d slot not installed", k.Version)
 		}
 	}
-	if pin, _ := keychain.GetRootPublicKeyFingerprint(store); pin != reqs[1].RootPublicKeyFingerprint {
+	if pin, _ := store.Get(config.Service, config.DragPassServerRootPublicKeyFingerprint); pin != reqs[1].RootPublicKeyFingerprint {
 		t.Fatalf("fingerprint pin %q", pin)
 	}
 	// The tool's sets keep their order: the first one is now older.

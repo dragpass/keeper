@@ -100,7 +100,7 @@ func TestPersonalDEKAdopt_OccupiedSlotIsKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePersonalDeviceWrappedDEK(deps.Store, fresh); err != nil {
+	if err := testdouble.SeedPersonalDeviceWrappedDEK(deps.Store, fresh); err != nil {
 		t.Fatal(err)
 	}
 	data := adoptData(t, adopt(deps, wrapped))
@@ -262,7 +262,9 @@ func TestPersonalDEKAdopt_RacingLoginKeepsTheLoginWrap(t *testing.T) {
 		go func() {
 			defer done.Done()
 			start.Wait()
-			_ = keychain.SavePersonalDeviceWrappedDEK(deps.Store, login)
+			_, _ = keychain.SealPersonalDeviceWrappedDEK(deps.Store, func(string) (string, error) {
+				return login, nil
+			})
 		}()
 		start.Done()
 		done.Wait()
@@ -297,7 +299,7 @@ func TestDEKUnwrapAndEncryptWithAAD_SuppliedWrapNeverReachesTheSlot(t *testing.T
 	}
 
 	fresh, _ := crypto.AESGCMEncryptBase64(rand.Reader, deviceKey, make([]byte, 32))
-	if err := keychain.SavePersonalDeviceWrappedDEK(deps.Store, fresh); err != nil {
+	if err := testdouble.SeedPersonalDeviceWrappedDEK(deps.Store, fresh); err != nil {
 		t.Fatal(err)
 	}
 	if resp := seal(); !resp.Success {

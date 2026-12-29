@@ -87,7 +87,7 @@ func TestPersonalDEKLegacySlotWriteInvalidatesProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePersonalDeviceWrappedDEK(store, wrapped); err != nil {
+	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, wrapped); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := keychain.ReadPersonalDEKProvenance(store); err == nil {

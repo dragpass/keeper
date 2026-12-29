@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 func TestHandleRequest_Ping(t *testing.T) {
@@ -75,7 +76,7 @@ const validDeviceKeyB64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 
 func TestHandleRequest_DeleteDeviceKey(t *testing.T) {
 	app := newFacadeTestApp()
-	if err := keychain.SaveDeviceKey(app.Store, validDeviceKeyB64); err != nil {
+	if err := testdouble.SeedDeviceKey(app.Store, validDeviceKeyB64); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
 

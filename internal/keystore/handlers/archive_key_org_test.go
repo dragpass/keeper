@@ -256,7 +256,7 @@ func TestArchiveSplit_OrgScopedPreparationPreservesKeys(t *testing.T) {
 	if priv, err := keychain.OrgArchiveActiveSlot(testOrgA).GetPrivate(store); err != nil || priv == "" {
 		t.Fatal("A's private key must survive split preparation")
 	}
-	if priv, _ := keychain.GetArchivePrivateKey(store); priv == "" {
+	if priv, _ := keychain.OrgArchiveActiveSlot("").GetPrivate(store); priv == "" {
 		t.Fatal("the device-wide private key must survive an org-scoped split")
 	}
 	// A retry of the same operation returns the stored result without changing

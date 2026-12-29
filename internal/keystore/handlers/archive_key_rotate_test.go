@@ -249,9 +249,9 @@ func TestHandleArchiveKeyRotate_RewrapBeforeCommitUsesOldKey(t *testing.T) {
 	if resp := HandleArchiveKeyRotateCommit(deps, proto.ArchiveKeyRotateCommitRequest{}); !resp.Success {
 		t.Fatalf("commit failed: %s", resp.Error)
 	}
-	newPriv, err := keychain.GetArchivePrivateKey(store)
+	newPriv, err := keychain.OrgArchiveActiveSlot("").GetPrivate(store)
 	if err != nil {
-		t.Fatalf("GetArchivePrivateKey (new active): %v", err)
+		t.Fatalf("archive private key (new active): %v", err)
 	}
 	parsedNewPriv, err := crypto.ParsePrivateKey(newPriv)
 	if err != nil {

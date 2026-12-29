@@ -29,7 +29,7 @@ func TestArchiveSplitIntegrationPreservesOriginalBeforeConfirmation(t *testing.T
 	if !response.Success {
 		t.Fatal("split preparation refused")
 	}
-	actual, err := keychain.GetArchivePrivateKey(store)
+	actual, err := keychain.OrgArchiveActiveSlot("").GetPrivate(store)
 	if err != nil || actual != kp.PrivateKey {
 		t.Fatal("original archive key lost before server confirmation and participant proofs")
 	}

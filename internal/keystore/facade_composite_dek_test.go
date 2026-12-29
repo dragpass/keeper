@@ -20,6 +20,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // TestHandleAppRequest_GroupDEKGenerateAndOpen_JSONDispatch verifies that
@@ -111,7 +112,7 @@ func signupWraps(t *testing.T, password string, deviceKey []byte) DEKGenerateAnd
 // layer.
 func TestHandleRequest_DEKUnwrapEncrypt_FullFlow(t *testing.T) {
 	app := newFacadeTestApp()
-	if err := keychain.SaveDeviceKey(app.Store, base64.StdEncoding.EncodeToString(make([]byte, 32))); err != nil {
+	if err := testdouble.SeedDeviceKey(app.Store, base64.StdEncoding.EncodeToString(make([]byte, 32))); err != nil {
 		t.Fatalf("saveDeviceKey: %v", err)
 	}
 	if _, _, err := keychain.SetAccountBinding(app.Store, "6f1c2a8e-3b4d-4c5e-9f60-718293a4b5c6", "alice", true); err != nil {
@@ -176,7 +177,7 @@ func TestHandleRequest_DEKUnwrapEncrypt_FullFlow(t *testing.T) {
 // Replace the keychain deviceKey with a new value right before rotate.
 func TestHandleRequest_DEKRotateToDeviceKey_FullFlow(t *testing.T) {
 	app := newFacadeTestApp()
-	if err := keychain.SaveDeviceKey(app.Store, base64.StdEncoding.EncodeToString(make([]byte, 32))); err != nil {
+	if err := testdouble.SeedDeviceKey(app.Store, base64.StdEncoding.EncodeToString(make([]byte, 32))); err != nil {
 		t.Fatalf("saveDeviceKey (1): %v", err)
 	}
 
@@ -187,7 +188,7 @@ func TestHandleRequest_DEKRotateToDeviceKey_FullFlow(t *testing.T) {
 	for i := range deviceKey2 {
 		deviceKey2[i] = byte(0xAA)
 	}
-	if err := keychain.SaveDeviceKey(app.Store, base64.StdEncoding.EncodeToString(deviceKey2)); err != nil {
+	if err := testdouble.SeedDeviceKey(app.Store, base64.StdEncoding.EncodeToString(deviceKey2)); err != nil {
 		t.Fatalf("saveDeviceKey (2): %v", err)
 	}
 

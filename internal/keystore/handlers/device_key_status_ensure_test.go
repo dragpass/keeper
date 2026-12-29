@@ -73,7 +73,7 @@ func TestHandleDeviceKeyStatus_Absent(t *testing.T) {
 
 func TestHandleDeviceKeyStatus_PresentWithoutKeyBytes(t *testing.T) {
 	deps, log, store := newTestDeps(t)
-	if err := keychain.SaveDeviceKey(store, deviceKeySentinelB64); err != nil {
+	if err := testdouble.SeedDeviceKey(store, deviceKeySentinelB64); err != nil {
 		t.Fatal(err)
 	}
 	resp := HandleDeviceKeyStatus(deps, proto.DeviceKeyStatusRequest{})
@@ -86,7 +86,7 @@ func TestHandleDeviceKeyStatus_PresentWithoutKeyBytes(t *testing.T) {
 func TestHandleDeviceKeyStatus_InvalidStoredKeyIsNotEchoed(t *testing.T) {
 	deps, log, store := newTestDeps(t)
 	const malformed = "NOT_A_32_BYTE_KEY_DO_NOT_LEAK"
-	if err := keychain.SaveDeviceKey(store, malformed); err != nil {
+	if err := testdouble.SeedDeviceKey(store, malformed); err != nil {
 		t.Fatal(err)
 	}
 	resp := HandleDeviceKeyStatus(deps, proto.DeviceKeyStatusRequest{})
@@ -121,7 +121,7 @@ func TestHandleDeviceKeyEnsure_CreatesOnceInsideKeeper(t *testing.T) {
 
 func TestHandleDeviceKeyEnsure_KeepsExistingKey(t *testing.T) {
 	deps, log, store := newTestDeps(t)
-	if err := keychain.SaveDeviceKey(store, deviceKeySentinelB64); err != nil {
+	if err := testdouble.SeedDeviceKey(store, deviceKeySentinelB64); err != nil {
 		t.Fatal(err)
 	}
 	resp := HandleDeviceKeyEnsure(deps, proto.DeviceKeyEnsureRequest{})
@@ -137,7 +137,7 @@ func TestHandleDeviceKeyEnsure_KeepsExistingKey(t *testing.T) {
 func TestHandleDeviceKeyEnsure_RefusesToReplaceMalformedKey(t *testing.T) {
 	deps, log, store := newTestDeps(t)
 	const malformed = "NOT_A_32_BYTE_KEY_DO_NOT_LEAK"
-	if err := keychain.SaveDeviceKey(store, malformed); err != nil {
+	if err := testdouble.SeedDeviceKey(store, malformed); err != nil {
 		t.Fatal(err)
 	}
 	resp := HandleDeviceKeyEnsure(deps, proto.DeviceKeyEnsureRequest{})

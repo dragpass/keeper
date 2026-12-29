@@ -11,6 +11,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // interleaveAfter sends a Native Messaging frame right after a composed
@@ -48,7 +49,7 @@ func interleaveAfter(t *testing.T, server *Server, first, frame string) func() p
 
 func TestAppPasswordRewrapRunsAsOneUnit(t *testing.T) {
 	server := newTestServer(t)
-	if err := keychain.SaveDeviceKey(server.app.Store, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))); err != nil {
+	if err := testdouble.SeedDeviceKey(server.app.Store, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))); err != nil {
 		t.Fatal(err)
 	}
 	current := passwordWrap(t, "current-password", bytes.Repeat([]byte{0x22}, 32))
@@ -68,7 +69,7 @@ func TestAppPasswordRewrapRunsAsOneUnit(t *testing.T) {
 
 func TestAppDeviceForgetRunsAsOneUnit(t *testing.T) {
 	server, store, _, session, csrf := newKeyedRouteServer(t)
-	_ = keychain.SaveDeviceKey(store, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32)))
+	_ = testdouble.SeedDeviceKey(store, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32)))
 	wait := interleaveAfter(t, server, proto.ActionDeviceKeyStatus, `{"action":"`+proto.ActionDeleteDeviceKey+`"}`)
 
 	code, result, body := callRoute(t, server, session, csrf, "/v1/device/forget", map[string]any{})

@@ -37,7 +37,7 @@ func TestHandleArchiveKeyGenerate_CreatesAndIdempotent(t *testing.T) {
 	}
 
 	// The private key must be stored in its own slot.
-	priv, err := keychain.GetArchivePrivateKey(store)
+	priv, err := keychain.OrgArchiveActiveSlot("").GetPrivate(store)
 	if err != nil || priv == "" {
 		t.Fatalf("archive private key not stored: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestHandleArchiveKeyGenerate_DoesNotLeakPrivateKey(t *testing.T) {
 		t.Fatalf("generate failed: %s", resp.Error)
 	}
 
-	priv, err := keychain.GetArchivePrivateKey(store)
+	priv, err := keychain.OrgArchiveActiveSlot("").GetPrivate(store)
 	if err != nil || priv == "" {
 		t.Fatalf("archive private key not stored: %v", err)
 	}

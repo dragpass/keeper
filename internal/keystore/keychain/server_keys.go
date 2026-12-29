@@ -257,15 +257,3 @@ func SaveRootPublicKeyFingerprint(store SecretStore, fp string) error {
 	}
 	return store.Set(config.Service, config.DragPassServerRootPublicKeyFingerprint, fp)
 }
-
-// GetRootPublicKeyFingerprint returns the fingerprint stored in the
-// SecretStore, or "" if missing.
-func GetRootPublicKeyFingerprint(store SecretStore) (string, error) {
-	val, err := store.Get(config.Service, config.DragPassServerRootPublicKeyFingerprint)
-	if err != nil {
-		// keyring's not-found can surface as various error types, so
-		// normalize to an empty value.
-		return "", nil
-	}
-	return val, nil
-}

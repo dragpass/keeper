@@ -56,8 +56,8 @@ func seedAllIdentitySlots(t *testing.T, store keychain.SecretStore) map[string]s
 		config.PendingDragPassKeeperPublicKey:  keychain.SavePendingPublicKey,
 		config.PendingSignupPrepareInput:       keychain.SavePendingSignupPrepareInput,
 		config.SessionCode:                     keychain.SaveSessionCode,
-		config.PersonalDeviceWrappedDEK:        keychain.SavePersonalDeviceWrappedDEK,
-		config.DeviceKey:                       keychain.SaveDeviceKey,
+		config.PersonalDeviceWrappedDEK:        testdouble.SeedPersonalDeviceWrappedDEK,
+		config.DeviceKey:                       testdouble.SeedDeviceKey,
 	}
 	for name, fn := range save {
 		if err := fn(store, sentinels[name]); err != nil {

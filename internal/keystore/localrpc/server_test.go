@@ -657,7 +657,7 @@ func TestLocalRPCAppSignupUsesTypedKeeperRoutes(t *testing.T) {
 func TestLocalRPCRestoresDeviceMasterWithoutReturningWrappedMaterial(t *testing.T) {
 	server := newTestServer(t)
 	deviceKey := bytes.Repeat([]byte{0x5a}, 32)
-	if err := keychain.SaveDeviceKey(server.app.Store, base64.StdEncoding.EncodeToString(deviceKey)); err != nil {
+	if err := testdouble.SeedDeviceKey(server.app.Store, base64.StdEncoding.EncodeToString(deviceKey)); err != nil {
 		t.Fatal(err)
 	}
 	// The server's copy of a signup DEK: Base64(salt || iv || ciphertext)

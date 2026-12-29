@@ -6,6 +6,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // Until the server accepts the signup (save_session_code), the new DEK is
@@ -15,7 +16,7 @@ import (
 func TestAuthSignupPrepareKeepsTheNewDEKPendingUntilTheSessionCodeIsSaved(t *testing.T) {
 	deps, _, store := newTestDeps(t)
 	setKeychainDeviceKey(t, store, bytes.Repeat([]byte{0x44}, 32))
-	if err := keychain.SavePersonalDeviceWrappedDEK(store, "dek-from-an-earlier-identity"); err != nil {
+	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, "dek-from-an-earlier-identity"); err != nil {
 		t.Fatal(err)
 	}
 	first := HandleAuthSignupPrepare(deps, signupRequest())
@@ -57,7 +58,7 @@ func TestAuthSignupPrepareKeepsTheNewDEKPendingUntilTheSessionCodeIsSaved(t *tes
 // session-code save (login on another device, no pending keypair).
 func TestStalePendingSignupDEKIsDroppedNotPromoted(t *testing.T) {
 	_, _, store := newTestDeps(t)
-	if err := keychain.SavePersonalDeviceWrappedDEK(store, "active"); err != nil {
+	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, "active"); err != nil {
 		t.Fatal(err)
 	}
 	if err := keychain.SavePendingSignupDeviceWrappedDEK(store, "stale"); err != nil {

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
@@ -31,7 +32,7 @@ func TestApp_SaveGetDeviceKey_RoundTripWithMemoryStore(t *testing.T) {
 	app := NewApp(Deps{Store: store})
 
 	const sentinel = "ROUND_TRIP_DEVICE_KEY_VALUE"
-	if err := keychain.SaveDeviceKey(app.Store, sentinel); err != nil {
+	if err := testdouble.SeedDeviceKey(app.Store, sentinel); err != nil {
 		t.Fatalf("saveDeviceKey: %v", err)
 	}
 	if store.Size() != 1 {
@@ -53,7 +54,7 @@ func TestApp_DeleteDeviceKey_RemovesFromMemoryStore(t *testing.T) {
 	store := testdouble.NewMemorySecretStore()
 	app := NewApp(Deps{Store: store})
 
-	if err := keychain.SaveDeviceKey(app.Store, "v"); err != nil {
+	if err := testdouble.SeedDeviceKey(app.Store, "v"); err != nil {
 		t.Fatalf("saveDeviceKey: %v", err)
 	}
 	if err := keychain.DeleteDeviceKey(app.Store); err != nil {
@@ -136,7 +137,7 @@ func TestApp_SaveDeviceKey_TwoAppsAreIsolated(t *testing.T) {
 	app1 := NewApp(Deps{Store: store1})
 	app2 := NewApp(Deps{Store: store2})
 
-	if err := keychain.SaveDeviceKey(app1.Store, "v1"); err != nil {
+	if err := testdouble.SeedDeviceKey(app1.Store, "v1"); err != nil {
 		t.Fatalf("app1.saveDeviceKey: %v", err)
 	}
 	if store2.Size() != 0 {
@@ -206,7 +207,7 @@ func TestApp_SaveRootPublicKeyFingerprint_EmptyIsNoop(t *testing.T) {
 	if err := keychain.SaveRootPublicKeyFingerprint(app.Store, fp); err != nil {
 		t.Fatalf("save real fp: %v", err)
 	}
-	got, err := keychain.GetRootPublicKeyFingerprint(app.Store)
+	got, err := app.Store.Get(config.Service, config.DragPassServerRootPublicKeyFingerprint)
 	if err != nil || got != fp {
 		t.Fatalf("fp round-trip: got=%q err=%v", got, err)
 	}

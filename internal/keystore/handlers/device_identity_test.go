@@ -334,11 +334,11 @@ func TestAccountBindingSetRequest_Validates(t *testing.T) {
 func TestDeviceAccountStatus_ReportsWithoutKeyMaterial(t *testing.T) {
 	deps, log, store := newTestDeps(t)
 	seedActiveKeypairForRotateTest(t, store)
-	if err := keychain.SaveDeviceKey(store, deviceKeySentinelB64); err != nil {
+	if err := testdouble.SeedDeviceKey(store, deviceKeySentinelB64); err != nil {
 		t.Fatal(err)
 	}
 	const wrapped = "WRAPPED_DEVICE_MASTER_SENTINEL"
-	if err := keychain.SavePersonalDeviceWrappedDEK(store, wrapped); err != nil {
+	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, wrapped); err != nil {
 		t.Fatal(err)
 	}
 	ensureDeviceID(t, deps, identityTestCandidate)
@@ -383,7 +383,7 @@ func TestDeviceAccountStatus_EmptyDeviceWritesNothing(t *testing.T) {
 // a personal token, so it is no device master.
 func TestDeviceAccountStatus_WrappedDEKWithoutDeviceKeyIsNoDeviceMaster(t *testing.T) {
 	deps, _, store := newTestDeps(t)
-	if err := keychain.SavePersonalDeviceWrappedDEK(store, "wrapped"); err != nil {
+	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, "wrapped"); err != nil {
 		t.Fatal(err)
 	}
 	if deviceStatus(t, deps).DeviceMasterPresent {
@@ -409,11 +409,11 @@ func TestDeviceAccountStatus_MalformedBindingIsStorageFailure(t *testing.T) {
 func TestDeviceSignout_RemovesOnlyTheDeviceMaster(t *testing.T) {
 	deps, log, store := newTestDeps(t)
 	seedActiveKeypairForRotateTest(t, store)
-	if err := keychain.SaveDeviceKey(store, deviceKeySentinelB64); err != nil {
+	if err := testdouble.SeedDeviceKey(store, deviceKeySentinelB64); err != nil {
 		t.Fatal(err)
 	}
 	const wrapped = "WRAPPED_DEVICE_MASTER_SENTINEL"
-	if err := keychain.SavePersonalDeviceWrappedDEK(store, wrapped); err != nil {
+	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, wrapped); err != nil {
 		t.Fatal(err)
 	}
 	saveLeafFor(t, store, leafTestDeviceID, true)
@@ -494,11 +494,11 @@ func TestDeviceSignout_IsIdempotentAndWorksWithoutABinding(t *testing.T) {
 func TestAccountBindingSignout_KeepsKeysAndBumpsGeneration(t *testing.T) {
 	deps, log, store := newTestDeps(t)
 	seedActiveKeypairForRotateTest(t, store)
-	if err := keychain.SaveDeviceKey(store, deviceKeySentinelB64); err != nil {
+	if err := testdouble.SeedDeviceKey(store, deviceKeySentinelB64); err != nil {
 		t.Fatal(err)
 	}
 	const wrapped = "WRAPPED_DEVICE_MASTER_SENTINEL"
-	if err := keychain.SavePersonalDeviceWrappedDEK(store, wrapped); err != nil {
+	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, wrapped); err != nil {
 		t.Fatal(err)
 	}
 	ensureDeviceID(t, deps, "")
@@ -632,7 +632,7 @@ func (failingDeleteStore) Delete(string, string) error {
 
 func TestDeviceSignout_StoreErrorTextIsNotEchoed(t *testing.T) {
 	deps, log, store := newTestDeps(t)
-	if err := keychain.SavePersonalDeviceWrappedDEK(store, "wrapped"); err != nil {
+	if err := testdouble.SeedPersonalDeviceWrappedDEK(store, "wrapped"); err != nil {
 		t.Fatal(err)
 	}
 	deps.Store = failingDeleteStore{store}

@@ -1,6 +1,7 @@
 // Package testdouble holds the in-memory stand-ins unit tests inject through
 // Deps: a secret store, a capturing logger, and server signature verifiers
-// that always pass or always fail.
+// that always pass or always fail. It also holds the seeders that put a
+// starting state in a store in a way release code never does.
 //
 // Only _test.go files may import it. AlwaysOKVerifier accepts every server
 // signature, so a production path that reached it would trust anything the

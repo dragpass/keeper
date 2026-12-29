@@ -88,7 +88,7 @@ func TestArchiveQuorum_FullFlowRoundTrip(t *testing.T) {
 	if len(splitData.Shares) != total {
 		t.Fatalf("got %d shares, want %d", len(splitData.Shares), total)
 	}
-	if pk, _ := keychain.GetArchivePrivateKey(store); pk != archiveKP.PrivateKey {
+	if pk, _ := keychain.OrgArchiveActiveSlot("").GetPrivate(store); pk != archiveKP.PrivateKey {
 		t.Fatal("archive private key must survive split preparation")
 	}
 	// public key must be preserved.
@@ -174,7 +174,7 @@ func TestArchiveQuorum_SplitPreparationPreservesOriginalKey(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("split preparation failed: %s", response.ErrorCode)
 	}
-	stored, err := keychain.GetArchivePrivateKey(store)
+	stored, err := keychain.OrgArchiveActiveSlot("").GetPrivate(store)
 	if err != nil || stored != archive.PrivateKey {
 		t.Fatal("split preparation must preserve the original archive private key")
 	}
@@ -221,7 +221,7 @@ func TestArchiveQuorum_SplitPreparationRetriesSameStoredShares(t *testing.T) {
 	if stale := prepareUnboundArchiveKeySplit(restarted, request); stale.Success {
 		t.Fatal("old preparation must not be returned after the active key changes")
 	}
-	if stored, err := keychain.GetArchivePrivateKey(store); err != nil || stored != archive.PrivateKey {
+	if stored, err := keychain.OrgArchiveActiveSlot("").GetPrivate(store); err != nil || stored != archive.PrivateKey {
 		t.Fatal("split retry must preserve the original archive private key")
 	}
 }
@@ -243,7 +243,7 @@ func TestArchiveQuorum_SplitPreparationStoreFailurePreservesKeyAndReturnsNoShare
 	if response.Success || response.Data != nil {
 		t.Fatal("failed durable preparation must return no wrapped shares")
 	}
-	if stored, err := keychain.GetArchivePrivateKey(store); err != nil || stored != archive.PrivateKey {
+	if stored, err := keychain.OrgArchiveActiveSlot("").GetPrivate(store); err != nil || stored != archive.PrivateKey {
 		t.Fatal("failed durable preparation must preserve the original archive key")
 	}
 }
@@ -263,7 +263,7 @@ func TestArchiveQuorum_SplitPreparationRequiresRecoverablePublicSlot(t *testing.
 	if response.Success || response.Data != nil {
 		t.Fatal("missing source public slot must not produce unrecoverable shares")
 	}
-	if stored, err := keychain.GetArchivePrivateKey(store); err != nil || stored != archive.PrivateKey {
+	if stored, err := keychain.OrgArchiveActiveSlot("").GetPrivate(store); err != nil || stored != archive.PrivateKey {
 		t.Fatal("missing public slot must preserve the private key")
 	}
 }
@@ -469,7 +469,7 @@ func TestArchiveQuorum_SplitPreservesAccountSlotAndReportsFingerprint(t *testing
 	}
 
 	// Both private slots remain intact until authenticated finalization.
-	if pk, _ := keychain.GetArchivePrivateKey(store); pk != orgKP.PrivateKey {
+	if pk, _ := keychain.OrgArchiveActiveSlot("").GetPrivate(store); pk != orgKP.PrivateKey {
 		t.Fatal("org archive private key must survive split preparation")
 	}
 	if pk, _ := keychain.GetAccountArchivePrivateKey(store); pk != accountKP.PrivateKey {
