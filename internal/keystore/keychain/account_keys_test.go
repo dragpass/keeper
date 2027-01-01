@@ -225,6 +225,51 @@ func TestEveryReaderForUseRefusesDuringAStoppedPromotion(t *testing.T) {
 	}
 }
 
+// A staged slot whose promotion stopped is the only complete set of keys on
+// the device, and the server already holds them. Staging another set over it
+// is refused; before the first write and after the last one it is not.
+func TestStagingDoesNotReplaceAHalfPromotedSlot(t *testing.T) {
+	for _, slot := range []struct {
+		name    string
+		keys    accountKeySlot
+		stage   func(SecretStore, AccountKeys) error
+		refusal error
+	}{
+		{"signup or rotation", pendingAccountKeys, StagePendingAccountKeys, ErrAccountKeyRotationPending},
+		{"recovery", pendingRecoveryAccountKeys, StagePendingRecoveryKeypair, ErrAccountKeyStaged},
+	} {
+		for _, withActive := range []bool{false, true} {
+			for written := 0; written <= AccountKeyPromotionWrites; written++ {
+				staged, next := newTestAccountKeys(t), newTestAccountKeys(t)
+				store := NewMemorySecretStore()
+				if withActive {
+					if err := activeAccountKeys.write(store, newTestAccountKeys(t), nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := slot.stage(store, staged); err != nil {
+					t.Fatal(err)
+				}
+				_ = promoteAccountKeys(&writeLimitStore{MemorySecretStore: store, allowed: written}, staged)
+
+				want := next
+				err := slot.stage(store, next)
+				if written > 0 && written < AccountKeyPromotionWrites {
+					want = staged
+					if !errors.Is(err, slot.refusal) {
+						t.Errorf("%s, active %t, after %d writes: %v, want %v", slot.name, withActive, written, err, slot.refusal)
+					}
+				} else if err != nil {
+					t.Errorf("%s, active %t, after %d writes: %v", slot.name, withActive, written, err)
+				}
+				if got, ok, err := slot.keys.read(store); err != nil || !ok || got != want {
+					t.Errorf("%s, active %t, after %d writes: the slot holds other keys (%v)", slot.name, withActive, written, err)
+				}
+			}
+		}
+	}
+}
+
 // Every combination of one generation's item in the other's place is refused.
 func TestActiveKeysOfTwoGenerationsAreRefused(t *testing.T) {
 	a, b := newTestAccountKeys(t), newTestAccountKeys(t)

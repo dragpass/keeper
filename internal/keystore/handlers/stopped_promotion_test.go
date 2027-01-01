@@ -133,3 +133,40 @@ func TestThePendingSignInResumesAStoppedPromotion(t *testing.T) {
 		}
 	}
 }
+
+// Another RK24 recovery does not replace the staged keys of one whose
+// promotion stopped, and that one can still be finished.
+func TestARecoveryDoesNotReplaceAHalfPromotedOne(t *testing.T) {
+	for written := 1; written < keychain.AccountKeyPromotionWrites; written++ {
+		stage := newRecoveryStage(t, true)
+		first := stage.prepare(t)
+		stopPromotionAfter(t, stage.store, "recovery", written)
+		before := stage.store.Snapshot()
+
+		response := HandleAuthRecoveryPrepare(stage.deps, stage.prepareRequest(stage.begin(t, stageRecoveryKey)))
+		assertRefused(t, response, errs.ErrCodeAccountKeyStaged, fmt.Sprintf("another recovery after %d writes", written))
+		assertSnapshot(t, stage.store, before, "a refused recovery")
+
+		if response := saveSessionCode(stage.deps, serverSessionCode(t, first.NewEncryptionPublicKey, stageNewSession)); !response.Success {
+			t.Fatalf("finishing the first recovery after %d writes: %s", written, response.Error)
+		}
+		if signing, err := keychain.GetSigningPrivateKeyForUse(stage.store); err != nil || signing == stage.oldKey.pair.PrivateKey {
+			t.Fatalf("after %d writes the first recovery's keys are not active: %v", written, err)
+		}
+	}
+}
+
+// Nor does another signup: on a device without an active key the staged
+// signup answers first, whatever its promotion reached.
+func TestASignupDoesNotReplaceAHalfPromotedOne(t *testing.T) {
+	for written := 1; written < keychain.AccountKeyPromotionWrites; written++ {
+		device := newPendingDevice(t, "signup", false)
+		stopPromotionAfter(t, device.store, "signup", written)
+		before := device.store.Snapshot()
+		response := HandleAuthSignupPrepare(device.deps, proto.AuthSignupPrepareRequest{
+			Alias: pendingAlias, Password: pendingPassword, RecoveryKey: stageRecoveryKey,
+		})
+		assertRefused(t, response, errs.ErrCodeSignupPending, fmt.Sprintf("another signup after %d writes", written))
+		assertSnapshot(t, device.store, before, "a refused signup")
+	}
+}
