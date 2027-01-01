@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -137,4 +138,46 @@ func TestAccountKeysDoTheirJobUntilWiped(t *testing.T) {
 	var noOpener *EncryptionPrivateKey
 	noSigner.Wipe()
 	noOpener.Wipe()
+}
+
+func TestOneKeyInBothRolesIsRecognised(t *testing.T) {
+	first, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	respell := func(text string) string { return strings.ReplaceAll(text, "\n", "\r\n") }
+	signing, err := AccountSigningKey.ParsePublic(first.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		public, private string
+		same            bool
+	}{
+		"the same PEM":     {first.PublicKey, first.PrivateKey, true},
+		"another spelling": {respell(first.PublicKey), respell(first.PrivateKey), true},
+		"another key":      {second.PublicKey, second.PrivateKey, false},
+	} {
+		encryption, err := AccountEncryptionKey.ParsePublic(c.public)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if encryption.IsSigningKey(signing) != c.same {
+			t.Errorf("%s: public keys, want same=%t", name, c.same)
+		}
+		if same, err := SamePrivateKey([]byte(first.PrivateKey), []byte(c.private)); err != nil || same != c.same {
+			t.Errorf("%s: private keys same=%t (%v), want %t", name, same, err, c.same)
+		}
+	}
+	var none *EncryptionPublicKey
+	if none.IsSigningKey(signing) {
+		t.Error("no key is the signing key")
+	}
+	if _, err := SamePrivateKey([]byte(first.PrivateKey), []byte("no PEM")); err == nil {
+		t.Error("a text without a key was compared")
+	}
 }

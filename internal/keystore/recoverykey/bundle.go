@@ -14,6 +14,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 )
 
 const (
@@ -51,7 +53,8 @@ func BuildBundle(signingKeyPEM, encryptionKeyPEM []byte) ([]byte, error) {
 
 // ParseBundle splits a decrypted bundle into the two PKCS#8 PEMs. It refuses
 // anything else: a bare PEM (the form before v2), another version, a missing,
-// empty, repeated or unknown field, trailing data.
+// empty, repeated or unknown field, trailing data, a PEM that holds no key,
+// one key in both places.
 //
 // The caller wipes plaintext and, on success, both returned buffers. On
 // failure nothing is returned and every copy made here is wiped.
@@ -81,11 +84,16 @@ func ParseBundle(plaintext []byte) (signingKeyPEM, encryptionKeyPEM []byte, err 
 		zeroize(encryptionKeyPEM)
 		return nil, nil, ErrBundleMalformed
 	}
+	if same, err := crypto.SamePrivateKey(signingKeyPEM, encryptionKeyPEM); err != nil || same {
+		zeroize(signingKeyPEM)
+		zeroize(encryptionKeyPEM)
+		return nil, nil, ErrBundleMalformed
+	}
 	return signingKeyPEM, encryptionKeyPEM, nil
 }
 
 // isPrivateKeyPEM checks the frame and the alphabet of one PKCS#8 PEM block.
-// The key inside is parsed by its role where it is used.
+// Whether the key inside is one its role accepts is checked where it is used.
 func isPrivateKeyPEM(value []byte) bool {
 	if !bytes.HasPrefix(value, []byte(bundlePEMHeader)) || !bytes.HasSuffix(value, []byte(bundlePEMFooter)) ||
 		len(value) <= len(bundlePEMHeader)+len(bundlePEMFooter) {

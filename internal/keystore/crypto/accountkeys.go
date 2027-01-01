@@ -8,6 +8,11 @@
 
 package crypto
 
+import (
+	"encoding/pem"
+	"errors"
+)
+
 // Verifier checks signatures, Signer makes them, Wrapper encrypts to a key
 // and Unwrapper opens what was encrypted to it.
 type (
@@ -62,6 +67,12 @@ func (k *SigningPublicKey) Verify(message, signature []byte) error {
 // from. A nil key equals nothing.
 func (k *EncryptionPublicKey) Equal(other *EncryptionPublicKey) bool {
 	return k != nil && other != nil && k.key.Equal(&other.key)
+}
+
+// IsSigningKey reports whether the encryption key is the signing key, whatever
+// PEM text each came from.
+func (k *EncryptionPublicKey) IsSigningKey(signing *SigningPublicKey) bool {
+	return k != nil && signing != nil && k.key.Equal(&signing.key)
 }
 
 // SPKIFingerprint is the lowercase hex SHA-256 of the key's DER
@@ -162,6 +173,31 @@ func (r encryptionRole) ParsePrivate(privateKeyPEM string) (*EncryptionPrivateKe
 		return nil, err
 	}
 	return &EncryptionPrivateKey{key: key}, nil
+}
+
+// SamePrivateKey reports whether two PKCS#8 PEMs hold one key, whatever text
+// spells it. It takes bytes the caller wipes and wipes what it decodes.
+func SamePrivateKey(a, b []byte) (bool, error) {
+	first, err := parsePrivatePEMBytes(a)
+	if err != nil {
+		return false, err
+	}
+	defer first.Wipe()
+	second, err := parsePrivatePEMBytes(b)
+	if err != nil {
+		return false, err
+	}
+	defer second.Wipe()
+	return first.Public().Equal(second.Public()), nil
+}
+
+func parsePrivatePEMBytes(privateKeyPEM []byte) (*PrivateKey, error) {
+	block, _ := pem.Decode(privateKeyPEM)
+	if block == nil {
+		return nil, errors.New("failed to decode PEM block")
+	}
+	defer clear(block.Bytes)
+	return ParsePrivateKeyDER(block.Bytes)
 }
 
 func (r PEMRole) parsePrivate(privateKeyPEM string) (*PrivateKey, error) {

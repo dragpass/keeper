@@ -693,7 +693,8 @@ dragpass.account-encryption-key|1|<account_id>|<signing_fp>|<encryption_fp>|<alg
 (lowercase hex SHA-256 of its PEM bytes) and `alg` is `rsa-oaep-sha256-2048`,
 the only label Keeper makes or accepts. The signature travels as standard
 Base64. It names the signing key, so it does not carry over to the account's
-next one.
+next one. A statement whose encryption key is the signing key itself, in any
+PEM spelling, fails.
 
 |Value|Response fields|Request fields|
 |---|---|---|
@@ -759,9 +760,9 @@ under the RK24 wrap key as Base64(IV(12) || AES-256-GCM), is
 {"v":2,"signing_key":"<PKCS#8 PEM>","encryption_key":"<PKCS#8 PEM>"}
 ```
 
-Anything else is refused with `crypto_failure` before a recovery handle is
-opened, a bare PEM included. `recovery_key_version` versions the key
-derivation, not this container.
+The two are different keys. Anything else is refused with `crypto_failure`
+before a recovery handle is opened, a bare PEM included.
+`recovery_key_version` versions the key derivation, not this container.
 
 ### User keypair rotation (Phase 13e + 14a)
 

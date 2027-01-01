@@ -44,7 +44,8 @@ func AccountEncryptionKeyCanonical(accountID, signingFingerprint, encryptionFing
 
 // VerifyAccountEncryptionKey checks the statement for accountID, the two PEM
 // texts and alg, and returns the encryption key only when it verifies under
-// the signing key. Every failure is ErrEncryptionKeyNotVouched: which part was
+// the signing key. A signing key that vouches for itself is refused: no key
+// does both jobs. Every failure is ErrEncryptionKeyNotVouched: which part was
 // wrong helps only the one who supplied it.
 func VerifyAccountEncryptionKey(
 	accountID, signingPublicKeyPEM, encryptionPublicKeyPEM, alg, signatureB64 string,
@@ -58,6 +59,9 @@ func VerifyAccountEncryptionKey(
 	}
 	encryptionKey, err := crypto.AccountEncryptionKey.ParsePublic(encryptionPublicKeyPEM)
 	if err != nil {
+		return nil, ErrEncryptionKeyNotVouched
+	}
+	if encryptionKey.IsSigningKey(signingKey) {
 		return nil, ErrEncryptionKeyNotVouched
 	}
 	signature, err := base64.StdEncoding.DecodeString(signatureB64)
