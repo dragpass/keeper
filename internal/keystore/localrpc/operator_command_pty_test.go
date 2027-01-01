@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,25 +23,33 @@ import (
 type ptyCommand struct {
 	master, slave *os.File
 	screen        *processOutput
+	shell         int // process id, also of its session and process group
 }
 
 const ptyShell = `trap : INT; "$0" "$@"; echo "exit=$?"; read -r next; echo "next=[$next]"; sleep 60`
 
 func startOnPTY(t *testing.T, cmd *exec.Cmd) *ptyCommand {
 	t.Helper()
+	return startShellOnPTY(t, cmd.Env, append([]string{"/bin/sh", "-c", ptyShell}, cmd.Args...)...)
+}
+
+func startShellOnPTY(t *testing.T, env []string, args ...string) *ptyCommand {
+	t.Helper()
 	master, slave := openPTY(t)
 	p := &ptyCommand{master: master, slave: slave, screen: &processOutput{}}
-	shell := exec.Command("/bin/sh", append([]string{"-c", ptyShell}, cmd.Args...)...)
-	shell.Env = cmd.Env
+	shell := exec.Command(args[0], args[1:]...)
+	shell.Env = append(append([]string{}, env...), "TERM=dumb")
 	shell.Stdin, shell.Stdout, shell.Stderr = slave, slave, slave
 	// The shell's controlling terminal, so Ctrl+C arrives as a signal.
 	shell.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	if err := shell.Start(); err != nil {
 		t.Fatal(err)
 	}
+	p.shell = shell.Process.Pid
 	go func() { _, _ = io.Copy(p.screen, master) }()
 	t.Cleanup(func() {
-		// The session's own process group: the shell and what it runs.
+		// The shell and what it runs. An interactive shell gives a command a
+		// group of its own; that one ends with the session's terminal.
 		_ = syscall.Kill(-shell.Process.Pid, syscall.SIGKILL)
 		_ = shell.Wait()
 	})
@@ -176,6 +186,128 @@ func TestOperatorCommandExpiresOnARealTerminal(t *testing.T) {
 	c.checkShellReadsOnlyWhatIsTypedNow(t)
 	if data := p.result(t, operatorTestChallenge); data["state"] != "expired" {
 		t.Fatalf("state = %v", data)
+	}
+}
+
+// keyPromptOf starts the command and stops at the key prompt.
+func keyPromptOf(t *testing.T, p *operatorProcess, lifetime time.Duration) *ptyCommand {
+	t.Helper()
+	p.open(t, operatorTestChallenge, "start", lifetime)
+	c := startOnPTY(t, p.command(t))
+	c.waitFor(t, `Type "yes" to continue: `, 1)
+	c.typeText(t, "yes\n")
+	c.waitFor(t, keyPrompt, 1)
+	return c
+}
+
+// commandPID finds the command by its exact command line: this test's own
+// temporary binary, started by this test's own shell.
+func (p *ptyCommand) commandPID(t *testing.T) int {
+	t.Helper()
+	output, err := exec.Command("ps", "-axo", "pid=,ppid=,args=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for line := range strings.Lines(string(output)) {
+		fields := strings.Fields(line)
+		if len(fields) != 5 || fields[1] != strconv.Itoa(p.shell) || fields[2] != builtKeeper(t) || fields[3] != "operator" || fields[4] != "recovery-key" {
+			continue
+		}
+		if found != 0 {
+			t.Fatal("two commands run under this test's shell")
+		}
+		if found, err = strconv.Atoi(fields[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found == 0 {
+		t.Fatal("the command does not run")
+	}
+	return found
+}
+
+// Ctrl+Z at the key prompt does nothing. Interactive bash and zsh turn the
+// echo on when they bring a stopped command back, and the key would show.
+func TestOperatorCommandCtrlZKeepsTheKeyHidden(t *testing.T) {
+	for _, shell := range [][]string{{"/bin/bash", "--norc", "--noprofile", "-i"}, {"/bin/zsh", "-f", "-i"}, {"/bin/dash", "-i"}} {
+		t.Run(filepath.Base(shell[0]), func(t *testing.T) {
+			if _, err := os.Stat(shell[0]); err != nil {
+				t.Skip("this computer does not have the shell")
+			}
+			p := startOperatorProcess(t)
+			p.open(t, operatorTestChallenge, "start", 10*time.Minute)
+			command := p.command(t)
+			c := startShellOnPTY(t, command.Env, shell...)
+			c.typeText(t, strings.Join(command.Args, " ")+"; echo exit=$?\n")
+			c.waitFor(t, `Type "yes" to continue: `, 1)
+			c.typeText(t, "yes\n")
+			c.waitFor(t, keyPrompt, 1)
+			waitUntil(t, "the echo to go off", 5*time.Second, func() bool { return !c.echoes(t) })
+			c.typeText(t, operatorTestKey[:6]+"\x1a")
+			// A shell that got the terminal back would take this as its command.
+			time.Sleep(500 * time.Millisecond)
+			c.typeText(t, "fg\n")
+			time.Sleep(500 * time.Millisecond)
+			if c.echoes(t) {
+				t.Error("the echo is on at the key prompt")
+			}
+			c.typeText(t, operatorTestKey+"\n")
+			c.waitFor(t, "Confirmed.", 1)
+			if strings.Contains(c.screen.String(), operatorTestKey) {
+				t.Error("the key was shown on the screen")
+			}
+		})
+	}
+}
+
+// No program can ignore SIGSTOP. When the command goes on after one, it turns
+// the echo off again, whatever the shell did with the terminal in between.
+func TestOperatorCommandHidesTheKeyAgainAfterAStop(t *testing.T) {
+	p := startOperatorProcess(t)
+	c := keyPromptOf(t, p, 10*time.Minute)
+	pid := c.commandPID(t)
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	mode, err := unix.IoctlGetTermios(int(c.slave.Fd()), ptyGetTermios)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode.Lflag |= unix.ECHO
+	if err := unix.IoctlSetTermios(int(c.slave.Fd()), ptySetTermios, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the echo to go off again", 5*time.Second, func() bool { return !c.echoes(t) })
+	c.typeText(t, operatorTestKey+"\n")
+	if code := c.wait(t); code != "0" {
+		t.Fatalf("exit %s:\n%s", code, c.screen.String())
+	}
+	c.checkShellReadsOnlyWhatIsTypedNow(t)
+}
+
+// Every signal that ends the command cancels the request and leaves the
+// terminal as Ctrl+C does.
+func TestOperatorCommandEndedByASignal(t *testing.T) {
+	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT} {
+		t.Run(signal.String(), func(t *testing.T) {
+			p := startOperatorProcess(t)
+			c := keyPromptOf(t, p, 10*time.Minute)
+			c.typeText(t, operatorTestKey[:12])
+			if err := syscall.Kill(c.commandPID(t), signal); err != nil {
+				t.Fatal(err)
+			}
+			if code := c.wait(t); code != "1" {
+				t.Errorf("exit %s", code)
+			}
+			if data := p.result(t, operatorTestChallenge); data["state"] != "cancelled" {
+				t.Errorf("state = %v", data["state"])
+			}
+			c.checkShellReadsOnlyWhatIsTypedNow(t)
+		})
 	}
 }
 

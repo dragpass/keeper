@@ -9,7 +9,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const ptyGetTermios = unix.TIOCGETA
+const (
+	ptyGetTermios = unix.TIOCGETA
+	ptySetTermios = unix.TIOCSETA
+)
 
 func openPTY(t *testing.T) (master, slave *os.File) {
 	t.Helper()
