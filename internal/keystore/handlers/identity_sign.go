@@ -53,7 +53,7 @@ func HandleSignAliasWithTimestamp(d Deps, req proto.SignAliasWithTimestampReques
 func HandleSignChallengeToken(d Deps, req proto.SignChallengeTokenRequest) proto.BaseResponse {
 	d.Logger.Println("challenge token signing request processing...")
 
-	challenge, resp, ok := acceptAccountChallenge(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "challenge token signing")
+	challenge, resp, ok := acceptAccountChallengeOrRequest(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "challenge token signing")
 	if !ok {
 		return resp
 	}

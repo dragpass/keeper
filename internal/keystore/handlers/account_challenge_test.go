@@ -16,7 +16,10 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
-const uuidChallenge = "0b6f7f9e-3f0e-4c39-9a53-8d1f6f2f7a10"
+const (
+	uuidChallenge = "0b6f7f9e-3f0e-4c39-9a53-8d1f6f2f7a10"
+	serverRequest = "dragpass.operatorhandoff|1|c1|" + testdouble.AccountID + "|device|https://console.dragpass.app|1758240000|1758240120"
+)
 
 // challengeSigner is one action that signs a challenge its caller hands over
 // with an account signing key. Every server signature in its request is valid,
@@ -124,7 +127,29 @@ func TestAStatementIsNotSignedAsAChallenge(t *testing.T) {
 				t.Errorf("%s with %s changed the keyring", name, what)
 			}
 		}
-		response, signatures := signer.run(uuidChallenge)
+		// A request the server writes in full. Only the sign-in action signs
+		// one, with the active key; the keys of a rotation, a recovery or a
+		// pending sign-in sign a token and nothing else.
+		before := signer.store.Snapshot()
+		response, signatures := signer.run(serverRequest)
+		if name == "signchallengetoken" {
+			if !response.Success {
+				t.Errorf("%s with a server request: %s (%s)", name, response.Error, response.ErrorCode)
+			}
+			for publicKey, signature := range signatures {
+				if !verifiesWith(t, publicKey, serverRequest, signature) {
+					t.Errorf("%s with a server request: the signature is not the account key's", name)
+				}
+			}
+		} else if response.Success || response.ErrorCode != string(errs.ErrCodeValidation) || response.Data != nil {
+			t.Errorf("%s with a server request: success %t, code %q; want validation_error without data",
+				name, response.Success, response.ErrorCode)
+		}
+		if !maps.Equal(before, signer.store.Snapshot()) {
+			t.Errorf("%s with a server request changed the keyring", name)
+		}
+
+		response, signatures = signer.run(uuidChallenge)
 		if !response.Success {
 			t.Errorf("%s with a UUID: %s (%s)", name, response.Error, response.ErrorCode)
 			continue

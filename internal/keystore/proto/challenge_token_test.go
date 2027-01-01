@@ -27,9 +27,44 @@ func TestValidateChallengeToken(t *testing.T) {
 	}
 }
 
+func TestValidateChallengeOrServerRequest(t *testing.T) {
+	const account = "11111111-2222-4333-8444-555555555555"
+	accepted := []string{
+		"0b6f7f9e-3f0e-4c39-9a53-8d1f6f2f7a10",
+		"dragpass.operatorhandoff|1|c1|" + account + "|device|https://console.dragpass.app:8443|1758240000|1758240120",
+		"dragpass.orgipemergency|1|a|b|c|d|add_observed_ip|203.0.113.7/32|" + strings.Repeat("a", 64) + "|" + strings.Repeat("b", 64) + "|3|600|3600|1758240000|1758240120",
+		"dragpass.orgipemergencyexec|1|a|b|c|d|e|2001:db8::/64|" + strings.Repeat("b", 64) + "|3|1758240000|1758240120",
+		"dragpass.orgipoperator|1|challenge|request|org",
+		"dragpass.orgemergencycode|1|org|" + account + "|4",
+		"dragpass.operatorhandoff|1|" + strings.Repeat("x", 2048-len("dragpass.operatorhandoff|1|")),
+	}
+	for _, text := range accepted {
+		if err := ValidateChallengeOrServerRequest(text); err != nil {
+			t.Errorf("%q is refused: %v", text, err)
+		}
+	}
+	for _, text := range []string{
+		"",
+		"a|b",
+		// The domain is listed by its whole first two fields.
+		"dragpass.operatorhandoff|2|c1", "dragpass.operatorhandoffx|1|c1", "dragpass.operatorhandoff", "dragpass.operatorhandoff|1",
+		" dragpass.operatorhandoff|1|c1", "Dragpass.operatorhandoff|1|c1",
+		// An account statement placed after a listed domain's name is another domain.
+		"dragpass.orgipemergency.account-encryption-key|1|" + account,
+		// A server request has no space, control character or byte outside ASCII.
+		"dragpass.operatorhandoff|1|c1 c2", "dragpass.operatorhandoff|1|c1\nc2", "dragpass.operatorhandoff|1|c1\x00", "dragpass.operatorhandoff|1|é",
+		"dragpass.operatorhandoff|1|" + strings.Repeat("x", 2049-len("dragpass.operatorhandoff|1|")),
+		OperatorRecoveryRequestDomain + "|1|x",
+	} {
+		if err := ValidateChallengeOrServerRequest(text); !IsValidationError(err) {
+			t.Errorf("%q: %v, want a validation error", text, err)
+		}
+	}
+}
+
 // One sample of every text an account signing key signs, and of the server's
 // login binding. A format added for the account key belongs in this table.
-func TestNoAccountStatementIsAChallengeToken(t *testing.T) {
+func TestNoAccountStatementIsAChallenge(t *testing.T) {
 	const account, device = "11111111-2222-4333-8444-555555555555", "22222222-2222-4333-8444-555555555555"
 	const conversation = "33333333-2222-4333-8444-555555555555"
 	const at = int64(1758240000)
@@ -67,6 +102,9 @@ func TestNoAccountStatementIsAChallengeToken(t *testing.T) {
 	} {
 		if ValidateChallengeToken(statement) == nil {
 			t.Errorf("the %s statement would be signed as a challenge: %q", name, statement)
+		}
+		if ValidateChallengeOrServerRequest(statement) == nil {
+			t.Errorf("the %s statement would be signed as a server request: %q", name, statement)
 		}
 	}
 }

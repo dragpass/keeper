@@ -206,7 +206,7 @@ deviceKey now.
 |`auth_signup_prepare`|`alias`, `password`, `recovery_key`|`{ account_id, enrollment_signature, password_wrapped_dek_b64, device_wrapped_dek_b64, recovery_auth_seed, recovery_wrapped_keeper, recovery_key_version, signature, publickey, encryption_public_key, encryption_key_signature, encryption_key_alg }`|App only (a Native Messaging frame is refused). App-first signup composite. The App supplies the password and newly generated RK24 as request-only fields. Keeper creates the account UUID, signs `dragpass.keyenrollment|1|<account_id>|<public_key_fingerprint>` with the staged signing key, creates both DEK wraps and the account's signing and encryption keys, and returns only encrypted or public material. `signature` is over `alias`; `encryption_key_signature` vouches for `encryption_public_key` (see "An account's two keys"). While a signup keypair is staged (no active key, pending slots set) it refuses with `signup_pending` and writes nothing, unless the request is an idempotent retry: the staged key carries a PBKDF2 hash (password-wrap cost) of the length-prefixed prepare input (alias, account ID, normalised RK24, password) bound to its public key fingerprint, and only a request whose input hashes to it is answered, for the same staged keys and DEK, without writing. The Native Messaging `request_id` plays no part.|
 |`auth_signup_abort`|`publickey`|`{ discarded }`|App only (a Native Messaging frame is refused). After the server refused a signup, drops the staged signup keys, their pending DEK and the input record, only when the staged signing public key is `publickey` and the device has no active key (on a registered device the pending slots belong to a key rotation). Idempotent.|
 |`auth_recovery_reissue_prepare`|`alias`, `recovery_key`|`{ recovery_auth_seed, recovery_wrapped_keeper, recovery_key_version, key_proof_signature }`|App only (a Native Messaging frame is refused). Derives replacement recovery material from a request-only RK24 and wraps both active private keys as a new recovery bundle. The response contains only server-storable material. `key_proof_signature` is an RSA-PSS signature, by the signing key that was wrapped, over `dragpass.recoverykeyreissue\|1\|<recovery_key_version>\|<hex sha256(recovery_auth_seed)>\|<hex sha256(recovery_wrapped_keeper)>`; ariadne stores the replacement recovery material (an Argon2id hash of `recovery_auth_seed` and `recovery_wrapped_keeper`; never the RK24) only if the signature verifies against the account's current public key (0.0.58). Refused with `account_key_staged` while a recovery is staged (the active key may no longer be the account key, and the server would store the wrong private key under the new RK24) and while a signup is staged with no active key: signing in promotes the staged key first. Refused with `account_key_rotation_pending` while a rotation's pending key is stored next to the active key (0.0.58): the server may already hold the pending key, so the App resumes or drops the rotation first.|
-|`signchallengetoken`|`challenge_token`, `signature`, `server_key_version?`|`{ signature }`|Re-auth challenge. Verifies server signature on `challenge_token`, which must be an opaque token (the form in "Challenges" under "An account's two keys"), then signs with the active signing key. `account_key_rotation_pending` or `account_key_staged` while a promotion is unfinished.|
+|`signchallengetoken`|`challenge_token`, `signature`, `server_key_version?`|`{ signature }`|Re-auth challenge. Verifies server signature on `challenge_token`, which must be an opaque token or a server request of a listed domain (the forms in "Challenges" under "An account's two keys"), then signs with the active signing key. `account_key_rotation_pending` or `account_key_staged` while a promotion is unfinished.|
 |`getpublickey`|_empty_|`{ publickey }`|Read the active signing public key from Keychain: the account's identity.|
 |`getserverpubkey`|_empty_|`{ publickey }`|The server public key PEM that version 0 resolves to now (see `server_key_version`): the installed set's active key, or the v1 slot before a set is installed. `not_found` when no key resolves, `crypto_failure` when the active key is outside its window or its slot does not match the set, `storage_failure` when the set record does not parse.|
 
@@ -719,6 +719,24 @@ is text with a `|`, `.`, `:` or newline in it, so a challenge cannot be one of
 those statements. The actions are `signchallengetoken`, `recoverysign`,
 `auth_recovery_prepare`, `auth_login_pending_sign_challenge` and
 `rotate_user_keypair_prepare`.
+
+`signchallengetoken` alone also signs a **server request**: text the server
+wrote in full that the account confirms by signing it as it came. It must
+start with one of the listed domains, be at most 2048 bytes, and be printable
+ASCII with no space:
+
+|Domain prefix|Request|
+|---|---|
+|`dragpass.operatorhandoff\|1\|`|operator console handoff|
+|`dragpass.orgipemergency\|1\|`|organization IP emergency request|
+|`dragpass.orgipemergencyexec\|1\|`|organization IP emergency execution|
+|`dragpass.orgipoperator\|1\|`|operator possession for an IP request|
+|`dragpass.orgemergencycode\|1\|`|organization emergency code confirmation|
+
+Only the server verifies these signatures. No statement Keeper builds for the
+account key starts with a listed domain, and a statement domain is never
+added to this list. A request of a new kind is listed here and in Keeper
+before the server issues it.
 
 **Storage.** Each slot is four keychain items, because two private keys do not
 fit one item:
