@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -270,15 +269,19 @@ type operatorAnswer struct{ proof, publicKey, verifierSignature string }
 // typed key.
 func proveRecoveryKey(data proto.OperatorCommandReadData, request proto.OperatorRecoveryRequest, typed []byte) (operatorAnswer, error) {
 	var answer operatorAnswer
-	if recoverykey.WithOperatorProofKey(typed, request.DerivationAccountID, func(key ed25519.PrivateKey) error {
-		answer.publicKey = base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+	if recoverykey.WithOperatorProofKey(typed, request.DerivationAccountID, func(key []byte) error {
+		answer.publicKey = base64.StdEncoding.EncodeToString(crypto.RecoveryProofKey.PublicOf(key))
 		if request.Step != proto.OperatorRecoveryStepRecord {
 			fingerprint, err := proto.OperatorRecoveryVerifierFingerprint(answer.publicKey)
 			if err != nil || fingerprint != request.VerifierFingerprint {
 				return errRecoveryKeyMismatch
 			}
 		}
-		answer.proof = base64.StdEncoding.EncodeToString(ed25519.Sign(key, []byte(data.ChallengeToken)))
+		proof, err := crypto.RecoveryProofKey.Sign(key, []byte(data.ChallengeToken))
+		if err != nil {
+			return err
+		}
+		answer.proof = base64.StdEncoding.EncodeToString(proof)
 		return nil
 	}) != nil {
 		return operatorAnswer{}, errRecoveryKeyMismatch
@@ -312,7 +315,8 @@ func signVerifierWithAccountKey(data proto.OperatorCommandReadData, request prot
 	if err != nil {
 		return "", err
 	}
-	public, err := crypto.PublicKeyToPEM(&accountKey.PublicKey)
+	defer accountKey.Wipe()
+	public, err := crypto.PublicKeyToPEM(accountKey.Public())
 	if err != nil {
 		return "", err
 	}

@@ -987,11 +987,12 @@ the end of the input, which cancels.
 
 **Memory of the command.** After each try it wipes the typed line (held in
 protected memory), the normalized key, the wrap key, the bytes of the opened
-account key PEM, the seed and the Ed25519 private key. Not wiped, and in its
-memory until the process exits: the copies of the PEM and the parsed RSA key
-that reading and using the account key makes (`record` only), the copy of the
-Ed25519 key that Go's `crypto/ed25519` caches, and the internal state of HMAC,
-HKDF and PBKDF2. The process exits right after the last try. Core dumps are
+account key PEM, the private integers Go exposes of the parsed account key, the
+seed and the Ed25519 private key. Not wiped, and possibly in its memory until
+the process exits: the copies of the account key that decoding and parsing its
+PEM make, and the one Go's RSA implementation keeps for its own use (all three
+for `record` only); the copy of the Ed25519 key that Go's `crypto/ed25519`
+caches; and the internal state of HMAC, HKDF and PBKDF2. The process exits right after the last try. Core dumps are
 turned off on macOS and Linux, with a warning if that fails; on Windows Keeper
 does not change how the system handles a crash. None of this protects against
 another process of the same OS user that reads its memory, replaces the program

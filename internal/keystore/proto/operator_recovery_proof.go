@@ -7,13 +7,14 @@
 package proto
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 )
 
 // OperatorRecoveryRequestDomain begins every request of this kind, in any
@@ -210,9 +211,9 @@ func OperatorRecoveryVerifierCanonical(challengeID, publicKeyB64 string) string 
 
 // DecodeOperatorRecoveryPublicKey accepts only the one Base64 form of a raw
 // 32-byte Ed25519 key, since the text itself is what the account key signs.
-func DecodeOperatorRecoveryPublicKey(publicKeyB64 string) (ed25519.PublicKey, error) {
+func DecodeOperatorRecoveryPublicKey(publicKeyB64 string) ([]byte, error) {
 	raw, err := base64.StdEncoding.DecodeString(publicKeyB64)
-	if err != nil || len(raw) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(raw) != publicKeyB64 {
+	if err != nil || !crypto.RecoveryProofKey.ValidPublicKey(raw) || base64.StdEncoding.EncodeToString(raw) != publicKeyB64 {
 		return nil, newValidationError("verifier_public_key", "must be the standard Base64 of a 32-byte key")
 	}
 	return raw, nil

@@ -69,8 +69,8 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 	server.host = f.address
 	go func() { _ = server.ServeListener(ctx, listener) }()
 
-	if err := recoverykey.WithOperatorProofKey([]byte(operatorTestKey), operatorTestAccount, func(key ed25519.PrivateKey) error {
-		f.public = base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+	if err := recoverykey.WithOperatorProofKey([]byte(operatorTestKey), operatorTestAccount, func(key []byte) error {
+		f.public = base64.StdEncoding.EncodeToString(ed25519.PrivateKey(key).Public().(ed25519.PublicKey))
 		fingerprint, err := proto.OperatorRecoveryVerifierFingerprint(f.public)
 		f.token = "dragpass.operatorrecoveryproof|1|" + strings.Join([]string{
 			operatorTestChallenge, "start", "55555555-5555-4555-8555-555555555555", operatorTestAccount, operatorTestAccount,

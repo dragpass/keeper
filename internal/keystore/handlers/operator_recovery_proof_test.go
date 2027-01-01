@@ -115,8 +115,8 @@ func operatorVerifierFingerprint(t *testing.T, account string) string {
 // operatorSign does what the terminal command does with the typed key.
 func operatorSign(t *testing.T, recoveryKey, account, token string) (publicKeyB64, proofB64 string) {
 	t.Helper()
-	if err := recoverykey.WithOperatorProofKey([]byte(recoveryKey), account, func(key ed25519.PrivateKey) error {
-		publicKeyB64 = base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+	if err := recoverykey.WithOperatorProofKey([]byte(recoveryKey), account, func(key []byte) error {
+		publicKeyB64 = base64.StdEncoding.EncodeToString(ed25519.PrivateKey(key).Public().(ed25519.PublicKey))
 		proofB64 = base64.StdEncoding.EncodeToString(ed25519.Sign(key, []byte(token)))
 		return nil
 	}); err != nil {

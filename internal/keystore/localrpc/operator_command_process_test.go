@@ -86,9 +86,9 @@ func (p *operatorProcess) open(t *testing.T, challenge, step string, lifetime ti
 	if step == "record" {
 		wrappedHash = proto.OperatorRecoveryWrappedKeyHash(p.wrapped)
 		body["wrapped_keeper_b64"] = p.wrapped
-	} else if err := recoverykey.WithOperatorProofKey([]byte(operatorTestKey), operatorTestAccount, func(key ed25519.PrivateKey) error {
+	} else if err := recoverykey.WithOperatorProofKey([]byte(operatorTestKey), operatorTestAccount, func(key []byte) error {
 		var err error
-		verifier, err = proto.OperatorRecoveryVerifierFingerprint(base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)))
+		verifier, err = proto.OperatorRecoveryVerifierFingerprint(base64.StdEncoding.EncodeToString(ed25519.PrivateKey(key).Public().(ed25519.PublicKey)))
 		return err
 	}); err != nil {
 		t.Fatal(err)

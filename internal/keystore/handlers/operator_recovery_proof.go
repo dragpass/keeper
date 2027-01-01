@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 
@@ -118,10 +117,10 @@ func completeOperatorProof(d Deps, req proto.OperatorCommandRequest) proto.BaseR
 		return errs.Response(err)
 	}
 	proof, err := base64.StdEncoding.DecodeString(req.Proof)
-	if err != nil || len(proof) != ed25519.SignatureSize {
+	if err != nil || !crypto.RecoveryProofKey.ValidSignature(proof) {
 		return errs.CodeResponse(errs.ErrCodeValidation, "proof: must be the Base64 of an Ed25519 signature")
 	}
-	if !ed25519.Verify(publicKey, []byte(entry.token), proof) {
+	if crypto.RecoveryProofKey.Verify(publicKey, []byte(entry.token), proof) != nil {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "the proof is not a signature over this request")
 	}
 	account, response, ok := operatorProofAccount(d, entry.request)
@@ -156,7 +155,7 @@ func checkOperatorVerifierSignature(account operatorAccount, req proto.OperatorC
 	if err != nil {
 		return "", err
 	}
-	publicKey, err := crypto.ParsePublicKey(account.publicKey)
+	publicKey, err := crypto.AccountKey.ParsePublic(account.publicKey)
 	if err != nil {
 		return "", err
 	}

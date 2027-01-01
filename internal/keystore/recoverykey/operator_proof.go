@@ -1,8 +1,9 @@
 package recoverykey
 
 import (
-	"crypto/ed25519"
 	"errors"
+
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 )
 
 // OperatorProofInfo is the HKDF info of the key pair that proves an RK24 in
@@ -11,13 +12,14 @@ import (
 // recovery's values nor an emergency code's give this key, and the reverse.
 const OperatorProofInfo = "dragpass-operator-replacement-proof-v1"
 
-// WithOperatorProofKey derives the Ed25519 key pair of the RK24 for the
-// account the key was recorded for and hands it to use. The key is wiped when
-// use returns; use must not keep it. The caller owns (and wipes) input.
+// WithOperatorProofKey derives the crypto.RecoveryProofKey private key of
+// the RK24 for the account it was recorded for and hands it to use. The key is
+// wiped when use returns; use must not keep it. The caller owns (and wipes)
+// input.
 //
 // derivationAccountID need not be an account of this machine: a recovery
 // generation proves the replaced operator's key.
-func WithOperatorProofKey(input []byte, derivationAccountID string, use func(ed25519.PrivateKey) error) error {
+func WithOperatorProofKey(input []byte, derivationAccountID string, use func(private []byte) error) error {
 	if derivationAccountID == "" {
 		return errors.New("derivation account id must not be empty")
 	}
@@ -30,13 +32,16 @@ func WithOperatorProofKey(input []byte, derivationAccountID string, use func(ed2
 	if err != nil {
 		return err
 	}
-	key := keyFromSeed(seed)
+	key, err := keyFromSeed(seed)
+	if err != nil {
+		return err
+	}
 	defer zeroize(key)
 	return use(key)
 }
 
 // keyFromSeed wipes seed: the key holds its own copy.
-func keyFromSeed(seed []byte) ed25519.PrivateKey {
+func keyFromSeed(seed []byte) ([]byte, error) {
 	defer zeroize(seed)
-	return ed25519.NewKeyFromSeed(seed)
+	return crypto.RecoveryProofKey.FromSeed(seed)
 }

@@ -65,11 +65,11 @@ func TestOperatorProofKeyMatchesTheGoldenVector(t *testing.T) {
 		t.Fatalf("fixture domain %q / %q", v.Info, v.SaltPrefix)
 	}
 	for _, vec := range v.Vectors {
-		err := WithOperatorProofKey([]byte(vec.RecoveryKey), vec.DerivationAccountID, func(key ed25519.PrivateKey) error {
-			if got := hex.EncodeToString(key.Seed()); got != vec.SeedHex {
+		err := WithOperatorProofKey([]byte(vec.RecoveryKey), vec.DerivationAccountID, func(key []byte) error {
+			if got := hex.EncodeToString(ed25519.PrivateKey(key).Seed()); got != vec.SeedHex {
 				t.Errorf("seed = %s, want %s", got, vec.SeedHex)
 			}
-			public := key.Public().(ed25519.PublicKey)
+			public := ed25519.PrivateKey(key).Public().(ed25519.PublicKey)
 			if got := hex.EncodeToString(public); got != vec.PublicKeyHex {
 				t.Errorf("public key = %s, want %s", got, vec.PublicKeyHex)
 			}
@@ -89,7 +89,7 @@ func TestOperatorProofSignatureMatchesTheGoldenVector(t *testing.T) {
 	v := loadOperatorProofVectors(t)
 	first := v.Derivation.Vectors[0]
 	for _, request := range v.Requests {
-		err := WithOperatorProofKey([]byte(first.RecoveryKey), first.DerivationAccountID, func(key ed25519.PrivateKey) error {
+		err := WithOperatorProofKey([]byte(first.RecoveryKey), first.DerivationAccountID, func(key []byte) error {
 			if got := base64.StdEncoding.EncodeToString(ed25519.Sign(key, []byte(request.Request))); got != request.ProofB64 {
 				t.Errorf("proof over %.80q = %s, want %s", request.Request, got, request.ProofB64)
 			}
@@ -138,7 +138,7 @@ func TestOperatorProofSeedIsSeparatedFromTheOtherSeedsOfTheSameKey(t *testing.T)
 }
 
 func TestOperatorProofKeyRefusesAMalformedKeyAndAnEmptyAccount(t *testing.T) {
-	never := func(ed25519.PrivateKey) error { t.Fatal("a key was derived"); return nil }
+	never := func([]byte) error { t.Fatal("a key was derived"); return nil }
 	account := "11111111-1111-4111-8111-111111111111"
 	for _, input := range []string{"", "TEST-KEYT", "TEST-KEYT-ESTK-EYTE-STKE-Y2345", "0EST-KEYT-ESTK-EYTE-STKE-Y234"} {
 		if err := WithOperatorProofKey([]byte(input), account, never); err == nil {
@@ -154,8 +154,8 @@ func TestOperatorProofKeyRefusesAMalformedKeyAndAnEmptyAccount(t *testing.T) {
 func TestOperatorProofKeyIsWipedAfterUse(t *testing.T) {
 	failure := errors.New("stop")
 	for _, want := range []error{nil, failure} {
-		var kept ed25519.PrivateKey
-		err := WithOperatorProofKey([]byte("TEST-KEYT-ESTK-EYTE-STKE-Y234"), "11111111-1111-4111-8111-111111111111", func(key ed25519.PrivateKey) error {
+		var kept []byte
+		err := WithOperatorProofKey([]byte("TEST-KEYT-ESTK-EYTE-STKE-Y234"), "11111111-1111-4111-8111-111111111111", func(key []byte) error {
 			kept = key
 			return want
 		})
@@ -170,12 +170,15 @@ func TestOperatorProofKeyIsWipedAfterUse(t *testing.T) {
 
 func TestOperatorProofSeedIsWipedOnceTheKeyIsMade(t *testing.T) {
 	seed := bytes.Repeat([]byte{7}, ed25519.SeedSize)
-	key := keyFromSeed(seed)
+	key, err := keyFromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer zeroize(key)
 	if !bytes.Equal(seed, make([]byte, ed25519.SeedSize)) {
 		t.Fatal("the seed was not wiped")
 	}
-	if !bytes.Equal(key.Seed(), bytes.Repeat([]byte{7}, ed25519.SeedSize)) {
+	if !bytes.Equal(ed25519.PrivateKey(key).Seed(), bytes.Repeat([]byte{7}, ed25519.SeedSize)) {
 		t.Fatal("the key is not the seed's")
 	}
 }
