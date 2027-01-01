@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -86,8 +87,8 @@ func TestDecryptOnlyGrantOpensOnlyUnderItsLabel(t *testing.T) {
 	deps, _, store := newTestDeps(t)
 	pubPEM, _ := setupHandlerKeyPair(t, store)
 	v := loadAuditVectors(t)
-	pub, _ := crypto.ParsePublicKey(pubPEM)
-	grant, _ := wrapGrant(pub, mustHex(t, v.GroupDEKHex), decryptOnlyContext(v))
+	pub, _ := cryptotest.ParsePublicKey(pubPEM)
+	grant, _ := wrapGrant(cryptotest.Public(pub), mustHex(t, v.GroupDEKHex), decryptOnlyContext(v))
 	open := func(gc *proto.GrantContext) proto.BaseResponse {
 		return HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{
 			EncryptedGroupDEK: base64.StdEncoding.EncodeToString(grant), GrantContext: gc,
@@ -115,11 +116,11 @@ func TestNarrowToDecryptOnly(t *testing.T) {
 	pubPEM, _ := setupHandlerKeyPair(t, store)
 	v := loadAuditVectors(t)
 	dek := mustHex(t, v.GroupDEKHex)
-	pub, _ := crypto.ParsePublicKey(pubPEM)
-	legacyGrant, _ := wrapGrant(pub, dek, nil)
+	pub, _ := cryptotest.ParsePublicKey(pubPEM)
+	legacyGrant, _ := wrapGrant(cryptotest.Public(pub), dek, nil)
 	legacyB64 := base64.StdEncoding.EncodeToString(legacyGrant)
 	peer, _ := crypto.GenerateRSAKeyPair()
-	peerPriv, _ := crypto.ParsePrivateKey(peer.PrivateKey)
+	peerPriv, _ := cryptotest.ParsePrivateKey(peer.PrivateKey)
 
 	resp := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: legacyB64, Recipients: archiveRecipient(peer.PublicKey),
@@ -129,22 +130,22 @@ func TestNarrowToDecryptOnly(t *testing.T) {
 		t.Fatalf("narrow: %+v", resp)
 	}
 	out, _ := base64.StdEncoding.DecodeString(resp.Data.(proto.DEKUnwrapAndRewrapForManyResponseData).EncryptedForRecipientsB64[0])
-	if _, err := crypto.DecryptData(peerPriv, out); err == nil {
+	if _, err := crypto.DecryptData(cryptotest.Private(peerPriv), out); err == nil {
 		t.Fatal("narrowed grant opened under the empty label")
 	}
 	audit := decryptOnlyContext(v)
 	audit.Policy = proto.GrantPolicyAuditOnlyV1
-	if _, err := crypto.DecryptDataWithLabel(peerPriv, out, proto.GroupDEKGrantLabel(audit)); err == nil {
+	if _, err := crypto.DecryptDataWithLabel(cryptotest.Private(peerPriv), out, proto.GroupDEKGrantLabel(audit)); err == nil {
 		t.Fatal("narrowed grant opened under the audit-only label")
 	}
-	got, err := crypto.DecryptDataWithLabel(peerPriv, out, proto.GroupDEKGrantLabel(decryptOnlyContext(v)))
+	got, err := crypto.DecryptDataWithLabel(cryptotest.Private(peerPriv), out, proto.GroupDEKGrantLabel(decryptOnlyContext(v)))
 	if err != nil || hex.EncodeToString(got) != v.GroupDEKHex {
 		t.Fatalf("narrowed grant did not open under the decrypt-only label: %v", err)
 	}
 
 	// Narrowing never widens and needs the version named.
-	auditGrant, _ := wrapGrant(pub, dek, audit)
-	doGrant, _ := wrapGrant(pub, dek, decryptOnlyContext(v))
+	auditGrant, _ := wrapGrant(cryptotest.Public(pub), dek, audit)
+	doGrant, _ := wrapGrant(cryptotest.Public(pub), dek, decryptOnlyContext(v))
 	for name, req := range map[string]proto.DEKUnwrapAndRewrapForManyRequest{
 		"no context":   {WrappedForMeB64: legacyB64, NarrowToDecryptOnly: true},
 		"audit-only":   {WrappedForMeB64: base64.StdEncoding.EncodeToString(auditGrant), GrantContext: audit, NarrowToDecryptOnly: true},
@@ -161,19 +162,19 @@ func TestDecryptOnlyGrantRewrapsStayDecryptOnly(t *testing.T) {
 	deps, _, store := newTestDeps(t)
 	pubPEM, _ := setupHandlerKeyPair(t, store)
 	v := loadAuditVectors(t)
-	pub, _ := crypto.ParsePublicKey(pubPEM)
+	pub, _ := cryptotest.ParsePublicKey(pubPEM)
 	gc := decryptOnlyContext(v)
-	mine, _ := wrapGrant(pub, mustHex(t, v.GroupDEKHex), gc)
+	mine, _ := wrapGrant(cryptotest.Public(pub), mustHex(t, v.GroupDEKHex), gc)
 	mineB64 := base64.StdEncoding.EncodeToString(mine)
 	peer, _ := crypto.GenerateRSAKeyPair()
-	peerPriv, _ := crypto.ParsePrivateKey(peer.PrivateKey)
+	peerPriv, _ := cryptotest.ParsePrivateKey(peer.PrivateKey)
 	check := func(name, b64 string) {
 		t.Helper()
 		w, _ := base64.StdEncoding.DecodeString(b64)
-		if _, err := crypto.DecryptData(peerPriv, w); err == nil {
+		if _, err := crypto.DecryptData(cryptotest.Private(peerPriv), w); err == nil {
 			t.Fatalf("%s: output opened without the label", name)
 		}
-		if _, err := crypto.DecryptDataWithLabel(peerPriv, w, proto.GroupDEKGrantLabel(gc)); err != nil {
+		if _, err := crypto.DecryptDataWithLabel(cryptotest.Private(peerPriv), w, proto.GroupDEKGrantLabel(gc)); err != nil {
 			t.Fatalf("%s: output did not open under the decrypt-only label", name)
 		}
 	}

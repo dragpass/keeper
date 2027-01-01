@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -108,11 +109,11 @@ func TestHandleGroupDEKGenerateAndOpen_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode encrypted_for_me_b64: %v", err)
 	}
-	priv, err := crypto.ParsePrivateKey(privPEM)
+	priv, err := cryptotest.ParsePrivateKey(privPEM)
 	if err != nil {
 		t.Fatalf("ParsePrivateKey: %v", err)
 	}
-	rawFromResp, err := crypto.DecryptData(priv, encryptedRaw)
+	rawFromResp, err := crypto.DecryptData(cryptotest.Private(priv), encryptedRaw)
 	if err != nil {
 		t.Fatalf("DecryptData (response): %v", err)
 	}
@@ -206,6 +207,35 @@ func TestHandleDEKRewrapForMember_BadPublicKey(t *testing.T) {
 	}
 }
 
+// A peer's key below the size every role requires is refused before the
+// Group DEK is unwrapped: the server relays peers' keys and is not trusted
+// to choose them.
+func TestHandleDEKRewrapForMember_WeakPeerKeyRefused(t *testing.T) {
+	deps, log, store := newTestDeps(t)
+	myPubPEM, _ := setupHandlerKeyPair(t, store)
+	myPub, err := crypto.AccountKey.ParsePublic(myPubPEM)
+	if err != nil {
+		t.Fatalf("parse my public key: %v", err)
+	}
+	wrappedForMe, err := crypto.EncryptData(myPub, make([]byte, 32))
+	if err != nil {
+		t.Fatalf("EncryptData (my): %v", err)
+	}
+	wrapped := base64.StdEncoding.EncodeToString(wrappedForMe)
+
+	resp := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
+		WrappedForMeB64: wrapped,
+		OtherPublicKey:  cryptotest.WeakPublicKeyPEM(t),
+		OwnerAccountID:  pinOwnerA,
+	})
+	if resp.Success {
+		t.Fatal("a Group DEK was rewrapped to an RSA-1024 key")
+	}
+	if !log.Contains("failed to parse other public key") {
+		t.Fatalf("expected the refusal at the key parse, got: %v", log.Messages())
+	}
+}
+
 func TestHandleDEKRewrapForMember_RoundTrip(t *testing.T) {
 	deps, _, store := newTestDeps(t)
 	myPubPEM, _ := setupHandlerKeyPair(t, store)
@@ -221,11 +251,11 @@ func TestHandleDEKRewrapForMember_RoundTrip(t *testing.T) {
 	for i := range groupDEK {
 		groupDEK[i] = byte(0xA0 + i)
 	}
-	myPub, err := crypto.ParsePublicKey(myPubPEM)
+	myPub, err := cryptotest.ParsePublicKey(myPubPEM)
 	if err != nil {
 		t.Fatalf("ParsePublicKey (my): %v", err)
 	}
-	wrappedForMe, err := crypto.EncryptData(myPub, groupDEK)
+	wrappedForMe, err := crypto.EncryptData(cryptotest.Public(myPub), groupDEK)
 	if err != nil {
 		t.Fatalf("EncryptData (my): %v", err)
 	}
@@ -249,7 +279,7 @@ func TestHandleDEKRewrapForMember_RoundTrip(t *testing.T) {
 	}
 
 	// decrypt with the other party's private key → must equal the original Group DEK
-	otherPriv, err := crypto.ParsePrivateKey(otherKP.PrivateKey)
+	otherPriv, err := cryptotest.ParsePrivateKey(otherKP.PrivateKey)
 	if err != nil {
 		t.Fatalf("ParsePrivateKey (other): %v", err)
 	}
@@ -257,7 +287,7 @@ func TestHandleDEKRewrapForMember_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode encrypted_for_other: %v", err)
 	}
-	decrypted, err := crypto.DecryptData(otherPriv, wrappedForOther)
+	decrypted, err := crypto.DecryptData(cryptotest.Private(otherPriv), wrappedForOther)
 	if err != nil {
 		t.Fatalf("DecryptData (other): %v", err)
 	}
@@ -285,8 +315,8 @@ func TestHandleDEKRewrapForMember_NoRawInResponse(t *testing.T) {
 	}
 	rawB64 := base64.StdEncoding.EncodeToString(groupDEK)
 
-	myPub, _ := crypto.ParsePublicKey(myPubPEM)
-	wrappedForMe, _ := crypto.EncryptData(myPub, groupDEK)
+	myPub, _ := cryptotest.ParsePublicKey(myPubPEM)
+	wrappedForMe, _ := crypto.EncryptData(cryptotest.Public(myPub), groupDEK)
 
 	resp := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: base64.StdEncoding.EncodeToString(wrappedForMe),

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
@@ -44,7 +45,7 @@ func TestPersonalDisplayExecuteRechecksTokenExpiryAtOpen(t *testing.T) {
 		FrameKeyDigest: p.FrameKeyDigest, IssuedAt: start.Unix(), ExpiresAt: start.Unix() + 10,
 		ServerKeyVersion: 1,
 	}
-	sig, err := keepercrypto.SignData(serverKey, proto.PersonalDisplayDecisionCanonical(decision))
+	sig, err := keepercrypto.SignData(cryptotest.Private(serverKey), proto.PersonalDisplayDecisionCanonical(decision))
 	if err != nil {
 		t.Fatal(err)
 	}

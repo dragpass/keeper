@@ -4,7 +4,6 @@ import (
 	stdcrypto "crypto"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
@@ -65,14 +64,20 @@ func GenerateRSAKeyPair() (*KeyPair, error) {
 	}, nil
 }
 
-// ParsePrivateKey parses a PEM encoded private key
-func ParsePrivateKey(privateKeyPEM string) (*rsa.PrivateKey, error) {
+// ParsePrivateKey parses a PEM encoded PKCS#8 private key. It is for
+// Keeper's own keys and keys it reconstructs; it applies no role's rule.
+func ParsePrivateKey(privateKeyPEM string) (*PrivateKey, error) {
 	block, _ := pem.Decode([]byte(privateKeyPEM))
 	if block == nil {
 		return nil, fmt.Errorf("failed to decode PEM block")
 	}
+	return ParsePrivateKeyDER(block.Bytes)
+}
 
-	privateKeyInterface, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+// ParsePrivateKeyDER parses a PKCS#8 private key. The caller owns der and
+// wipes it.
+func ParsePrivateKeyDER(der []byte) (*PrivateKey, error) {
+	privateKeyInterface, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse private key: %v", err)
 	}
@@ -82,32 +87,23 @@ func ParsePrivateKey(privateKeyPEM string) (*rsa.PrivateKey, error) {
 		return nil, fmt.Errorf("not an RSA private key")
 	}
 
-	return privateKey, nil
+	return &PrivateKey{rsa: privateKey}, nil
 }
 
-// ParsePublicKey parses a PEM encoded public key
-func ParsePublicKey(publicKeyPEM string) (*rsa.PublicKey, error) {
-	block, _ := pem.Decode([]byte(publicKeyPEM))
-	if block == nil {
-		return nil, fmt.Errorf("failed to decode PEM block")
-	}
-
-	publicKeyInterface, err := x509.ParsePKIXPublicKey(block.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse public key: %v", err)
-	}
-
-	publicKey, ok := publicKeyInterface.(*rsa.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("not an RSA public key")
-	}
-
-	return publicKey, nil
+// ParsePublicKey parses a PEM encoded public key that some role accepts: it
+// refuses a key below the size every role requires. Where the use is known,
+// parse with its role (AccountKey.ParsePublic and so on), which may be
+// stricter.
+func ParsePublicKey(publicKeyPEM string) (*PublicKey, error) {
+	return anyRole.ParsePublic(publicKeyPEM)
 }
+
+// anyRole accepts what at least one role accepts.
+var anyRole = PEMRole{name: "public key"}
 
 // PublicKeyToPEM converts a public key to PEM format
-func PublicKeyToPEM(publicKey *rsa.PublicKey) (string, error) {
-	publicKeyDER, err := x509.MarshalPKIXPublicKey(publicKey)
+func PublicKeyToPEM(publicKey *PublicKey) (string, error) {
+	publicKeyDER, err := x509.MarshalPKIXPublicKey(publicKey.rsa)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal public key: %v", err)
 	}
@@ -120,66 +116,43 @@ func PublicKeyToPEM(publicKey *rsa.PublicKey) (string, error) {
 	return string(publicKeyPEM), nil
 }
 
-// VerifySignature verifies the signature of the data using RSA-PSS with SHA-256.
-func VerifySignature(publicKey *rsa.PublicKey, data string, signature []byte) error {
-	hashed := sha256.Sum256([]byte(data))
-
-	err := rsa.VerifyPSS(publicKey, stdcrypto.SHA256, hashed[:], signature, RSAPSSOptions())
-	if err != nil {
-		return fmt.Errorf("signature verification failed: %v", err)
-	}
-
-	return nil
+// VerifySignature verifies the signature of the data.
+func VerifySignature(publicKey *PublicKey, data string, signature []byte) error {
+	return publicKey.Verify([]byte(data), signature)
 }
 
-// SignData signs the given data using RSA-PSS with SHA-256.
-func SignData(privateKey *rsa.PrivateKey, data string) ([]byte, error) {
-	hashed := sha256.Sum256([]byte(data))
-
-	signature, err := rsa.SignPSS(rand.Reader, privateKey, stdcrypto.SHA256, hashed[:], RSAPSSOptions())
-	if err != nil {
-		return nil, fmt.Errorf("failed to sign data: %v", err)
-	}
-
-	return signature, nil
+// SignData signs the given data.
+func SignData(privateKey *PrivateKey, data string) ([]byte, error) {
+	return privateKey.Sign([]byte(data))
 }
 
 // DecryptData decrypts the given encrypted data using the provided private key
-func DecryptData(privateKey *rsa.PrivateKey, encryptedData []byte) ([]byte, error) {
+func DecryptData(privateKey *PrivateKey, encryptedData []byte) ([]byte, error) {
 	return DecryptDataWithLabel(privateKey, encryptedData, nil)
 }
 
-// DecryptDataWithLabel is DecryptData with an RSA-OAEP label. A nil label is
+// DecryptDataWithLabel is DecryptData with a wrap label. A nil label is
 // the empty label, byte-identical to DecryptData. A grant wrapped under one
 // label does not open under another, which is what binds an audit-only Group
 // DEK grant to its policy.
-func DecryptDataWithLabel(privateKey *rsa.PrivateKey, encryptedData, label []byte) ([]byte, error) {
-	decryptedData, err := rsa.DecryptOAEP(sha256.New(), rand.Reader, privateKey, encryptedData, label)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decrypt data: %v", err)
-	}
-
-	return decryptedData, nil
+func DecryptDataWithLabel(privateKey *PrivateKey, encryptedData, label []byte) ([]byte, error) {
+	return privateKey.Unwrap(encryptedData, label)
 }
 
 // EncryptData encrypts the given plaintext using the provided public key.
-// RSA-OAEP with SHA-256 (MGF1-SHA256, empty label) — interoperable with Web
-// Crypto API (RSA-OAEP + hash=SHA-256).
+// Today that is RSA-OAEP with SHA-256 (MGF1-SHA256, empty label),
+// interoperable with Web Crypto API (RSA-OAEP + hash=SHA-256).
 //
 // Used by Group DEK wrapping: Extension sends Group DEK raw 32B to Keeper
 // together with the recipient member's public key PEM, and receives the
 // wrapped ciphertext back. The plaintext Group DEK never leaves the Keeper
 // process unless it was the caller's own copy to begin with (the caller
 // typically already holds it in the session cache).
-func EncryptData(publicKey *rsa.PublicKey, plaintext []byte) ([]byte, error) {
+func EncryptData(publicKey *PublicKey, plaintext []byte) ([]byte, error) {
 	return EncryptDataWithLabel(publicKey, plaintext, nil)
 }
 
-// EncryptDataWithLabel is EncryptData with an RSA-OAEP label (nil = empty).
-func EncryptDataWithLabel(publicKey *rsa.PublicKey, plaintext, label []byte) ([]byte, error) {
-	encryptedData, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, publicKey, plaintext, label)
-	if err != nil {
-		return nil, fmt.Errorf("failed to encrypt data: %v", err)
-	}
-	return encryptedData, nil
+// EncryptDataWithLabel is EncryptData with a wrap label (nil = empty).
+func EncryptDataWithLabel(publicKey *PublicKey, plaintext, label []byte) ([]byte, error) {
+	return publicKey.Wrap(plaintext, label)
 }

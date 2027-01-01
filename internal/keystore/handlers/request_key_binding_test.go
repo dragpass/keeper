@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
@@ -20,12 +21,12 @@ func TestRequestKeyBindingSignsTheCurrentKeeperIdentity(t *testing.T) {
 	}
 	data := response.Data.(proto.RequestKeyBinding)
 	canonical := "dragpass.request-key-binding|1|" + slotTestAccount + "|" + splitTestDevice + "|ed25519|" + data.PublicKey
-	pub, err := crypto.ParsePublicKey(accountPub)
+	pub, err := cryptotest.ParsePublicKey(accountPub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	signature, err := base64.StdEncoding.DecodeString(data.AccountBindingSignature)
-	if err != nil || crypto.VerifySignature(pub, canonical, signature) != nil {
+	if err != nil || crypto.VerifySignature(cryptotest.Public(pub), canonical, signature) != nil {
 		t.Fatal("account binding did not verify")
 	}
 	if data.DeviceID != splitTestDevice || data.AccountID != slotTestAccount {

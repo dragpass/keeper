@@ -3,7 +3,6 @@
 package handlers
 
 import (
-	"crypto/rsa"
 	"encoding/base64"
 
 	"github.com/awnumar/memguard"
@@ -77,13 +76,13 @@ func GetAccountArchivePrivateKeySecure(store keychain.SecretStore) (*memguard.Lo
 
 // ParsePrivateKeyFromSecureBuf parses an RSA private key from a LockedBuffer.
 // The LockedBuffer is NOT destroyed here — caller controls lifetime.
-func ParsePrivateKeyFromSecureBuf(buf *memguard.LockedBuffer) (*rsa.PrivateKey, error) {
+func ParsePrivateKeyFromSecureBuf(buf *memguard.LockedBuffer) (*crypto.PrivateKey, error) {
 	return crypto.ParsePrivateKey(string(buf.Bytes()))
 }
 
 // DecryptToSecureBuf decrypts data and returns the plaintext in a LockedBuffer.
 // The raw decrypted bytes are wiped immediately after copying into protected memory.
-func DecryptToSecureBuf(privateKey *rsa.PrivateKey, encryptedData []byte) (*memguard.LockedBuffer, error) {
+func DecryptToSecureBuf(privateKey *crypto.PrivateKey, encryptedData []byte) (*memguard.LockedBuffer, error) {
 	plainBytes, err := crypto.DecryptData(privateKey, encryptedData)
 	if err != nil {
 		return nil, err
@@ -125,11 +124,11 @@ func getPendingPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuf
 	return GetPendingPrivateKeySecure(store)
 }
 
-func parsePrivateKeyFromSecureBuf(buf *memguard.LockedBuffer) (*rsa.PrivateKey, error) {
+func parsePrivateKeyFromSecureBuf(buf *memguard.LockedBuffer) (*crypto.PrivateKey, error) {
 	return ParsePrivateKeyFromSecureBuf(buf)
 }
 
-func decryptToSecureBuf(privateKey *rsa.PrivateKey, encryptedData []byte) (*memguard.LockedBuffer, error) {
+func decryptToSecureBuf(privateKey *crypto.PrivateKey, encryptedData []byte) (*memguard.LockedBuffer, error) {
 	return DecryptToSecureBuf(privateKey, encryptedData)
 }
 

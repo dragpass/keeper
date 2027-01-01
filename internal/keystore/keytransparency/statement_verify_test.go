@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
@@ -21,7 +22,7 @@ func TestVerifyAccountStatementEnrollment(t *testing.T) {
 	}
 	pem := []byte(pair.PublicKey)
 	fingerprint := keepercrypto.AccountKeyFingerprint(pem)
-	privateKey, err := keepercrypto.ParsePrivateKey(pair.PrivateKey)
+	privateKey, err := cryptotest.ParsePrivateKey(pair.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +90,11 @@ func TestVerifyAccountStatementRotation(t *testing.T) {
 		OldPublicKey: base64.StdEncoding.EncodeToString(oldPEM),
 		NewPublicKey: base64.StdEncoding.EncodeToString(newPEM),
 	}
-	oldPrivate, err := keepercrypto.ParsePrivateKey(oldKey.PrivateKey)
+	oldPrivate, err := cryptotest.ParsePrivateKey(oldKey.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	newPrivate, err := keepercrypto.ParsePrivateKey(newKey.PrivateKey)
+	newPrivate, err := cryptotest.ParsePrivateKey(newKey.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestVerifyAccountStatementMLSLeaf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	private, err := keepercrypto.ParsePrivateKey(accountKey.PrivateKey)
+	private, err := cryptotest.ParsePrivateKey(accountKey.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +177,7 @@ func TestVerifyAccountStatementMLSLeaf(t *testing.T) {
 
 func signStatement(t *testing.T, privateKey *rsa.PrivateKey, canonical string) (string, error) {
 	t.Helper()
-	signature, err := keepercrypto.SignData(privateKey, canonical)
+	signature, err := keepercrypto.SignData(cryptotest.Private(privateKey), canonical)
 	return base64.StdEncoding.EncodeToString(signature), err
 }
 
@@ -185,7 +186,7 @@ func TestMonitorDeviceRequestKeyBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	priv, err := keepercrypto.ParsePrivateKey(pair.PrivateKey)
+	priv, err := cryptotest.ParsePrivateKey(pair.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}

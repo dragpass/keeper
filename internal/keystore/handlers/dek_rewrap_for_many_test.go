@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -75,11 +76,11 @@ func TestHandleDEKUnwrapAndRewrapForMany_RoundTrip(t *testing.T) {
 	for i := range groupDEK {
 		groupDEK[i] = byte(0xA0 + i)
 	}
-	myPub, err := crypto.ParsePublicKey(myPubPEM)
+	myPub, err := cryptotest.ParsePublicKey(myPubPEM)
 	if err != nil {
 		t.Fatalf("ParsePublicKey (my): %v", err)
 	}
-	wrappedForMe, err := crypto.EncryptData(myPub, groupDEK)
+	wrappedForMe, err := crypto.EncryptData(cryptotest.Public(myPub), groupDEK)
 	if err != nil {
 		t.Fatalf("EncryptData (my): %v", err)
 	}
@@ -113,7 +114,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_RoundTrip(t *testing.T) {
 	}
 
 	for i, wrapB64 := range data.EncryptedForRecipientsB64 {
-		priv, err := crypto.ParsePrivateKey(recipients[i].PrivateKey)
+		priv, err := cryptotest.ParsePrivateKey(recipients[i].PrivateKey)
 		if err != nil {
 			t.Fatalf("ParsePrivateKey (recipient %d): %v", i, err)
 		}
@@ -121,7 +122,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_RoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("decode wrap %d: %v", i, err)
 		}
-		decrypted, err := crypto.DecryptData(priv, raw)
+		decrypted, err := crypto.DecryptData(cryptotest.Private(priv), raw)
 		if err != nil {
 			t.Fatalf("DecryptData (recipient %d): %v", i, err)
 		}
@@ -148,8 +149,8 @@ func TestHandleDEKUnwrapAndRewrapForMany_NoRawInResponse(t *testing.T) {
 		0xDE, 0xAD, 0xBE, 0xEF, 0xDE, 0xAD, 0xBE, 0xEF,
 	}
 	rawB64 := base64.StdEncoding.EncodeToString(groupDEK)
-	myPub, _ := crypto.ParsePublicKey(myPubPEM)
-	wrappedForMe, _ := crypto.EncryptData(myPub, groupDEK)
+	myPub, _ := cryptotest.ParsePublicKey(myPubPEM)
+	wrappedForMe, _ := crypto.EncryptData(cryptotest.Public(myPub), groupDEK)
 
 	recipientKP, _ := crypto.GenerateRSAKeyPair()
 	resp := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{

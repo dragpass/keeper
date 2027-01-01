@@ -29,6 +29,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -101,7 +102,7 @@ func (f *chatStateFixture) unsignedPermit() proto.ChatStatePermit {
 
 func (f *chatStateFixture) sign(t *testing.T, p proto.ChatStatePermit) proto.ChatStatePermit {
 	t.Helper()
-	sig, err := crypto.SignData(f.key, proto.ChatStatePermitCanonical(p))
+	sig, err := crypto.SignData(cryptotest.Private(f.key), proto.ChatStatePermitCanonical(p))
 	if err != nil {
 		t.Fatalf("sign permit: %v", err)
 	}

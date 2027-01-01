@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -18,7 +19,7 @@ import (
 // wrapForStoredKey wraps a fixed 32-byte Group DEK to the stored public key.
 func wrapForStoredKey(t *testing.T, myPubPEM string) string {
 	t.Helper()
-	pub, err := crypto.ParsePublicKey(myPubPEM)
+	pub, err := cryptotest.ParsePublicKey(myPubPEM)
 	if err != nil {
 		t.Fatalf("ParsePublicKey: %v", err)
 	}
@@ -26,7 +27,7 @@ func wrapForStoredKey(t *testing.T, myPubPEM string) string {
 	for i := range dek {
 		dek[i] = byte(i + 1)
 	}
-	wrapped, err := crypto.EncryptData(pub, dek)
+	wrapped, err := crypto.EncryptData(cryptotest.Public(pub), dek)
 	if err != nil {
 		t.Fatalf("EncryptData: %v", err)
 	}

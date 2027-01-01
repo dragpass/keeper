@@ -39,8 +39,8 @@ func TestParsePrivateKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParsePrivateKey() error = %v", err)
 	}
-	if priv.N.BitLen() != 2048 {
-		t.Errorf("key size = %d bits, want 2048", priv.N.BitLen())
+	if priv.rsa.N.BitLen() != 2048 {
+		t.Errorf("key size = %d bits, want 2048", priv.rsa.N.BitLen())
 	}
 }
 
@@ -70,8 +70,8 @@ func TestParsePublicKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParsePublicKey() error = %v", err)
 	}
-	if pub.N.BitLen() != 2048 {
-		t.Errorf("key size = %d bits, want 2048", pub.N.BitLen())
+	if pub.rsa.N.BitLen() != 2048 {
+		t.Errorf("key size = %d bits, want 2048", pub.rsa.N.BitLen())
 	}
 }
 
@@ -96,7 +96,7 @@ func TestPublicKeyToPEM_Roundtrip(t *testing.T) {
 		t.Fatalf("re-parse error = %v", err)
 	}
 
-	if pub.N.Cmp(pub2.N) != 0 {
+	if pub.rsa.N.Cmp(pub2.rsa.N) != 0 {
 		t.Error("public key roundtrip failed: keys differ")
 	}
 }
@@ -151,7 +151,7 @@ func TestDecryptData_Roundtrip(t *testing.T) {
 	plaintext := "secret-session-code-ABCD-1234"
 
 	// Encrypt with public key (RSA-OAEP)
-	encrypted, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, pub, []byte(plaintext), nil)
+	encrypted, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, pub.rsa, []byte(plaintext), nil)
 	if err != nil {
 		t.Fatalf("EncryptOAEP error = %v", err)
 	}
@@ -219,7 +219,7 @@ func TestPublicKeyToPEM_MatchesGeneratedEncoding(t *testing.T) {
 		t.Fatalf("ParsePrivateKey: %v", err)
 	}
 
-	derived, err := PublicKeyToPEM(&priv.PublicKey)
+	derived, err := PublicKeyToPEM(priv.Public())
 	if err != nil {
 		t.Fatalf("PublicKeyToPEM: %v", err)
 	}

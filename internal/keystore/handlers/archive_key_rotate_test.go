@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -96,12 +97,12 @@ func TestHandleArchiveKeyRotate_BeginCommitHappyPath(t *testing.T) {
 
 	// The old private key is gone: material wrapped to the OLD public key must
 	// no longer unwrap via the composite action.
-	oldPub, err := crypto.ParsePublicKey(active.PublicKey)
+	oldPub, err := cryptotest.ParsePublicKey(active.PublicKey)
 	if err != nil {
 		t.Fatalf("ParsePublicKey (old active): %v", err)
 	}
 	dek := make([]byte, 32)
-	wrappedToOld, err := crypto.EncryptData(oldPub, dek)
+	wrappedToOld, err := crypto.EncryptData(cryptotest.Public(oldPub), dek)
 	if err != nil {
 		t.Fatalf("EncryptData (old active): %v", err)
 	}
@@ -219,11 +220,11 @@ func TestHandleArchiveKeyRotate_RewrapBeforeCommitUsesOldKey(t *testing.T) {
 	for i := range dek {
 		dek[i] = byte(0x5A + i)
 	}
-	oldPub, err := crypto.ParsePublicKey(active.PublicKey)
+	oldPub, err := cryptotest.ParsePublicKey(active.PublicKey)
 	if err != nil {
 		t.Fatalf("ParsePublicKey (active): %v", err)
 	}
-	wrappedToOld, err := crypto.EncryptData(oldPub, dek)
+	wrappedToOld, err := crypto.EncryptData(cryptotest.Public(oldPub), dek)
 	if err != nil {
 		t.Fatalf("EncryptData (active): %v", err)
 	}
@@ -253,7 +254,7 @@ func TestHandleArchiveKeyRotate_RewrapBeforeCommitUsesOldKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("archive private key (new active): %v", err)
 	}
-	parsedNewPriv, err := crypto.ParsePrivateKey(newPriv)
+	parsedNewPriv, err := cryptotest.ParsePrivateKey(newPriv)
 	if err != nil {
 		t.Fatalf("ParsePrivateKey (new active): %v", err)
 	}
@@ -261,7 +262,7 @@ func TestHandleArchiveKeyRotate_RewrapBeforeCommitUsesOldKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode re-wrapped grant: %v", err)
 	}
-	decrypted, err := crypto.DecryptData(parsedNewPriv, rewrappedRaw)
+	decrypted, err := crypto.DecryptData(cryptotest.Private(parsedNewPriv), rewrappedRaw)
 	if err != nil {
 		t.Fatalf("re-wrapped grant must decrypt with the new active key: %v", err)
 	}

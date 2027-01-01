@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"crypto/ed25519"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 
@@ -29,7 +28,7 @@ type archiveRequesterProof struct {
 	RotationStatements        []proto.KeyRotationStatement   `json:"rotation_statements"`
 }
 
-func verifiedArchiveRequester(d Deps, req proto.ArchiveShareRewrapRequest, private *rsa.PrivateKey) bool {
+func verifiedArchiveRequester(d Deps, req proto.ArchiveShareRewrapRequest, private *crypto.PrivateKey) bool {
 	envelope := req.Decision.RequesterProof
 	requester := req.RequesterAccount()
 	trust, err := usableTrust(d)

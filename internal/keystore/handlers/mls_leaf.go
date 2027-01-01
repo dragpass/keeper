@@ -8,7 +8,6 @@ package handlers
 import (
 	"bytes"
 	"crypto/ed25519"
-	"crypto/rsa"
 	"encoding/base64"
 	"errors"
 
@@ -558,7 +557,7 @@ func requirePurposeChallenge(
 // The fingerprint is recomputed from the declared key rather than trusted, for
 // the same reason verifyRotationStatement recomputes its own: otherwise a
 // declaration could vouch for one key while carrying another.
-func VerifyLeafDeclaration(decl proto.MLSLeafDeclaration, accountPublicKey *rsa.PublicKey) error {
+func VerifyLeafDeclaration(decl proto.MLSLeafDeclaration, accountPublicKey *crypto.PublicKey) error {
 	if accountPublicKey == nil {
 		return errors.New("mls leaf declaration has no account key to verify against")
 	}

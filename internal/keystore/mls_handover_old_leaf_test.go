@@ -11,6 +11,7 @@ import (
 
 	"github.com/dragpass/keeper/config"
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -48,7 +49,7 @@ func newHandoverWorld(t *testing.T) *handoverWorld {
 	t.Helper()
 	f := newOnlineFixture(t)
 	_, privatePEM := setupAppKeyPair(t, f.app)
-	accountKey, err := keepercrypto.ParsePrivateKey(privatePEM)
+	accountKey, err := cryptotest.ParsePrivateKey(privatePEM)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func newHandoverWorld(t *testing.T) *handoverWorld {
 		SignatureKey: base64.StdEncoding.EncodeToString(newPublic), SignatureKeyFingerprint: newFP,
 		NotBefore: now, NotAfter: now + 86400, Reason: proto.MLSLeafReasonRotate,
 	}
-	sig, err := keepercrypto.SignData(accountKey, decl.Canonical())
+	sig, err := keepercrypto.SignData(cryptotest.Private(accountKey), decl.Canonical())
 	if err != nil {
 		t.Fatal(err)
 	}

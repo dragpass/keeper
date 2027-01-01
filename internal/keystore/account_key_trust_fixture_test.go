@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -102,7 +103,7 @@ func TestAccountKeyTrustFixture_KeyFormsAgree(t *testing.T) {
 		if string(decoded) != pair.pem {
 			t.Fatalf("%s public key b64 does not decode to its PEM", pair.name)
 		}
-		if _, err := crypto.ParsePublicKey(pair.pem); err != nil {
+		if _, err := cryptotest.ParsePublicKey(pair.pem); err != nil {
 			t.Fatalf("%s public key does not parse: %v", pair.name, err)
 		}
 	}
@@ -170,7 +171,7 @@ func TestAccountKeyTrustFixture_SignaturesVerify(t *testing.T) {
 
 	verify := func(t *testing.T, pemStr, sigB64 string) error {
 		t.Helper()
-		key, err := crypto.ParsePublicKey(pemStr)
+		key, err := cryptotest.ParsePublicKey(pemStr)
 		if err != nil {
 			t.Fatalf("parse public key: %v", err)
 		}
@@ -178,7 +179,7 @@ func TestAccountKeyTrustFixture_SignaturesVerify(t *testing.T) {
 		if err != nil {
 			t.Fatalf("decode signature: %v", err)
 		}
-		return crypto.VerifySignature(key, fixture.CanonicalUTF8, sig)
+		return crypto.VerifySignature(cryptotest.Public(key), fixture.CanonicalUTF8, sig)
 	}
 
 	if err := verify(t, fixture.OldPublicKeyPEM, fixture.OldSignatureB64); err != nil {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/keytransparency"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -234,7 +235,7 @@ func TestRotateUserKeypair_RoundTrip_NewKeypairUsable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignDataSecure: %v", err)
 	}
-	newPub, err := crypto.ParsePublicKey(prepData.NewPublicKey)
+	newPub, err := cryptotest.ParsePublicKey(prepData.NewPublicKey)
 	if err != nil {
 		t.Fatalf("ParsePublicKey: %v", err)
 	}
@@ -242,7 +243,7 @@ func TestRotateUserKeypair_RoundTrip_NewKeypairUsable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode sig: %v", err)
 	}
-	if err := crypto.VerifySignature(newPub, "hello", sigBytes); err != nil {
+	if err := crypto.VerifySignature(cryptotest.Public(newPub), "hello", sigBytes); err != nil {
 		t.Errorf("active priv after promote should match prepData.NewPublicKey: %v", err)
 	}
 }

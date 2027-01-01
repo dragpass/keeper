@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/mls"
@@ -93,7 +94,7 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 			if wire.ConversationID != conv || wire.Row.Epoch != before+1 || wire.Row.Commit != base64.StdEncoding.EncodeToString(commit) || a == nil || a.Admission == nil || (!tc.posted && a.Admission.AdmittedAt != at) || (tc.posted && (a.Admission.AdmittedAt < h.IssuedAt || a.Admission.AdmittedAt >= h.ExpiresAt)) {
 				t.Fatal("API response binding mismatch")
 			}
-			key, err := crypto.ParsePublicKey(wire.PublicKey)
+			key, err := cryptotest.ParsePublicKey(wire.PublicKey)
 			if err != nil {
 				t.Fatal(err)
 			}

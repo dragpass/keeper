@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -36,7 +37,7 @@ func newRotationRun(t *testing.T, f *splitFixture, split proto.ArchiveKeySplitRe
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	sessionPub, err := crypto.ParsePublicKey(public)
+	sessionPub, err := cryptotest.ParsePublicKey(public)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func newRotationRun(t *testing.T, f *splitFixture, split proto.ArchiveKeySplitRe
 	}
 	req := proto.ArchiveRotationRequest{OrgID: split.OrgID, OperationID: split.OperationID, SessionID: splitTestOther, ConfigDigest: split.ConfigDigest, Grants: []proto.RotationGrant{}}
 	for i, s := range shares {
-		wk, ct, err := crypto.HybridWrap(sessionPub, crypto.SerializeShare(s))
+		wk, ct, err := crypto.HybridWrap(cryptotest.Public(sessionPub), crypto.SerializeShare(s))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,11 +60,11 @@ func newRotationRun(t *testing.T, f *splitFixture, split proto.ArchiveKeySplitRe
 func (r *rotationRun) addGrant(t *testing.T, sourcePublic string) {
 	t.Helper()
 	group := sessionGrantContext(r.req.OrgID)
-	pub, err := crypto.ParsePublicKey(sourcePublic)
+	pub, err := cryptotest.ParsePublicKey(sourcePublic)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cipher, err := wrapGrant(pub, sessionTestDEK(), group)
+	cipher, err := wrapGrant(cryptotest.Public(pub), sessionTestDEK(), group)
 	if err != nil {
 		t.Fatal(err)
 	}

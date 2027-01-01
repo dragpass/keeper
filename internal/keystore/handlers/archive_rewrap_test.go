@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -88,11 +89,11 @@ func TestHandleArchiveUnwrapAndRewrap_RoundTrip(t *testing.T) {
 	for i := range groupDEK {
 		groupDEK[i] = byte(0xA0 + i)
 	}
-	archivePub, err := crypto.ParsePublicKey(archiveKP.PublicKey)
+	archivePub, err := cryptotest.ParsePublicKey(archiveKP.PublicKey)
 	if err != nil {
 		t.Fatalf("ParsePublicKey (archive): %v", err)
 	}
-	wrappedForArchive, err := crypto.EncryptData(archivePub, groupDEK)
+	wrappedForArchive, err := crypto.EncryptData(cryptotest.Public(archivePub), groupDEK)
 	if err != nil {
 		t.Fatalf("EncryptData (archive): %v", err)
 	}
@@ -114,7 +115,7 @@ func TestHandleArchiveUnwrapAndRewrap_RoundTrip(t *testing.T) {
 	}
 
 	// Decrypt with the member private key and compare to the original DEK.
-	memberPriv, err := crypto.ParsePrivateKey(memberKP.PrivateKey)
+	memberPriv, err := cryptotest.ParsePrivateKey(memberKP.PrivateKey)
 	if err != nil {
 		t.Fatalf("ParsePrivateKey (member): %v", err)
 	}
@@ -122,7 +123,7 @@ func TestHandleArchiveUnwrapAndRewrap_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode encrypted_for_other_b64: %v", err)
 	}
-	decrypted, err := crypto.DecryptData(memberPriv, newEncryptedRaw)
+	decrypted, err := crypto.DecryptData(cryptotest.Private(memberPriv), newEncryptedRaw)
 	if err != nil {
 		t.Fatalf("DecryptData (member): %v", err)
 	}
@@ -152,8 +153,8 @@ func TestHandleArchiveUnwrapAndRewrap_NoRawInResponse(t *testing.T) {
 	}
 	rawB64 := base64.StdEncoding.EncodeToString(groupDEK)
 
-	archivePub, _ := crypto.ParsePublicKey(archiveKP.PublicKey)
-	wrappedForArchive, _ := crypto.EncryptData(archivePub, groupDEK)
+	archivePub, _ := cryptotest.ParsePublicKey(archiveKP.PublicKey)
+	wrappedForArchive, _ := crypto.EncryptData(cryptotest.Public(archivePub), groupDEK)
 
 	resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 		WrappedForArchiveB64: base64.StdEncoding.EncodeToString(wrappedForArchive),

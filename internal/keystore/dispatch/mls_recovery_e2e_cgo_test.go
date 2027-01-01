@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
@@ -57,7 +58,7 @@ func recoveredKeeper(t *testing.T, of *keeper, device string) (*keeper, proto.Ke
 		NewPublicKey:   base64.StdEncoding.EncodeToString([]byte(pair.PublicKey)),
 	}
 	sign := func(privPEM string) string {
-		priv, err := crypto.ParsePrivateKey(privPEM)
+		priv, err := cryptotest.ParsePrivateKey(privPEM)
 		if err != nil {
 			t.Fatal(err)
 		}

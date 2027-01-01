@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -23,8 +24,8 @@ func TestArchiveUnwrapAndRewrapEnforcesTheMemberPin(t *testing.T) {
 	deps, _, store := newTestDeps(t)
 	archiveKP, _ := crypto.GenerateRSAKeyPair()
 	_ = keychain.SaveArchivePrivateKey(store, archiveKP.PrivateKey)
-	archivePub, _ := crypto.ParsePublicKey(archiveKP.PublicKey)
-	wrapped, _ := crypto.EncryptData(archivePub, make([]byte, 32))
+	archivePub, _ := cryptotest.ParsePublicKey(archiveKP.PublicKey)
+	wrapped, _ := crypto.EncryptData(cryptotest.Public(archivePub), make([]byte, 32))
 	wrappedB64 := base64.StdEncoding.EncodeToString(wrapped)
 	member, _ := crypto.GenerateRSAKeyPair()
 	stranger, _ := crypto.GenerateRSAKeyPair()
@@ -81,8 +82,8 @@ func TestArchiveQuorumCombineEnforcesRecipientPins(t *testing.T) {
 		adminRewrapShare(t, adminKPs[0], shares[0], sessionPub),
 		adminRewrapShare(t, adminKPs[1], shares[1], sessionPub),
 	}
-	archivePub, _ := crypto.ParsePublicKey(archiveKP.PublicKey)
-	wrappedOld, _ := crypto.EncryptData(archivePub, make([]byte, 32))
+	archivePub, _ := cryptotest.ParsePublicKey(archiveKP.PublicKey)
+	wrappedOld, _ := crypto.EncryptData(cryptotest.Public(archivePub), make([]byte, 32))
 	member, _ := crypto.GenerateRSAKeyPair()
 	stranger, _ := crypto.GenerateRSAKeyPair()
 

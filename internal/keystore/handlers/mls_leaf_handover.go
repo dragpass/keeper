@@ -60,7 +60,7 @@ func HandleMLSLeafHandoverSign(d Deps, req proto.MLSLeafHandoverSignRequest) pro
 	if err != nil || accountPEM == "" {
 		return errs.CodeResponse(errs.ErrCodeNotFound, "account public key not found (signup required first)")
 	}
-	accountKey, err := crypto.ParsePublicKey(accountPEM)
+	accountKey, err := crypto.AccountKey.ParsePublic(accountPEM)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "account public key is unreadable")
 	}

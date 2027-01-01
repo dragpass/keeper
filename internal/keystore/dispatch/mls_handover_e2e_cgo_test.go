@@ -17,6 +17,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -217,7 +218,7 @@ func (k *keeper) signAsAccount(canonical string) string {
 	if err != nil {
 		k.t.Fatal(err)
 	}
-	priv, err := crypto.ParsePrivateKey(pem)
+	priv, err := cryptotest.ParsePrivateKey(pem)
 	if err != nil {
 		k.t.Fatal(err)
 	}

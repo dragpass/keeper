@@ -18,6 +18,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/mls"
@@ -63,7 +64,7 @@ func newAccount(t testing.TB, id string) *account {
 	if err := keychain.SavePublicKey(store, pair.PublicKey); err != nil {
 		t.Fatal(err)
 	}
-	priv, err := crypto.ParsePrivateKey(pair.PrivateKey)
+	priv, err := cryptotest.ParsePrivateKey(pair.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}

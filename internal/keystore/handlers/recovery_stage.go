@@ -53,7 +53,7 @@ func HandleDEKRewrapWithOldKeyToSelf(d Deps, req proto.DEKRewrapWithOldKeyToSelf
 	if err != nil {
 		return errs.Response(err)
 	}
-	activeKey, err := crypto.ParsePublicKey(activePEM)
+	activeKey, err := crypto.AccountKey.ParsePublic(activePEM)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "active public key is unreadable")
 	}
@@ -69,7 +69,7 @@ func HandleDEKRewrapWithOldKeyToSelf(d Deps, req proto.DEKRewrapWithOldKeyToSelf
 		if err != nil {
 			return errors.New("failed to parse old private key")
 		}
-		if oldKey.PublicKey.Equal(activeKey) {
+		if oldKey.Public().Equal(activeKey) {
 			return errUnrotated
 		}
 		groupDEK, err := unwrapGrant(oldKey, encrypted, req.GrantContext)

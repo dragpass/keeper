@@ -15,6 +15,7 @@ import (
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/mls"
@@ -38,7 +39,7 @@ func newKeyPackageFixture(t *testing.T) *chatStateFixture {
 
 func (f *chatStateFixture) signed(t *testing.T, token string) (string, uint) {
 	t.Helper()
-	sig, err := crypto.SignData(f.key, token)
+	sig, err := crypto.SignData(cryptotest.Private(f.key), token)
 	if err != nil {
 		t.Fatal(err)
 	}

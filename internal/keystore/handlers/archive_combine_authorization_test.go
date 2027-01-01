@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
@@ -56,7 +57,7 @@ func authorizedCombineFixture(t *testing.T) (*auditFixture, proto.ArchiveQuorumC
 	if !session.Success {
 		t.Fatal("session setup failed")
 	}
-	pub, err := crypto.ParsePublicKey(session.Data.(proto.ArchiveSessionBeginResponseData).SessionPublicKey)
+	pub, err := cryptotest.ParsePublicKey(session.Data.(proto.ArchiveSessionBeginResponseData).SessionPublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func authorizedCombineFixture(t *testing.T) (*auditFixture, proto.ArchiveQuorumC
 	}
 	for _, share := range shares {
 		raw := crypto.SerializeShare(share)
-		wk, ct, err := crypto.HybridWrap(pub, raw)
+		wk, ct, err := crypto.HybridWrap(cryptotest.Public(pub), raw)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,15 +136,15 @@ func TestArchiveCombinePreparedSignedRoundTripAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer privBuf.Destroy()
-	priv, err := crypto.ParsePrivateKey(string(privBuf.Bytes()))
+	priv, err := cryptotest.ParsePrivateKey(string(privBuf.Bytes()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	actual, err := unwrapGrant(priv, encrypted, legacyContext(f.v))
+	actual, err := unwrapGrant(cryptotest.Private(priv), encrypted, legacyContext(f.v))
 	if err != nil {
 		t.Fatal("result did not open")
 	}
-	expected, err := unwrapGrant(priv, source, legacyContext(f.v))
+	expected, err := unwrapGrant(cryptotest.Private(priv), source, legacyContext(f.v))
 	if err != nil || !bytes.Equal(actual, expected) {
 		t.Fatal("combined result changed the DEK")
 	}

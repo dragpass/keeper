@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -104,11 +105,11 @@ func TestArchiveHandoffPreparedSignedRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer privBuf.Destroy()
-	priv, err := crypto.ParsePrivateKey(string(privBuf.Bytes()))
+	priv, err := cryptotest.ParsePrivateKey(string(privBuf.Bytes()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	actual, err := unwrapGrant(priv, encrypted, legacyContext(f.v))
+	actual, err := unwrapGrant(cryptotest.Private(priv), encrypted, legacyContext(f.v))
 	if err != nil || !bytes.Equal(actual, mustHex(t, f.v.GroupDEKHex)) {
 		t.Fatal("authorized archive result changed the DEK")
 	}

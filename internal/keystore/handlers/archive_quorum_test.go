@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -44,19 +45,19 @@ func genAdminKeys(t *testing.T, m int) ([]*crypto.KeyPair, []string) {
 // their account archive private key, then re-wrap it to the session public key.
 func adminRewrapShare(t *testing.T, adminKP *crypto.KeyPair, share proto.WrappedShare, sessionPubPEM string) proto.RewrappedShareInput {
 	t.Helper()
-	adminPriv, err := crypto.ParsePrivateKey(adminKP.PrivateKey)
+	adminPriv, err := cryptotest.ParsePrivateKey(adminKP.PrivateKey)
 	if err != nil {
 		t.Fatalf("ParsePrivateKey admin: %v", err)
 	}
-	raw, err := crypto.HybridUnwrap(adminPriv, share.WrappedKey, share.Ciphertext)
+	raw, err := crypto.HybridUnwrap(cryptotest.Private(adminPriv), share.WrappedKey, share.Ciphertext)
 	if err != nil {
 		t.Fatalf("admin HybridUnwrap: %v", err)
 	}
-	sessionPub, err := crypto.ParsePublicKey(sessionPubPEM)
+	sessionPub, err := cryptotest.ParsePublicKey(sessionPubPEM)
 	if err != nil {
 		t.Fatalf("ParsePublicKey session: %v", err)
 	}
-	wk, ct, err := crypto.HybridWrap(sessionPub, raw)
+	wk, ct, err := crypto.HybridWrap(cryptotest.Public(sessionPub), raw)
 	if err != nil {
 		t.Fatalf("admin HybridWrap to session: %v", err)
 	}
@@ -114,8 +115,8 @@ func TestArchiveQuorum_FullFlowRoundTrip(t *testing.T) {
 	for i := range groupDEK {
 		groupDEK[i] = byte(0xC0 + i)
 	}
-	archivePub, _ := crypto.ParsePublicKey(archiveKP.PublicKey)
-	wrappedOld, _ := crypto.EncryptData(archivePub, groupDEK)
+	archivePub, _ := cryptotest.ParsePublicKey(archiveKP.PublicKey)
+	wrappedOld, _ := crypto.EncryptData(cryptotest.Public(archivePub), groupDEK)
 
 	// 5) target member.
 	memberKP, _ := crypto.GenerateRSAKeyPair()
@@ -135,12 +136,12 @@ func TestArchiveQuorum_FullFlowRoundTrip(t *testing.T) {
 	}
 
 	// re-granted DEK must decrypt to the original with the member key.
-	memberPriv, _ := crypto.ParsePrivateKey(memberKP.PrivateKey)
+	memberPriv, _ := cryptotest.ParsePrivateKey(memberKP.PrivateKey)
 	enc, err := base64.StdEncoding.DecodeString(combData.Grants[0].EncryptedGroupDEKB64)
 	if err != nil {
 		t.Fatalf("decode grant: %v", err)
 	}
-	dec, err := crypto.DecryptData(memberPriv, enc)
+	dec, err := crypto.DecryptData(cryptotest.Private(memberPriv), enc)
 	if err != nil {
 		t.Fatalf("member DecryptData: %v", err)
 	}
@@ -294,8 +295,8 @@ func TestArchiveQuorum_BelowThresholdCombineFails(t *testing.T) {
 	}
 
 	groupDEK := make([]byte, 32)
-	archivePub, _ := crypto.ParsePublicKey(archiveKP.PublicKey)
-	wrappedOld, _ := crypto.EncryptData(archivePub, groupDEK)
+	archivePub, _ := cryptotest.ParsePublicKey(archiveKP.PublicKey)
+	wrappedOld, _ := crypto.EncryptData(cryptotest.Public(archivePub), groupDEK)
 	memberKP, _ := crypto.GenerateRSAKeyPair()
 
 	resp := archiveQuorumCombineAndRewrap(deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
@@ -339,8 +340,8 @@ func TestArchiveQuorum_CombineNoRawInResponse(t *testing.T) {
 		0xDE, 0xAD, 0xBE, 0xEF, 0xDE, 0xAD, 0xBE, 0xEF,
 	}
 	rawB64 := base64.StdEncoding.EncodeToString(groupDEK)
-	archivePub, _ := crypto.ParsePublicKey(archiveKP.PublicKey)
-	wrappedOld, _ := crypto.EncryptData(archivePub, groupDEK)
+	archivePub, _ := cryptotest.ParsePublicKey(archiveKP.PublicKey)
+	wrappedOld, _ := crypto.EncryptData(cryptotest.Public(archivePub), groupDEK)
 	memberKP, _ := crypto.GenerateRSAKeyPair()
 
 	resp := archiveQuorumCombineAndRewrap(deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
@@ -387,12 +388,12 @@ func TestArchiveQuorum_ShareRewrapHandler(t *testing.T) {
 
 	adminKP, _ := crypto.GenerateRSAKeyPair()
 	_ = keychain.SaveAccountArchivePrivateKey(adminStore, adminKP.PrivateKey)
-	adminPub, _ := crypto.ParsePublicKey(adminKP.PublicKey)
+	adminPub, _ := cryptotest.ParsePublicKey(adminKP.PublicKey)
 
 	sessionKP, _ := crypto.GenerateRSAKeyPair()
 
 	shareBytes := []byte("serialized-shamir-share-bytes-stand-in-0123456789")
-	wk, ct, _ := crypto.HybridWrap(adminPub, shareBytes)
+	wk, ct, _ := crypto.HybridWrap(cryptotest.Public(adminPub), shareBytes)
 
 	resp := rewrapArchiveShare(adminDeps, proto.ArchiveShareRewrapRequest{
 		WrappedKey:       wk,
@@ -404,8 +405,8 @@ func TestArchiveQuorum_ShareRewrapHandler(t *testing.T) {
 	}
 	out := resp.Data.(proto.ArchiveShareRewrapResponseData)
 
-	sessionPriv, _ := crypto.ParsePrivateKey(sessionKP.PrivateKey)
-	got, err := crypto.HybridUnwrap(sessionPriv, out.WrappedKey, out.Ciphertext)
+	sessionPriv, _ := cryptotest.ParsePrivateKey(sessionKP.PrivateKey)
+	got, err := crypto.HybridUnwrap(cryptotest.Private(sessionPriv), out.WrappedKey, out.Ciphertext)
 	if err != nil {
 		t.Fatalf("session HybridUnwrap: %v", err)
 	}
@@ -490,8 +491,8 @@ func TestArchiveQuorum_ShareRewrapIgnoresOrgSlot(t *testing.T) {
 	_ = keychain.SaveArchivePrivateKey(adminStore, orgKP.PrivateKey)
 
 	sessionKP, _ := crypto.GenerateRSAKeyPair()
-	orgPub, _ := crypto.ParsePublicKey(orgKP.PublicKey)
-	wk, ct, _ := crypto.HybridWrap(orgPub, []byte("share-bytes"))
+	orgPub, _ := cryptotest.ParsePublicKey(orgKP.PublicKey)
+	wk, ct, _ := crypto.HybridWrap(cryptotest.Public(orgPub), []byte("share-bytes"))
 
 	resp := rewrapArchiveShare(adminDeps, proto.ArchiveShareRewrapRequest{
 		WrappedKey:       wk,

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
@@ -90,7 +91,7 @@ func (v msgTestVerifier) Verify(token string, sigB64 string, serverKeyVersion ui
 	if err != nil {
 		return fmt.Errorf("failed to decode signature: %w", err)
 	}
-	return crypto.VerifySignature(v.public, token, sig)
+	return crypto.VerifySignature(cryptotest.Public(v.public), token, sig)
 }
 
 type msgTestClock struct {
@@ -220,7 +221,7 @@ func (f *msgFixture) unsignedPermit(challenge string, r proto.GroupDecryptWithAa
 
 func (f *msgFixture) sign(t *testing.T, p proto.MessageDisplayPermit) proto.MessageDisplayPermit {
 	t.Helper()
-	sig, err := crypto.SignData(f.key, proto.MessageDisplayPermitCanonical(p))
+	sig, err := crypto.SignData(cryptotest.Private(f.key), proto.MessageDisplayPermitCanonical(p))
 	if err != nil {
 		t.Fatalf("sign permit: %v", err)
 	}

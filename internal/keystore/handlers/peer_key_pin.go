@@ -249,7 +249,7 @@ func HandlePeerKeyPinVerify(d Deps, req proto.PeerKeyPinVerifyRequest) proto.Bas
 
 	// Parse before hashing: a string that starts with a PEM header but holds
 	// no key should fail as a bad key, not settle as a trusted fingerprint.
-	if _, err := crypto.ParsePublicKey(req.PublicKey); err != nil {
+	if _, err := crypto.AccountKey.ParsePublic(req.PublicKey); err != nil {
 		d.Logger.Printf("peer key pin verify error: failed to parse public key: %v", err)
 		return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse public key: "+err.Error())
 	}

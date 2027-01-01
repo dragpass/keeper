@@ -27,6 +27,7 @@ import (
 
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -206,7 +207,7 @@ func (k *keeper) openGroup() string {
 // openGroupWith opens a handle, labeled when grantContext is set.
 func (k *keeper) openGroupWith(grantContext *proto.GrantContext) string {
 	k.t.Helper()
-	pub, err := crypto.ParsePublicKey(k.pub)
+	pub, err := cryptotest.ParsePublicKey(k.pub)
 	if err != nil {
 		k.t.Fatal(err)
 	}

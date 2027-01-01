@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 )
 
 // withoutRoot clears the environment root, so the build runs unverified.
@@ -31,7 +32,7 @@ func withEnvironmentRoot(t *testing.T) *rsa.PrivateKey {
 	if err != nil {
 		t.Fatal(err)
 	}
-	priv, err := crypto.ParsePrivateKey(kp.PrivateKey)
+	priv, err := cryptotest.ParsePrivateKey(kp.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}

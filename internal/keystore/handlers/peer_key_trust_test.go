@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -38,7 +39,7 @@ func newTrustKey(t *testing.T) trustKey {
 	if err != nil {
 		t.Fatalf("GenerateRSAKeyPair: %v", err)
 	}
-	priv, err := crypto.ParsePrivateKey(pair.PrivateKey)
+	priv, err := cryptotest.ParsePrivateKey(pair.PrivateKey)
 	if err != nil {
 		t.Fatalf("ParsePrivateKey: %v", err)
 	}
@@ -52,7 +53,7 @@ func newTrustKey(t *testing.T) trustKey {
 
 func signTrust(t *testing.T, priv *rsa.PrivateKey, data string) string {
 	t.Helper()
-	signature, err := crypto.SignData(priv, data)
+	signature, err := crypto.SignData(cryptotest.Private(priv), data)
 	if err != nil {
 		t.Fatalf("SignData: %v", err)
 	}
