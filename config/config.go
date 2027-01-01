@@ -8,20 +8,37 @@ const (
 	// PendingSignupPersonalDEK holds the device-wrapped DEK an App signup
 	// prepared. It becomes the personal DEK only when save_session_code
 	// promotes the signup's pending keypair.
-	PendingSignupPersonalDEK        = "pending_signup_personal_device_wrapped_dek"
-	DragPassKeeperPrivateKey        = "keeper_private_key"
-	DragPassKeeperPublicKey         = "keeper_public_key"
-	SessionCode                     = "session_code"
-	PendingDragPassKeeperPrivateKey = "pending_keeper_private_key"
-	PendingDragPassKeeperPublicKey  = "pending_keeper_public_key"
+	PendingSignupPersonalDEK = "pending_signup_personal_device_wrapped_dek"
+
+	// The account's two key pairs (docs/protocol.md "An account's two keys").
+	// keeper_private_key / keeper_public_key is the signing key, the
+	// account's identity. The encryption key is the only wrap target. Each
+	// private key is its own item because two do not fit one
+	// (keychain.ItemValueLimit); the encryption public item also holds the
+	// statement by which the signing key vouches for it.
+	DragPassKeeperPrivateKey           = "keeper_private_key"
+	DragPassKeeperPublicKey            = "keeper_public_key"
+	DragPassKeeperEncryptionPrivateKey = "keeper_encryption_private_key"
+	DragPassKeeperEncryptionPublicKey  = "keeper_encryption_public_key"
+
+	SessionCode = "session_code"
+
+	// The same four items staged by a signup or a key rotation.
+	PendingDragPassKeeperPrivateKey           = "pending_keeper_private_key"
+	PendingDragPassKeeperPublicKey            = "pending_keeper_public_key"
+	PendingDragPassKeeperEncryptionPrivateKey = "pending_keeper_encryption_private_key"
+	PendingDragPassKeeperEncryptionPublicKey  = "pending_keeper_encryption_public_key"
 	// PendingSignupPrepareInput binds the staged signup keypair to a slow hash
 	// of the prepare input that staged it, so only that input can retry.
 	PendingSignupPrepareInput = "pending_signup_prepare_input"
-	// A recovery stages its new account keypair here, apart from the signup
+	// A recovery stages its new account keys here, apart from the signup
 	// pending slots, until the server accepts it. save_session_code promotes
 	// it only when the server's session code opens with it.
 	PendingRecoveryKeeperPrivateKey = "pending_recovery_keeper_private_key"
 	PendingRecoveryKeeperPublicKey  = "pending_recovery_keeper_public_key"
+
+	PendingRecoveryKeeperEncryptionPrivateKey = "pending_recovery_keeper_encryption_private_key"
+	PendingRecoveryKeeperEncryptionPublicKey  = "pending_recovery_keeper_encryption_public_key"
 
 	// Server public keys are stored by version; the root-signed set record
 	// names which versions are usable, the active one and their windows.

@@ -1,4 +1,4 @@
-// A staged signup (keypair + DEK in the pending slots) is either promoted by
+// A staged signup (account keys + DEK in the pending slots) is either promoted by
 // save_session_code, answered again by a prepare retried with the same input,
 // or dropped by auth_signup_abort after the server refused it. Any other
 // prepare is refused, so a second signup can never replace a key the server
@@ -113,30 +113,20 @@ func signupInputMatches(d Deps, publicKey, alias string, recoveryKey []byte, pas
 }
 
 // answerStagedSignup rebuilds the prepare response for the staged signup
-// without writing: the same keypair and DEK, freshly wrapped for the password
-// and the recovery key of the matching input.
-func answerStagedSignup(d Deps, alias string, privateKey, publicKey string, password *memguard.LockedBuffer, recoveryAuthSeed string, wrapKey []byte) proto.BaseResponse {
+// without writing: the same account keys and DEK, freshly wrapped for the
+// password and the recovery key of the matching input.
+func answerStagedSignup(d Deps, alias string, keys keychain.AccountKeys, password *memguard.LockedBuffer, recoveryAuthSeed string, wrapKey []byte) proto.BaseResponse {
 	accountID, err := readSignupAccountID(d)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "the staged signup account identity is missing")
 	}
-	signature, response := signWithStagedKey(keychain.StagedAccountKeypair{PrivateKey: privateKey, PublicKey: publicKey}, alias)
+	signingPrivate := memguard.NewBufferFromBytes([]byte(keys.SigningPrivateKey))
+	defer signingPrivate.Destroy()
+	encryptionPrivate := memguard.NewBufferFromBytes([]byte(keys.EncryptionPrivateKey))
+	defer encryptionPrivate.Destroy()
+	proof, response := signSignup(d, alias, accountID, keys.SigningPublicKey, signingPrivate, encryptionPrivate, wrapKey)
 	if !response.Success {
 		return response
-	}
-	enrollmentSignature, response := signWithStagedKey(
-		keychain.StagedAccountKeypair{PrivateKey: privateKey, PublicKey: publicKey},
-		proto.AccountKeyEnrollmentCanonical(accountID, crypto.AccountKeyFingerprint([]byte(publicKey))),
-	)
-	if !response.Success {
-		return response
-	}
-	privateBuffer := memguard.NewBufferFromBytes([]byte(privateKey))
-	secure.WipeString(&privateKey)
-	defer privateBuffer.Destroy()
-	wrappedKeeper, err := crypto.AESGCMEncryptBase64(d.Random(), wrapKey, privateBuffer.Bytes())
-	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "wrap staged private key failed")
 	}
 
 	deviceWrapped, err := keychain.GetPendingSignupDeviceWrappedDEK(d.Store)
@@ -159,15 +149,18 @@ func answerStagedSignup(d Deps, alias string, privateKey, publicKey string, pass
 	}
 
 	return proto.BaseResponse{Success: true, Data: proto.AuthSignupPrepareResponseData{
-		AccountID:             accountID,
-		EnrollmentSignature:   enrollmentSignature,
-		PasswordWrappedDEKB64: passwordWrapped,
-		DeviceWrappedDEKB64:   deviceWrapped,
-		RecoveryAuthSeed:      recoveryAuthSeed,
-		RecoveryWrappedKeeper: wrappedKeeper,
-		RecoveryKeyVersion:    recoverykey.Version,
-		Signature:             signature,
-		PublicKey:             publicKey,
+		AccountID:              accountID,
+		EnrollmentSignature:    proof.enrollmentSignature,
+		PasswordWrappedDEKB64:  passwordWrapped,
+		DeviceWrappedDEKB64:    deviceWrapped,
+		RecoveryAuthSeed:       recoveryAuthSeed,
+		RecoveryWrappedKeeper:  proof.wrappedKeeper,
+		RecoveryKeyVersion:     recoverykey.Version,
+		Signature:              proof.aliasSignature,
+		PublicKey:              keys.SigningPublicKey,
+		EncryptionPublicKey:    keys.EncryptionPublicKey,
+		EncryptionKeySignature: keys.EncryptionKeySignature,
+		EncryptionKeyAlg:       proto.AccountEncryptionKeyAlg,
 	}}
 }
 
@@ -194,7 +187,7 @@ func HandleAuthSignupAbort(d Deps, req proto.AuthSignupAbortRequest) proto.BaseR
 	}
 	discarded, err := keychain.DiscardPendingSignup(d.Store, req.PublicKey)
 	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to discard the staged signup")
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to discard the staged signup"))
 	}
 	return proto.BaseResponse{Success: true, Data: proto.AuthSignupAbortResponseData{Discarded: discarded}}
 }

@@ -163,12 +163,11 @@ type PEMRole struct {
 	exactBits int
 }
 
-// The roles. "Exactly 2,048" is what the only generator of that key
-// (Keeper) produces; the others keep an externally generated or a larger
-// key usable.
+// The roles whose keys are a PublicKey. An account's two keys have roles and
+// types of their own (accountkeys.go). "Exactly 2,048" is what the only
+// generator of that key (Keeper) produces; the others keep an externally
+// generated or a larger key usable.
 var (
-	// AccountKey: an account's key, one's own or a peer's.
-	AccountKey = PEMRole{name: "account key", exactBits: 2048}
 	// ServerKey: a key that signs challenges, permits and decisions.
 	ServerKey = PEMRole{name: "server key"}
 	// RootKey: the key that signs the server key set.
@@ -186,11 +185,14 @@ func (r PEMRole) ParsePublic(publicKeyPEM string) (*PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	bits := key.N.BitLen()
-	if bits < minKeyBits || (r.exactBits != 0 && bits != r.exactBits) {
+	if !r.acceptsBits(key.N.BitLen()) {
 		return nil, ErrKeyParameters
 	}
 	return &PublicKey{rsa: key}, nil
+}
+
+func (r PEMRole) acceptsBits(bits int) bool {
+	return bits >= minKeyBits && (r.exactBits == 0 || bits == r.exactBits)
 }
 
 // parseRSAPublic reads the first PEM block as a PKIX public key. It applies

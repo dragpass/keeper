@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
@@ -37,10 +38,7 @@ func newTakeoverKeeper(t *testing.T, of *keeper, device string) *keeper {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePrivateKey(store, priv); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.SavePublicKey(store, pub); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(store, &crypto.KeyPair{PrivateKey: priv, PublicKey: pub}, of.id); err != nil {
 		t.Fatal(err)
 	}
 	return &keeper{

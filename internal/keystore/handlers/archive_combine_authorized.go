@@ -7,13 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
 // The complete request binds the recovery session and every encrypted share,
 // including fields that affect peer pin verification. No decision is hashed.
-func combineRewrapCommitments(req proto.ArchiveQuorumCombineAndRewrapRequest) (groupRewrapContext, string, []proto.RewrapRecipientCommitment, error) {
+func combineRewrapCommitments(d Deps, req proto.ArchiveQuorumCombineAndRewrapRequest) (groupRewrapContext, string, []proto.RewrapRecipientCommitment, error) {
 	invalid := errors.New("invalid archive combine request")
 	if req.Validate() != nil || req.GrantContext == nil || req.OwnerAccountID == "" || req.RecoverySessionID == "" {
 		return groupRewrapContext{}, "", nil, invalid
@@ -27,9 +26,9 @@ func combineRewrapCommitments(req proto.ArchiveQuorumCombineAndRewrapRequest) (g
 		if r.AccountID == "" || r.OrgArchive {
 			return groupRewrapContext{}, "", nil, invalid
 		}
-		fp, err := crypto.RewrapKeyFingerprint(r.PublicKey)
+		fp, err := accountCommitmentFingerprint(d, req.OwnerAccountID, listedRecipient(r))
 		if err != nil {
-			return groupRewrapContext{}, "", nil, invalid
+			return groupRewrapContext{}, "", nil, err
 		}
 		recipients = append(recipients, proto.RewrapRecipientCommitment{Kind: "account", AccountID: r.AccountID, KeyFingerprint: fp})
 	}

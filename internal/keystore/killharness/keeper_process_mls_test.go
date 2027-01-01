@@ -50,6 +50,7 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 const (
@@ -140,8 +141,9 @@ func newDevice(t *testing.T, account string) *device {
 	seed := map[string]string{
 		config.Service + "|" + config.DragPassServerPublicKeyVersionedPrefix + "1": serverPEM,
 		config.Service + "|" + config.DragPassServerPublicKeyActiveVersion:         "1",
-		config.Service + "|" + config.DragPassKeeperPrivateKey:                     pair.PrivateKey,
-		config.Service + "|" + config.DragPassKeeperPublicKey:                      pair.PublicKey,
+	}
+	for name, value := range testdouble.ActiveAccountKeyItems(pair, account) {
+		seed[config.Service+"|"+name] = value
 	}
 	raw, err := json.Marshal(seed)
 	if err != nil {

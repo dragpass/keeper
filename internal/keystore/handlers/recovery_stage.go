@@ -22,7 +22,7 @@ func HandleAuthRecoveryAbort(d Deps, req proto.AuthRecoveryAbortRequest) proto.B
 	}
 	discarded, err := keychain.DiscardPendingRecoveryKeypair(d.Store, req.NewPublicKey)
 	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to discard the staged recovery")
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to discard the staged recovery"))
 	}
 	return proto.BaseResponse{Success: true, Data: proto.AuthRecoveryAbortResponseData{Discarded: discarded}}
 }
@@ -30,8 +30,8 @@ func HandleAuthRecoveryAbort(d Deps, req proto.AuthRecoveryAbortRequest) proto.B
 // errGrantDidNotOpen — the old key did not open the grant under its label.
 var errGrantDidNotOpen = errors.New("RSA-OAEP decrypt failed")
 
-// HandleDEKRewrapWithOldKeyToSelf moves one group DEK grant from the key the
-// recovery restored to this Keeper's active account key. It refuses while the
+// HandleDEKRewrapWithOldKeyToSelf moves one group DEK grant from the encryption
+// key the recovery restored to this Keeper's active one. It refuses while the
 // recovery is still staged (the server has not accepted the new key) and when
 // the active key is still the recovered one, so the old key cannot be used to
 // wrap a grant anywhere but the account's own new key.
@@ -49,13 +49,9 @@ func HandleDEKRewrapWithOldKeyToSelf(d Deps, req proto.DEKRewrapWithOldKeyToSelf
 	if staged {
 		return errs.CodeResponse(errs.ErrCodeValidation, "recovery is not complete: the server has not accepted the new key")
 	}
-	activePEM, err := keychain.GetPublicKey(d.Store)
+	active, err := keychain.GetActivePublicKeys(d.Store)
 	if err != nil {
 		return errs.Response(err)
-	}
-	activeKey, err := crypto.AccountKey.ParsePublic(activePEM)
-	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "active public key is unreadable")
 	}
 	encrypted, err := base64.StdEncoding.DecodeString(req.EncryptedGroupDEK)
 	if err != nil {
@@ -64,12 +60,8 @@ func HandleDEKRewrapWithOldKeyToSelf(d Deps, req proto.DEKRewrapWithOldKeyToSelf
 
 	errUnrotated := errors.New("the active key is still the key being recovered")
 	var rewrapped []byte
-	useErr := d.RecoverySessions.Use(req.RecoveryHandle, func(rawPEM []byte) error {
-		oldKey, err := crypto.ParsePrivateKey(string(rawPEM))
-		if err != nil {
-			return errors.New("failed to parse old private key")
-		}
-		if oldKey.Public().Equal(activeKey) {
+	useErr := useRecoveryEncryptionKey(d, req.RecoveryHandle, func(oldKey *crypto.EncryptionPrivateKey) error {
+		if oldKey.Public().Equal(active.Encryption) {
 			return errUnrotated
 		}
 		groupDEK, err := unwrapGrant(oldKey, encrypted, req.GrantContext)
@@ -80,7 +72,7 @@ func HandleDEKRewrapWithOldKeyToSelf(d Deps, req proto.DEKRewrapWithOldKeyToSelf
 		if len(groupDEK) != 32 {
 			return fmt.Errorf("unexpected group dek length: %d (want 32)", len(groupDEK))
 		}
-		rewrapped, err = wrapGrant(activeKey, groupDEK, req.GrantContext)
+		rewrapped, err = wrapGrant(active.Encryption, groupDEK, req.GrantContext)
 		return err
 	})
 	if errors.Is(useErr, errUnrotated) {

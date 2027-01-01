@@ -6,14 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 
-	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/secure"
 )
 
 // HandleGroupSessionOpen unwraps a wrapped Group DEK with the Keychain's
-// active private key, registers it with GroupSessionStore, and returns the
+// active encryption private key, registers it with GroupSessionStore, and returns the
 // handle ID.
 func HandleGroupSessionOpen(d Deps, req proto.GroupSessionOpenRequest) proto.BaseResponse {
 	d.Logger.Println("group session open request processing...")
@@ -28,20 +27,14 @@ func HandleGroupSessionOpen(d Deps, req proto.GroupSessionOpenRequest) proto.Bas
 		return errs.CodeResponse(errs.ErrCodeValidation, "failed to decode encrypted_group_dek: "+err.Error())
 	}
 
-	privKeyBuf, err := getPrivateKeySecure(d.Store)
+	privKeyBuf, err := getEncryptionPrivateKeySecure(d.Store)
 	if err != nil {
 		d.Logger.Printf("group session open error: failed to get private key: %v", err)
 		return errs.Response(err) // ErrSecretNotFound → not_found
 	}
 	defer privKeyBuf.Destroy()
 
-	privKey, err := crypto.ParsePrivateKey(string(privKeyBuf.Bytes()))
-	if err != nil {
-		d.Logger.Printf("group session open error: failed to parse private key: %v", err)
-		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to parse private key: "+err.Error())
-	}
-
-	rawDEK, err := unwrapGrant(privKey, encrypted, req.GrantContext)
+	rawDEK, err := openWithEncryptionKey(privKeyBuf, encrypted, req.GrantContext)
 	if err != nil {
 		d.Logger.Printf("group session open error: RSA-OAEP decrypt failed (labeled=%t)", req.GrantContext.IsLabeled())
 		return grantOpenFailure(req.GrantContext, err)

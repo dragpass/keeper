@@ -125,7 +125,8 @@ func TestArchiveQuorum_FullFlowRoundTrip(t *testing.T) {
 	combResp := archiveQuorumCombineAndRewrap(deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
 		RewrappedShares:  rewrapped,
 		WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrappedOld),
-		Recipients:       exemptRecipients(memberKP.PublicKey),
+		OwnerAccountID:   archivePinOwner,
+		Recipients:       namedRecipients(memberKP),
 	})
 	if !combResp.Success {
 		t.Fatalf("combine failed: %s", combResp.Error)
@@ -136,12 +137,11 @@ func TestArchiveQuorum_FullFlowRoundTrip(t *testing.T) {
 	}
 
 	// re-granted DEK must decrypt to the original with the member key.
-	memberPriv, _ := cryptotest.ParsePrivateKey(memberKP.PrivateKey)
 	enc, err := base64.StdEncoding.DecodeString(combData.Grants[0].EncryptedGroupDEKB64)
 	if err != nil {
 		t.Fatalf("decode grant: %v", err)
 	}
-	dec, err := crypto.DecryptData(cryptotest.Private(memberPriv), enc)
+	dec, err := crypto.DecryptData(encryptionPrivateOf(t, memberKP.PublicKey), enc)
 	if err != nil {
 		t.Fatalf("member DecryptData: %v", err)
 	}
@@ -302,7 +302,8 @@ func TestArchiveQuorum_BelowThresholdCombineFails(t *testing.T) {
 	resp := archiveQuorumCombineAndRewrap(deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
 		RewrappedShares:  rewrapped,
 		WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrappedOld),
-		Recipients:       exemptRecipients(memberKP.PublicKey),
+		OwnerAccountID:   archivePinOwner,
+		Recipients:       namedRecipients(memberKP),
 	})
 	if resp.Success {
 		t.Fatal("combine with below-threshold shares must fail, not silently reconstruct")
@@ -347,7 +348,8 @@ func TestArchiveQuorum_CombineNoRawInResponse(t *testing.T) {
 	resp := archiveQuorumCombineAndRewrap(deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
 		RewrappedShares:  rewrapped,
 		WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrappedOld),
-		Recipients:       exemptRecipients(memberKP.PublicKey),
+		OwnerAccountID:   archivePinOwner,
+		Recipients:       namedRecipients(memberKP),
 	})
 	if !resp.Success {
 		t.Fatalf("combine failed: %s", resp.Error)

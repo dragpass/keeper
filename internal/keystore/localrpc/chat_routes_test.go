@@ -531,8 +531,7 @@ func TestRoomRowNameSealUsesAThrowawayKeyAndTheFixedAAD(t *testing.T) {
 	server, _ := newChatTestServer(t)
 	store := server.app.Store.(*testdouble.MemorySecretStore)
 	own := routeKeypair(t)
-	_ = keychain.SavePrivateKey(store, own.PrivateKey)
-	_ = keychain.SavePublicKey(store, own.PublicKey)
+	_ = testdouble.SaveActiveAccountKeys(store, own, routeOwner)
 	session, csrf := openTestSession(t, server)
 	seen := observeActions(server)
 
@@ -558,7 +557,7 @@ func TestRoomRowNameSealUsesAThrowawayKeyAndTheFixedAAD(t *testing.T) {
 			raw, _ := json.Marshal(a.response.Data)
 			var generated proto.GroupDEKGenerateAndOpenResponseData
 			_ = json.Unmarshal(raw, &generated)
-			dek = openWith(t, own.PrivateKey, generated.EncryptedForMeB64)
+			dek = openWith(t, encryptionOf(own.PublicKey).PrivateKey, generated.EncryptedForMeB64)
 		}
 	}
 	if strings.Join(actions, ",") != proto.ActionGetPublicKey+",group_dek_generate_and_open,group_encrypt_with_aad,group_session_close" {

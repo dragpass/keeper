@@ -73,10 +73,7 @@ func newPendingDevice(t *testing.T, stage string, withActive bool) *pendingDevic
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := keychain.SavePrivateKey(store, active.PrivateKey); err != nil {
-			t.Fatal(err)
-		}
-		if err := keychain.SavePublicKey(store, active.PublicKey); err != nil {
+		if err := testdouble.SaveActiveAccountKeys(store, active, testdouble.AccountID); err != nil {
 			t.Fatal(err)
 		}
 		if err := keychain.SaveSessionCode(store, "session-code-of-the-old-key"); err != nil {
@@ -92,14 +89,11 @@ func newPendingDevice(t *testing.T, stage string, withActive bool) *pendingDevic
 	}
 	switch stage {
 	case "recovery":
-		if err := keychain.StagePendingRecoveryKeypair(store, staged.PrivateKey, staged.PublicKey); err != nil {
+		if err := keychain.StagePendingRecoveryKeypair(store, testdouble.AccountKeysOf(staged, testdouble.AccountID)); err != nil {
 			t.Fatal(err)
 		}
 	case "signup":
-		if err := keychain.SavePendingPrivateKey(store, staged.PrivateKey); err != nil {
-			t.Fatal(err)
-		}
-		if err := keychain.SavePendingPublicKey(store, staged.PublicKey); err != nil {
+		if err := keychain.StagePendingAccountKeys(store, testdouble.AccountKeysOf(staged, testdouble.AccountID)); err != nil {
 			t.Fatal(err)
 		}
 		if err := keychain.SavePendingSignupDeviceWrappedDEK(store, "pending-signup-dek"); err != nil {
@@ -182,7 +176,7 @@ func TestPendingLoginOffersTheRecoveryKeyBeforeTheSignupKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.StagePendingRecoveryKeypair(device.store, recovery.PrivateKey, recovery.PublicKey); err != nil {
+	if err := keychain.StagePendingRecoveryKeypair(device.store, testdouble.AccountKeysOf(recovery, testdouble.AccountID)); err != nil {
 		t.Fatal(err)
 	}
 	response := HandleAuthLoginPendingSignAlias(device.deps, proto.AuthLoginPendingSignAliasRequest{Alias: pendingAlias})
@@ -302,18 +296,18 @@ func TestPendingLoginPromotesOnlyThroughTheServersSessionCode(t *testing.T) {
 	for _, stage := range []string{"recovery", "signup"} {
 		device := newPendingDevice(t, stage, true)
 		before := device.store.Snapshot()
-		foreign := saveSignedSessionCode(device.deps, serverSessionCode(t, other.PublicKey, "someone-elses-code"))
+		foreign := saveSignedSessionCode(device.deps, serverSessionCode(t, encryptionPublicOf(other), "someone-elses-code"))
 		assertRefused(t, foreign, errs.ErrCodeCryptoFailure, stage+": a session code for another key")
 		assertSnapshot(t, device.store, before, stage+": a session code for another key")
 
-		if response := saveSignedSessionCode(device.deps, serverSessionCode(t, device.staged.PublicKey, "reissued-code")); !response.Success {
+		if response := saveSignedSessionCode(device.deps, serverSessionCode(t, encryptionPublicOf(device.staged), "reissued-code")); !response.Success {
 			t.Fatalf("%s: save_session_code: %s", stage, response.Error)
 		}
 		if active, _ := keychain.GetPublicKey(device.store); active != device.staged.PublicKey {
 			t.Fatalf("%s: the staged key the server holds was not promoted", stage)
 		}
 		promoted := device.store.Snapshot()
-		if response := saveSignedSessionCode(device.deps, serverSessionCode(t, device.staged.PublicKey, "reissued-code")); !response.Success {
+		if response := saveSignedSessionCode(device.deps, serverSessionCode(t, encryptionPublicOf(device.staged), "reissued-code")); !response.Success {
 			t.Fatalf("%s: repeated save_session_code: %s", stage, response.Error)
 		}
 		assertSnapshot(t, device.store, promoted, stage+": a repeated save_session_code")

@@ -123,7 +123,7 @@ func TestAppPendingLoginRoutesSignWithTheStagedKeyThenPromote(t *testing.T) {
 		t.Fatal("pending signing changed the keyring")
 	}
 
-	encrypted := wrapTo(t, signup.PublicKey, []byte("reissued-session"))
+	encrypted := wrapTo(t, signup.EncryptionPublicKey, []byte("reissued-session"))
 	save := map[string]any{"encrypted_session_code": encrypted, "signature": serverSig(encrypted), "server_key_version": 1}
 	code, result, body = callRoute(t, server, session, csrf, "/v1/auth/signup/save-session-code", save)
 	if code != http.StatusOK || !result.Success || strings.Contains(body, "reissued-session") {

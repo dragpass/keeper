@@ -1,4 +1,4 @@
-// Sign-in with an account key a signup or RK24 recovery staged, for a device
+// Sign-in with an account signing key a signup or RK24 recovery staged, for a device
 // whose page was lost after the server accepted the key and before
 // save_session_code promoted it (App recovery, "page lost" case). Nothing
 // here writes: the key becomes active only when the server's session code
@@ -41,7 +41,7 @@ func HandleAuthLoginPendingSignAlias(d Deps, req proto.AuthLoginPendingSignAlias
 			return response
 		}
 		candidates = append(candidates, proto.AuthLoginPendingCandidate{
-			PublicKeyFingerprint: crypto.AccountKeyFingerprint([]byte(pair.PublicKey)),
+			PublicKeyFingerprint: crypto.AccountKeyFingerprint([]byte(pair.SigningPublicKey)),
 			Signature:            signature,
 		})
 	}
@@ -83,7 +83,7 @@ func HandleAuthLoginPendingSignChallenge(d Deps, req proto.AuthLoginPendingSignC
 	}
 	var match *keychain.StagedAccountKeypair
 	for i := range staged {
-		if crypto.AccountKeyFingerprint([]byte(staged[i].PublicKey)) == req.AccountKeyFingerprint {
+		if crypto.AccountKeyFingerprint([]byte(staged[i].SigningPublicKey)) == req.AccountKeyFingerprint {
 			match = &staged[i]
 			break
 		}
@@ -109,7 +109,7 @@ func HandleAuthLoginPendingSignChallenge(d Deps, req proto.AuthLoginPendingSignC
 }
 
 func signWithStagedKey(pair keychain.StagedAccountKeypair, data string) (string, proto.BaseResponse) {
-	keyBuffer := memguard.NewBufferFromBytes([]byte(pair.PrivateKey))
+	keyBuffer := memguard.NewBufferFromBytes([]byte(pair.SigningPrivateKey))
 	defer keyBuffer.Destroy()
 	signature, err := signDataSecure(keyBuffer, data)
 	if err != nil {

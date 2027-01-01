@@ -101,9 +101,10 @@ func start(t *testing.T) *keeper {
 		t.Fatal(err)
 	}
 	store := testdouble.NewMemorySecretStore()
+	if err := testdouble.SaveActiveAccountKeys(store, pair, accountID); err != nil {
+		t.Fatal(err)
+	}
 	for k, v := range map[string]string{
-		config.DragPassKeeperPrivateKey:                     pair.PrivateKey,
-		config.DragPassKeeperPublicKey:                      pair.PublicKey,
 		config.DragPassServerPublicKeyVersionedPrefix + "1": serverPEM,
 		config.DragPassServerPublicKeyActiveVersion:         "1",
 		config.DeviceID: deviceID,

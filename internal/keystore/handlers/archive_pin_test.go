@@ -30,30 +30,32 @@ func TestArchiveUnwrapAndRewrapEnforcesTheMemberPin(t *testing.T) {
 	member, _ := crypto.GenerateRSAKeyPair()
 	stranger, _ := crypto.GenerateRSAKeyPair()
 
-	pinned := func(recipient string) proto.BaseResponse {
+	pinned := func(recipient *crypto.KeyPair) proto.BaseResponse {
 		return archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
-			WrappedForArchiveB64: wrappedB64, RecipientPublicKey: recipient,
+			WrappedForArchiveB64: wrappedB64, RecipientPublicKey: recipient.PublicKey,
+			RecipientEncryptionPublicKey: encryptionPublicOf(recipient), RecipientEncryptionKeySignature: vouchFor(recipient, archivePinMember),
 			OwnerAccountID: archivePinOwner, RecipientAccountID: archivePinMember,
 		})
 	}
-	if first := pinned(member.PublicKey); !first.Success {
+	if first := pinned(member); !first.Success {
 		t.Fatalf("first re-grant: %+v", first)
 	}
-	changed := pinned(stranger.PublicKey)
+	changed := pinned(stranger)
 	if changed.Success || changed.ErrorCode != string(errs.ErrCodePeerKeyChanged) || changed.Data == nil {
 		t.Fatalf("re-grant to a changed key: %+v", changed)
 	}
 	if _, ok := changed.Data.(proto.ArchiveUnwrapAndRewrapResponseData); ok {
 		t.Fatal("a refused re-grant carried a wrap")
 	}
-	// The Native Messaging shape without account ids keeps its parity.
+	// Without a recipient account the target is an archive key, which has no
+	// pin.
 	if legacy := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 		WrappedForArchiveB64: wrappedB64, RecipientPublicKey: stranger.PublicKey,
 	}); !legacy.Success {
 		t.Fatalf("unpinned re-grant: %+v", legacy)
 	}
 	for name, bad := range map[string]proto.ArchiveUnwrapAndRewrapRequest{
-		"a non-uuid owner":  {WrappedForArchiveB64: wrappedB64, RecipientPublicKey: member.PublicKey, OwnerAccountID: "x", RecipientAccountID: archivePinMember},
+		"a non-uuid owner":  {WrappedForArchiveB64: wrappedB64, RecipientPublicKey: member.PublicKey, RecipientEncryptionPublicKey: encryptionPublicOf(member), RecipientEncryptionKeySignature: vouchFor(member, archivePinMember), OwnerAccountID: "x", RecipientAccountID: archivePinMember},
 		"statements alone":  {WrappedForArchiveB64: wrappedB64, RecipientPublicKey: member.PublicKey, RotationStatements: []proto.KeyRotationStatement{{}}},
 		"a recipient alone": {WrappedForArchiveB64: wrappedB64, RecipientPublicKey: member.PublicKey, RecipientAccountID: archivePinMember},
 	} {
@@ -93,13 +95,13 @@ func TestArchiveQuorumCombineEnforcesRecipientPins(t *testing.T) {
 			OwnerAccountID: archivePinOwner, Recipients: recipients,
 		})
 	}
-	first := combine(proto.DEKRewrapRecipient{AccountID: archivePinMember, PublicKey: member.PublicKey})
+	first := combine(vouchedRecipient(member, archivePinMember))
 	if !first.Success || len(first.Data.(proto.ArchiveQuorumCombineAndRewrapResponseData).Grants) != 1 {
 		t.Fatalf("first combine: %+v", first)
 	}
 	refused := combine(
-		proto.DEKRewrapRecipient{AccountID: "33333333-3333-4333-8333-333333333333", PublicKey: member.PublicKey},
-		proto.DEKRewrapRecipient{AccountID: archivePinMember, PublicKey: stranger.PublicKey},
+		vouchedRecipient(member, "33333333-3333-4333-8333-333333333333"),
+		vouchedRecipient(stranger, archivePinMember),
 	)
 	if refused.Success || refused.ErrorCode != string(errs.ErrCodePeerKeyChanged) {
 		t.Fatalf("combine with a changed recipient: %+v", refused)

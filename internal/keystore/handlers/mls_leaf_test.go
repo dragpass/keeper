@@ -187,7 +187,7 @@ func TestHandleMLSLeafDeclare_EnrollSignsAVerifiableDeclarationIntoPending(t *te
 	req := leafDeclareRequest(proto.MLSLeafReasonEnroll)
 	decl := declareLeaf(t, deps, req)
 
-	if err := VerifyLeafDeclaration(decl, cryptotest.Public(accountPublicKey(t, accountPub))); err != nil {
+	if err := VerifyLeafDeclaration(decl, cryptotest.SigningPublic(accountPublicKey(t, accountPub))); err != nil {
 		t.Fatalf("declaration does not verify under the account key: %v", err)
 	}
 	if decl.AccountID != leafTestAccountID || decl.DeviceID != leafTestDeviceID || decl.Reason != proto.MLSLeafReasonEnroll ||
@@ -336,7 +336,7 @@ func TestHandleMLSLeafDeclare_RotateStagesANewKeyAndPromoteReplacesTheOld(t *tes
 	if rotated.Reason != proto.MLSLeafReasonRotate {
 		t.Fatalf("reason = %q, want rotate", rotated.Reason)
 	}
-	if err := VerifyLeafDeclaration(rotated, cryptotest.Public(accountPublicKey(t, accountPub))); err != nil {
+	if err := VerifyLeafDeclaration(rotated, cryptotest.SigningPublic(accountPublicKey(t, accountPub))); err != nil {
 		t.Fatalf("rotate declaration does not verify: %v", err)
 	}
 	if base64.StdEncoding.EncodeToString(storedLeafKey(t, store).PublicKey) != enrolled.SignatureKey {
@@ -387,7 +387,7 @@ func TestHandleMLSLeafDeclare_ARotateWithoutALocalLeafIsATakeover(t *testing.T) 
 	if _, found, _ := keychain.GetMLSLeafKey(store); found {
 		t.Fatal("a takeover declare wrote the active slot before any acceptance")
 	}
-	if err := VerifyLeafDeclaration(d, cryptotest.Public(accountPublicKey(t, accountPub))); err != nil {
+	if err := VerifyLeafDeclaration(d, cryptotest.SigningPublic(accountPublicKey(t, accountPub))); err != nil {
 		t.Fatalf("takeover declaration does not verify: %v", err)
 	}
 
@@ -972,11 +972,11 @@ func TestVerifyLeafDeclaration_RefusesEverySubstitution(t *testing.T) {
 		"no account key":                  {good, nil},
 	}
 	for name, c := range cases {
-		if err := VerifyLeafDeclaration(c.decl, cryptotest.Public(c.key)); err == nil {
+		if err := VerifyLeafDeclaration(c.decl, cryptotest.SigningPublic(c.key)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if err := VerifyLeafDeclaration(good, cryptotest.Public(accountPub)); err != nil {
+	if err := VerifyLeafDeclaration(good, cryptotest.SigningPublic(accountPub)); err != nil {
 		t.Fatalf("the untouched declaration stopped verifying: %v", err)
 	}
 }
@@ -1059,7 +1059,7 @@ func TestVerifyLeafDeclaration_GoldenCanonicalRoundTrip(t *testing.T) {
 		Reason:                  proto.MLSLeafReasonEnroll,
 		Signature:               signature,
 	}
-	if err := VerifyLeafDeclaration(decl, cryptotest.Public(accountPublicKey(t, account.PublicKey))); err != nil {
+	if err := VerifyLeafDeclaration(decl, cryptotest.SigningPublic(accountPublicKey(t, account.PublicKey))); err != nil {
 		t.Fatalf("declaration signed over the golden literal does not verify: %v", err)
 	}
 }

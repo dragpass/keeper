@@ -68,7 +68,8 @@ func sessionCombineRequest(t *testing.T, orgID, sessionPub string, dek []byte) (
 	}
 	req := proto.ArchiveQuorumCombineAndRewrapRequest{
 		WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrappedOld),
-		Recipients:       exemptRecipients(member.PublicKey),
+		OwnerAccountID:   archivePinOwner,
+		Recipients:       namedRecipients(member),
 		GrantContext:     gc,
 	}
 	for _, share := range shares {
@@ -116,11 +117,7 @@ func assertMemberGrantOpens(t *testing.T, resp proto.BaseResponse, member *crypt
 	if err != nil {
 		t.Fatal(err)
 	}
-	priv, err := cryptotest.ParsePrivateKey(member.PrivateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := unwrapGrant(cryptotest.Private(priv), enc, gc)
+	got, err := unwrapGrant(encryptionPrivateOf(t, member.PublicKey), enc, gc)
 	if err != nil || string(got) != string(want) {
 		t.Fatal("the re-grant does not open to the original DEK")
 	}

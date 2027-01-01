@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -28,8 +29,7 @@ func newKeyedRouteServer(t *testing.T) (*Server, *testdouble.MemorySecretStore, 
 	server.app.ServerKeyVerifier = testdouble.AlwaysOKVerifier{}
 	store := server.app.Store.(*testdouble.MemorySecretStore)
 	own := routeKeypair(t)
-	_ = keychain.SavePrivateKey(store, own.PrivateKey)
-	_ = keychain.SavePublicKey(store, own.PublicKey)
+	_ = testdouble.SaveActiveAccountKeys(store, own, routeOwner)
 	session, csrf := openTestSession(t, server)
 	return server, store, own.PublicKey, session, csrf
 }
@@ -65,7 +65,7 @@ func decodeData[T any](t *testing.T, result routeResult) T {
 func TestAppAccountKeyRotationRewrapsOnlyToThePendingKey(t *testing.T) {
 	server, store, own, session, csrf := newKeyedRouteServer(t)
 	groupDEK := bytes.Repeat([]byte{0x51}, 32)
-	wrapped := wrapTo(t, own, groupDEK)
+	wrapped := wrapTo(t, encryptionOf(own).PublicKey, groupDEK)
 	rewrap := map[string]string{"wrapped_for_me_b64": wrapped}
 
 	code, status, body := callRoute(t, server, session, csrf, "/v1/account-key/rotate/status", map[string]any{})
@@ -96,7 +96,7 @@ func TestAppAccountKeyRotationRewrapsOnlyToThePendingKey(t *testing.T) {
 	if code != http.StatusOK || !result.Success {
 		t.Fatalf("rewrap: %d %s", code, body)
 	}
-	pendingPrivate, _ := keychain.GetPendingPrivateKey(store)
+	pendingPrivate, _ := store.Get(config.Service, config.PendingDragPassKeeperEncryptionPrivateKey)
 	rewrapped := decodeData[struct {
 		EncryptedForOtherB64 string `json:"encrypted_for_other_b64"`
 	}](t, result).EncryptedForOtherB64
@@ -139,7 +139,7 @@ func TestAppDeviceForgetDeletesTheDeviceKeyOnce(t *testing.T) {
 func openRouteHandleForOrg(t *testing.T, server *Server, session, csrf, own string, groupDEK []byte, orgID string) string {
 	t.Helper()
 	code, opened, body := callRoute(t, server, session, csrf, "/v1/group-dek/open",
-		map[string]string{"encrypted_group_dek": wrapTo(t, own, groupDEK), "org_id": orgID})
+		map[string]string{"encrypted_group_dek": wrapTo(t, encryptionOf(own).PublicKey, groupDEK), "org_id": orgID})
 	if code != http.StatusOK || !opened.Success {
 		t.Fatalf("open: %d %s", code, body)
 	}
@@ -149,7 +149,7 @@ func openRouteHandleForOrg(t *testing.T, server *Server, session, csrf, own stri
 func openRouteHandle(t *testing.T, server *Server, session, csrf, own string, groupDEK []byte) string {
 	t.Helper()
 	code, opened, body := callRoute(t, server, session, csrf, "/v1/group-dek/open",
-		map[string]string{"encrypted_group_dek": wrapTo(t, own, groupDEK)})
+		map[string]string{"encrypted_group_dek": wrapTo(t, encryptionOf(own).PublicKey, groupDEK)})
 	if code != http.StatusOK || !opened.Success {
 		t.Fatalf("open: %d %s", code, body)
 	}
@@ -246,7 +246,7 @@ func TestAppGroupDEKOpenChecksTheOrgID(t *testing.T) {
 		t.Fatal("open with an org_id returned no handle")
 	}
 	if code, _, body := callRoute(t, server, session, csrf, "/v1/group-dek/open",
-		map[string]string{"encrypted_group_dek": wrapTo(t, own, groupDEK), "org_id": "not-an-org"}); code != http.StatusOK || strings.Contains(body, `"success":true`) {
+		map[string]string{"encrypted_group_dek": wrapTo(t, encryptionOf(own).PublicKey, groupDEK), "org_id": "not-an-org"}); code != http.StatusOK || strings.Contains(body, `"success":true`) {
 		t.Fatalf("open with a malformed org_id: %d %s", code, body)
 	}
 }

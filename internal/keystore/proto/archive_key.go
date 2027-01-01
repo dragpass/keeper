@@ -128,12 +128,15 @@ type AccountArchiveKeyGenerateResponseData struct {
 //
 //	archive public key (the org_owner_archive grant's encrypted_group_dek).
 //
-// RecipientPublicKey: the target member's Keeper RSA public key PEM, the
+// RecipientPublicKey: the target member's signing public key PEM, the
 //
-//	re-grant recipient. The raw Group DEK is unwrapped with the archive
+//	re-grant recipient, whose signing key has to vouch for
+//	RecipientEncryptionPublicKey with RecipientEncryptionKeySignature. The raw Group DEK is unwrapped with the archive
 //	private key (org slot first; on decrypt failure the account archive slot
 //	is tried, covering handoff-received grants wrapped to the account
-//	directory key) and re-wrapped to this key; the response carries only the
+//	directory key) and re-wrapped to that encryption key, or to
+//	RecipientPublicKey itself for the two archive-key shapes below; the
+//	response carries only the
 //	new wrap.
 //
 // OwnerAccountID / RecipientAccountID / RotationStatements (0.0.56) name
@@ -147,13 +150,17 @@ type ArchiveUnwrapAndRewrapRequest struct {
 	Decision                  *GroupRewrapDecision `json:"decision,omitempty"`
 	// OrgID (0.0.58, optional) tries the org's own archive slot before the
 	// device-wide one.
-	OrgID                string                   `json:"org_id,omitempty"`
-	WrappedForArchiveB64 string                   `json:"wrapped_for_archive_b64"`
-	RecipientPublicKey   string                   `json:"recipient_public_key"`
-	OwnerAccountID       string                   `json:"owner_account_id,omitempty"`
-	RecipientAccountID   string                   `json:"recipient_account_id,omitempty"`
-	RotationStatements   []KeyRotationStatement   `json:"rotation_statements,omitempty"`
-	EnrollmentEvidence   *KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
+	OrgID                string `json:"org_id,omitempty"`
+	WrappedForArchiveB64 string `json:"wrapped_for_archive_b64"`
+	RecipientPublicKey   string `json:"recipient_public_key"`
+	// RecipientEncryptionPublicKey and RecipientEncryptionKeySignature go with
+	// RecipientAccountID only: an archive key is one key.
+	RecipientEncryptionPublicKey    string                   `json:"recipient_encryption_public_key,omitempty"`
+	RecipientEncryptionKeySignature string                   `json:"recipient_encryption_key_signature,omitempty"`
+	OwnerAccountID                  string                   `json:"owner_account_id,omitempty"`
+	RecipientAccountID              string                   `json:"recipient_account_id,omitempty"`
+	RotationStatements              []KeyRotationStatement   `json:"rotation_statements,omitempty"`
+	EnrollmentEvidence              *KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
 	// GrantContext (0.0.58, optional) is the context of the archive grant; the
 	// re-grant carries the same label.
 	GrantContext *GrantContext `json:"grant_context,omitempty"`
@@ -189,6 +196,9 @@ func (r ArchiveUnwrapAndRewrapRequest) Validate() error {
 	}
 	if r.RecipientAccountID == "" && len(r.RotationStatements) > 0 {
 		return newValidationError("rotation_statements", "must name the recipient account")
+	}
+	if r.RecipientAccountID == "" && (r.RecipientEncryptionPublicKey != "" || r.RecipientEncryptionKeySignature != "") {
+		return newValidationError("recipient_encryption_public_key", "must name the recipient account")
 	}
 	if r.RecipientAccountID == "" && r.EnrollmentEvidence != nil {
 		return newValidationError("enrollment_evidence", "must name the recipient account")

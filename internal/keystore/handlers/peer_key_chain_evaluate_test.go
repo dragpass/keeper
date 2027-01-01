@@ -33,10 +33,12 @@ func evaluateData(t *testing.T, resp proto.BaseResponse) proto.PeerKeyChainEvalu
 func pinPeerTOFU(t *testing.T, fixture wrapFixture, key trustKey) {
 	t.Helper()
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  key.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              key.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(key.pair),
+		OtherEncryptionKeySignature: vouchFor(key.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	}); !resp.Success {
 		t.Fatalf("seeding wrap failed: %s", resp.Error)
 	}
@@ -124,10 +126,12 @@ func TestHandlePeerKeyChainEvaluate_UnblocksTheWrap(t *testing.T) {
 
 	// With no chain the wrap is refused, which is the state the org is stuck in.
 	blocked := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  next.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              next.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
+		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if blocked.ErrorCode != string(errs.ErrCodePeerKeyChanged) {
 		t.Fatalf("error_code = %q, want peer_key_changed", blocked.ErrorCode)
@@ -143,10 +147,12 @@ func TestHandlePeerKeyChainEvaluate_UnblocksTheWrap(t *testing.T) {
 	}))
 
 	after := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  next.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              next.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
+		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if !after.Success {
 		t.Fatalf("the wrap is still blocked after the evaluation: %s (%s)", after.Error, after.ErrorCode)
@@ -291,11 +297,13 @@ func TestPeerKeyChainEvaluate_AgreesWithTheWrapPath(t *testing.T) {
 				RotationStatements: c.chain,
 			}))
 			wrapResp := HandleDEKRewrapForMember(wrapped.deps, proto.DEKRewrapForMemberRequest{
-				WrappedForMeB64:    wrapped.wrapped,
-				OtherPublicKey:     c.observed.pair.PublicKey,
-				OwnerAccountID:     pinOwnerA,
-				OtherAccountID:     pinPeer,
-				RotationStatements: c.chain,
+				WrappedForMeB64:             wrapped.wrapped,
+				OtherPublicKey:              c.observed.pair.PublicKey,
+				OtherEncryptionPublicKey:    encryptionPublicOf(c.observed.pair),
+				OtherEncryptionKeySignature: vouchFor(c.observed.pair, pinPeer),
+				OwnerAccountID:              pinOwnerA,
+				OtherAccountID:              pinPeer,
+				RotationStatements:          c.chain,
 			})
 
 			if evalData.State != string(c.wantState) {
@@ -383,10 +391,12 @@ func TestHandlePeerKeyChainEvaluate_StrictModeStillRefusesTheWrap(t *testing.T) 
 	}))
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  next.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              next.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
+		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if resp.Success {
 		t.Fatal("a rotated pin wrapped under strict mode")
@@ -406,9 +416,7 @@ func TestPeerKeyChainEvaluate_Validate(t *testing.T) {
 		name string
 		req  proto.PeerKeyChainEvaluateRequest
 	}{
-		{"no owner", proto.PeerKeyChainEvaluateRequest{
-			AccountID: pinPeer, PublicKey: peer.pair.PublicKey,
-		}},
+		{"no owner", proto.PeerKeyChainEvaluateRequest{AccountID: pinPeer, PublicKey: peer.pair.PublicKey}},
 		{"no account", proto.PeerKeyChainEvaluateRequest{
 			OwnerAccountID: pinOwnerA, PublicKey: peer.pair.PublicKey,
 		}},

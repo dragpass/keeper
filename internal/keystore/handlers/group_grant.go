@@ -52,12 +52,12 @@ func handleLabel(orgID string, gc *proto.GrantContext) sessions.Label {
 
 // unwrapGrant opens one wrapped Group DEK under the label gc implies. The
 // caller zeroizes the result.
-func unwrapGrant(privKey *crypto.PrivateKey, encrypted []byte, gc *proto.GrantContext) ([]byte, error) {
+func unwrapGrant(privKey crypto.Unwrapper, encrypted []byte, gc *proto.GrantContext) ([]byte, error) {
 	return crypto.DecryptDataWithLabel(privKey, encrypted, proto.GroupDEKGrantLabel(gc))
 }
 
 // wrapGrant wraps a raw Group DEK to pub under the label gc implies.
-func wrapGrant(pub *crypto.PublicKey, groupDEK []byte, gc *proto.GrantContext) ([]byte, error) {
+func wrapGrant(pub crypto.Wrapper, groupDEK []byte, gc *proto.GrantContext) ([]byte, error) {
 	return crypto.EncryptDataWithLabel(pub, groupDEK, proto.GroupDEKGrantLabel(gc))
 }
 

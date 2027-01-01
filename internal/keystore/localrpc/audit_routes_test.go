@@ -20,7 +20,7 @@ func TestAppAuditOnlyGrantRoutes(t *testing.T) {
 	label := proto.GroupDEKGrantLabel(&proto.GrantContext{
 		Policy: proto.GrantPolicyAuditOnlyV1, OrgID: routeOwner, GroupID: routeGroup, DekVersion: 5,
 	})
-	pub, _ := cryptotest.ParsePublicKey(own)
+	pub, _ := cryptotest.ParsePublicKey(encryptionOf(own).PublicKey)
 	wrapped, _ := keepercrypto.EncryptDataWithLabel(cryptotest.Public(pub), groupDEK, label)
 	grant := base64.StdEncoding.EncodeToString(wrapped)
 
@@ -52,7 +52,7 @@ func TestAppAuditOnlyGrantRoutes(t *testing.T) {
 func TestAppRewrapForManyRefusesUnsignedNarrowing(t *testing.T) {
 	server, _, own, session, csrf := newKeyedRouteServer(t)
 	groupDEK := bytes.Repeat([]byte{0x24}, 32)
-	pub, _ := cryptotest.ParsePublicKey(own)
+	pub, _ := cryptotest.ParsePublicKey(encryptionOf(own).PublicKey)
 	legacy, _ := keepercrypto.EncryptDataWithLabel(cryptotest.Public(pub), groupDEK, nil)
 	legacyGC := map[string]any{"policy": "legacy", "org_id": routeOwner, "group_id": routeGroup, "dek_version": 2}
 	code, result, _ := callRoute(t, server, session, csrf, "/v1/group-dek/rewrap-for-many", map[string]any{

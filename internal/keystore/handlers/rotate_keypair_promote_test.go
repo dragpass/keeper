@@ -225,9 +225,9 @@ func TestRotateUserKeypair_RoundTrip_NewKeypairUsable(t *testing.T) {
 	}
 
 	// Sign arbitrary data with new active priv → verification with NewPublicKey must pass
-	activePrivBuf, err := GetPrivateKeySecure(store)
+	activePrivBuf, err := GetSigningPrivateKeySecure(store)
 	if err != nil {
-		t.Fatalf("GetPrivateKeySecure: %v", err)
+		t.Fatalf("GetSigningPrivateKeySecure: %v", err)
 	}
 	defer activePrivBuf.Destroy()
 

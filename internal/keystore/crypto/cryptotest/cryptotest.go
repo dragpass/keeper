@@ -92,6 +92,22 @@ func Public(key *rsa.PublicKey) *crypto.PublicKey {
 	return out
 }
 
+// SigningPublic is Public for an account's signing key.
+func SigningPublic(key *rsa.PublicKey) *crypto.SigningPublicKey {
+	if key == nil {
+		return nil
+	}
+	der, err := x509.MarshalPKIXPublicKey(key)
+	if err != nil {
+		panic(err)
+	}
+	out, err := crypto.AccountSigningKey.ParsePublic(string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})))
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
 // WeakPublicKeyPEM returns the PEM of a public key below the size every
 // role requires (RSA-1024), for tests of the refusal.
 func WeakPublicKeyPEM(t testing.TB) string {

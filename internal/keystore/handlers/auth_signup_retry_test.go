@@ -92,9 +92,20 @@ func TestAuthSignupPrepareRetryWithTheSameInputAnswersForTheStagedKey(t *testing
 		t.Fatal(err)
 	}
 	unwrapped, err := crypto.AESGCMDecryptBase64(wrapKey, again.RecoveryWrappedKeeper)
-	stagedPrivate, _ := keychain.GetPendingPrivateKey(store)
-	if err != nil || string(unwrapped) != stagedPrivate {
-		t.Fatal("the retry's recovery-wrapped key is not the staged private key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagedKeys, present, err := keychain.StagedSignupKeypair(store)
+	if err != nil || !present {
+		t.Fatalf("staged signup: %t %v", present, err)
+	}
+	signingKey, encryptionKey, err := recoverykey.ParseBundle(unwrapped)
+	if err != nil || string(signingKey) != stagedKeys.SigningPrivateKey || string(encryptionKey) != stagedKeys.EncryptionPrivateKey {
+		t.Fatal("the retry's recovery bundle does not hold the staged private keys")
+	}
+	if again.EncryptionPublicKey != first.EncryptionPublicKey || again.EncryptionKeySignature != first.EncryptionKeySignature ||
+		again.EncryptionKeyAlg != proto.AccountEncryptionKeyAlg {
+		t.Fatal("the retry answered for another encryption key")
 	}
 	password := memguard.NewBufferFromBytes([]byte(signupRequest().Password))
 	defer password.Destroy()
@@ -116,10 +127,7 @@ func TestAuthSignupPrepareInputHashIsBoundToTheStagedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePendingPrivateKey(store, other.PrivateKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.SavePendingPublicKey(store, other.PublicKey); err != nil {
+	if err := keychain.StagePendingAccountKeys(store, testdouble.AccountKeysOf(other, testdouble.AccountID)); err != nil {
 		t.Fatal(err)
 	}
 	before := store.Snapshot()
@@ -175,6 +183,7 @@ func TestAuthSignupAbortDropsOnlyTheNamedStagedSignup(t *testing.T) {
 	}
 	for _, slot := range []string{
 		config.PendingDragPassKeeperPrivateKey, config.PendingDragPassKeeperPublicKey,
+		config.PendingDragPassKeeperEncryptionPrivateKey, config.PendingDragPassKeeperEncryptionPublicKey,
 		config.PendingSignupPersonalDEK, config.PendingSignupPrepareInput,
 	} {
 		if _, err := store.Get(config.Service, slot); err == nil {
@@ -197,10 +206,7 @@ func TestAuthSignupAbortLeavesARegisteredDeviceAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePendingPrivateKey(store, rotation.PrivateKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.SavePendingPublicKey(store, rotation.PublicKey); err != nil {
+	if err := keychain.StagePendingAccountKeys(store, testdouble.AccountKeysOf(rotation, testdouble.AccountID)); err != nil {
 		t.Fatal(err)
 	}
 	before := store.Snapshot()
@@ -228,7 +234,7 @@ func TestRecoveryKeyReissueWithOnlyAStagedSignupKeyAsksForTheSignIn(t *testing.T
 func TestSaveSessionCodeReportsWhichStageItPromoted(t *testing.T) {
 	for _, stage := range []string{"recovery", "signup"} {
 		device := newPendingDevice(t, stage, false)
-		encrypted := serverSessionCode(t, device.staged.PublicKey, "code")
+		encrypted := serverSessionCode(t, encryptionPublicOf(device.staged), "code")
 		response := saveSignedSessionCode(device.deps, encrypted)
 		if !response.Success {
 			t.Fatalf("%s: %s", stage, response.Error)
@@ -247,7 +253,7 @@ func TestSaveSessionCodeReportsWhichStageItPromoted(t *testing.T) {
 func TestSignupPromotionDropsTheInputRecord(t *testing.T) {
 	deps, store, first := stagedSignup(t)
 	deps.ServerKeyVerifier = exactTokenVerifier{}
-	if response := saveSignedSessionCode(deps, serverSessionCode(t, first.PublicKey, "code")); !response.Success {
+	if response := saveSignedSessionCode(deps, serverSessionCode(t, first.EncryptionPublicKey, "code")); !response.Success {
 		t.Fatal(response.Error)
 	}
 	if _, err := store.Get(config.Service, config.PendingSignupPrepareInput); err == nil {

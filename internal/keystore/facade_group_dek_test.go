@@ -15,15 +15,15 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
-// wrapGroupDEKForTest RSA-OAEP-SHA256 wraps a raw Group DEK to a public key
-// PEM, standing in for the removed wrapgroupdek action when a test needs a
+// wrapGroupDEKForTest RSA-OAEP-SHA256 wraps a raw Group DEK to the encryption
+// key of the account whose signing public key PEM is given, standing in for the removed wrapgroupdek action when a test needs a
 // wrapped Group DEK ciphertext as a fixture.
 func wrapGroupDEKForTest(t *testing.T, pubPEM string, groupDEK []byte) string {
 	t.Helper()
-	pub, err := ParsePublicKey(pubPEM)
+	pub, err := ParsePublicKey(testdouble.EncryptionPairOf(pubPEM).PublicKey)
 	if err != nil {
 		t.Fatalf("ParsePublicKey: %v", err)
 	}
@@ -55,11 +55,8 @@ func TestHandleRequest_GroupSessionOpen_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateRSAKeyPair: %v", err)
 	}
-	if err := keychain.SavePrivateKey(app.Store, kp.PrivateKey); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(app.Store, kp, testdouble.AccountID); err != nil {
 		t.Fatalf("savePrivateKey: %v", err)
-	}
-	if err := keychain.SavePublicKey(app.Store, kp.PublicKey); err != nil {
-		t.Fatalf("savePublicKey: %v", err)
 	}
 
 	// Generate a 32B Group DEK (deterministic value).
@@ -112,8 +109,9 @@ func TestHandleRequest_GroupSessionOpen_WrongCiphertext(t *testing.T) {
 	// Save keypair A to the Keychain.
 	kpA, _ := GenerateRSAKeyPair()
 	app := newFacadeTestApp()
-	keychain.SavePrivateKey(app.Store, kpA.PrivateKey)
-	keychain.SavePublicKey(app.Store, kpA.PublicKey)
+	if err := testdouble.SaveActiveAccountKeys(app.Store, kpA, testdouble.AccountID); err != nil {
+		t.Fatal(err)
+	}
 
 	// Don't save keypair B; wrap a ciphertext with its public key and then try to open.
 	kpB, _ := GenerateRSAKeyPair()

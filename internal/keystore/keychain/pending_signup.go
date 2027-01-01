@@ -22,38 +22,28 @@ func DeletePendingSignupPrepareInput(store SecretStore) error {
 	return store.Delete(config.Service, config.PendingSignupPrepareInput)
 }
 
-// StagedSignupKeypair returns the signup keypair in the pending slots, or
-// ok=false when there is none. On a device with an active key the pending
+// StagedSignupKeypair returns the signup keys in the pending slots, or
+// ok=false when there are none. On a device with an active key the pending
 // slots belong to a key rotation, never to a signup.
-func StagedSignupKeypair(store SecretStore) (privateKey, publicKey string, ok bool, err error) {
+func StagedSignupKeypair(store SecretStore) (keys AccountKeys, ok bool, err error) {
 	if _, activeErr := GetPrivateKey(store); activeErr == nil {
-		return "", "", false, nil
+		return AccountKeys{}, false, nil
 	} else if !errors.Is(activeErr, ErrSecretNotFound) {
-		return "", "", false, activeErr
+		return AccountKeys{}, false, activeErr
 	}
-	privateKey, privErr := GetPendingPrivateKey(store)
-	publicKey, pubErr := GetPendingPublicKey(store)
-	for _, e := range []error{privErr, pubErr} {
-		if e != nil && !errors.Is(e, ErrSecretNotFound) {
-			return "", "", false, e
-		}
-	}
-	if privErr != nil || pubErr != nil || privateKey == "" || publicKey == "" {
-		return "", "", false, nil
-	}
-	return privateKey, publicKey, true, nil
+	return pendingAccountKeys.read(store)
 }
 
-// DiscardPendingSignup drops the staged signup keypair, its DEK and its input
-// record, only when the staged public key is the one named and the device has
-// no active key. Idempotent.
+// DiscardPendingSignup drops the staged signup keys, their DEK and the input
+// record, only when the staged signing public key is the one named and the
+// device has no active key. Idempotent.
 func DiscardPendingSignup(store SecretStore, publicKey string) (bool, error) {
-	_, staged, ok, err := StagedSignupKeypair(store)
-	if err != nil || !ok || staged != publicKey {
+	keys, ok, err := StagedSignupKeypair(store)
+	if err != nil || !ok || keys.SigningPublicKey != publicKey {
 		return false, err
 	}
 	for _, drop := range []func(SecretStore) error{
-		DeletePendingPrivateKey, DeletePendingPublicKey,
+		func(store SecretStore) error { _, err := RemovePendingAccountKeys(store); return err },
 		DeletePendingSignupDeviceWrappedDEK, DeletePendingSignupPrepareInput,
 	} {
 		if err := drop(store); err != nil && !errors.Is(err, ErrSecretNotFound) {

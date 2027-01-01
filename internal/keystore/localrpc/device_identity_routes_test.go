@@ -21,10 +21,7 @@ func TestDeviceIdentityRoutes(t *testing.T) {
 	server := newTestServer(t)
 	store := server.app.Store.(*testdouble.MemorySecretStore)
 	account := routeKeypair(t)
-	if err := keychain.SavePrivateKey(store, account.PrivateKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.SavePublicKey(store, account.PublicKey); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(store, account, testdouble.AccountID); err != nil {
 		t.Fatal(err)
 	}
 	const deviceKey = "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo="

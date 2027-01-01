@@ -3,11 +3,12 @@ package handlers
 import (
 	"bytes"
 	"encoding/base64"
-	"github.com/dragpass/keeper/config"
-	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/dragpass/keeper/config"
+	"github.com/dragpass/keeper/internal/keystore/keychain"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
@@ -25,7 +26,7 @@ func TestArchiveCombineMissingAuthorityHasNoEffects(t *testing.T) {
 		OwnerAccountID: f.v.AccountID, GrantContext: legacyContext(f.v),
 		WrappedOldDEKB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
 		RewrappedShares:  []proto.RewrappedShareInput{{WrappedKey: "AA==", Ciphertext: "AA=="}, {WrappedKey: "AQ==", Ciphertext: "AQ=="}},
-		Recipients:       []proto.DEKRewrapRecipient{{AccountID: "77777777-7777-4777-8777-777777777777", PublicKey: target.PublicKey}},
+		Recipients:       []proto.DEKRewrapRecipient{vouchedRecipient(target, "77777777-7777-4777-8777-777777777777")},
 	}
 	before := f.store.(*testdouble.MemorySecretStore).Snapshot()
 	response := HandleArchiveQuorumCombineAndRewrap(f.deps, req)
@@ -65,7 +66,7 @@ func authorizedCombineFixture(t *testing.T) (*auditFixture, proto.ArchiveQuorumC
 		RecoverySessionID: "99999999-9999-4999-8999-999999999999",
 		OwnerAccountID:    f.v.AccountID, GrantContext: legacyContext(f.v),
 		WrappedOldDEKB64: f.wrapToMe(t, archive.PublicKey, legacyContext(f.v)),
-		Recipients:       []proto.DEKRewrapRecipient{{AccountID: "77777777-7777-4777-8777-777777777777", PublicKey: f.pubPEM}},
+		Recipients:       []proto.DEKRewrapRecipient{vouchedRecipient(f.pair, "77777777-7777-4777-8777-777777777777")},
 	}
 	for _, share := range shares {
 		raw := crypto.SerializeShare(share)
@@ -131,20 +132,12 @@ func TestArchiveCombinePreparedSignedRoundTripAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	privBuf, err := GetPrivateKeySecure(f.store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer privBuf.Destroy()
-	priv, err := cryptotest.ParsePrivateKey(string(privBuf.Bytes()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	actual, err := unwrapGrant(cryptotest.Private(priv), encrypted, legacyContext(f.v))
+	priv := encryptionPrivateOf(t, f.pubPEM)
+	actual, err := unwrapGrant(priv, encrypted, legacyContext(f.v))
 	if err != nil {
 		t.Fatal("result did not open")
 	}
-	expected, err := unwrapGrant(cryptotest.Private(priv), source, legacyContext(f.v))
+	expected, err := unwrapGrant(priv, source, legacyContext(f.v))
 	if err != nil || !bytes.Equal(actual, expected) {
 		t.Fatal("combined result changed the DEK")
 	}
@@ -222,13 +215,13 @@ func TestArchiveCombineWithholdsOutputIfAuthorityExpiresDuringCrypto(t *testing.
 }
 
 func TestArchiveCombineSourceBindsStoredSessionAndShares(t *testing.T) {
-	_, req := authorizedCombineFixture(t)
-	first, _, _, err := combineRewrapCommitments(req)
+	f, req := authorizedCombineFixture(t)
+	first, _, _, err := combineRewrapCommitments(f.deps, req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.RecoverySessionID = "88888888-8888-4888-8888-888888888888"
-	changed, _, _, err := combineRewrapCommitments(req)
+	changed, _, _, err := combineRewrapCommitments(f.deps, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +229,7 @@ func TestArchiveCombineSourceBindsStoredSessionAndShares(t *testing.T) {
 		t.Fatal("source authority does not bind the stored recovery session")
 	}
 	req.RewrappedShares[0].Ciphertext = "AA=="
-	shareChanged, _, _, err := combineRewrapCommitments(req)
+	shareChanged, _, _, err := combineRewrapCommitments(f.deps, req)
 	if err != nil {
 		t.Fatal(err)
 	}

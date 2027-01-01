@@ -30,25 +30,17 @@ func HandleRotateUserKeypairStatus(d Deps, req proto.RotateUserKeypairStatusRequ
 	}}
 }
 
-// HandleRotateUserKeypairAbort — stuck-state cleanup action.
+// HandleRotateUserKeypairAbort — stuck-state cleanup action. It refuses while a
+// promotion of the pending keys stopped halfway: the server already holds
+// them, and they are then the only complete set here.
 func HandleRotateUserKeypairAbort(d Deps, req proto.RotateUserKeypairAbortRequest) proto.BaseResponse {
 	d.Logger.Println("rotate user keypair abort request processing...")
 
-	pendingPub, _ := keychain.GetPendingPublicKey(d.Store)
-	if pendingPub != "" {
-		pendingEventID, err := keychain.PendingKeyTransparencyEventID([]byte(pendingPub))
-		if err != nil || keychain.DeletePendingKeyTransparencyEvent(d.Store, pendingEventID) != nil {
-			return errs.CodeResponse(errs.ErrCodeStorageFailure, "pending rotation statement could not be removed")
-		}
-	}
-	_, hadPriv := getPendingPrivateKeyPresence(d.Store)
-	_, hadPub := getPendingPublicKeyPresence(d.Store)
-
 	// idempotent — missing slot is OK
-	_ = keychain.DeletePendingPrivateKey(d.Store)
-	_ = keychain.DeletePendingPublicKey(d.Store)
-
-	aborted := hadPriv || hadPub
+	aborted, err := keychain.RemovePendingAccountKeys(d.Store)
+	if err != nil {
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "pending rotation could not be removed"))
+	}
 	if aborted {
 		d.Logger.Println("rotate user keypair abort: pending slot cleared")
 	} else {
@@ -64,13 +56,4 @@ func getPendingPrivateKeyPresence(store keychain.SecretStore) (string, bool) {
 		return "", false
 	}
 	return "", true
-}
-
-// getPendingPublicKeyPresence — same pattern (public-key slot).
-func getPendingPublicKeyPresence(store keychain.SecretStore) (string, bool) {
-	v, err := keychain.GetPendingPublicKey(store)
-	if err != nil || v == "" {
-		return "", false
-	}
-	return v, true
 }

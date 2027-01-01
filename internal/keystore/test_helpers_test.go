@@ -13,7 +13,6 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/clipboard"
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
-	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
@@ -23,11 +22,8 @@ func setupAppKeyPair(t *testing.T, app *App) (publicKeyPEM, privateKeyPEM string
 	if err != nil {
 		t.Fatalf("GenerateRSAKeyPair: %v", err)
 	}
-	if err := keychain.SavePublicKey(app.Store, kp.PublicKey); err != nil {
-		t.Fatalf("savePublicKey: %v", err)
-	}
-	if err := keychain.SavePrivateKey(app.Store, kp.PrivateKey); err != nil {
-		t.Fatalf("savePrivateKey: %v", err)
+	if err := testdouble.SaveActiveAccountKeys(app.Store, kp, testdouble.AccountID); err != nil {
+		t.Fatalf("SaveActiveAccountKeys: %v", err)
 	}
 	return kp.PublicKey, kp.PrivateKey
 }

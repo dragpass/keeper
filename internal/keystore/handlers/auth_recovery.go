@@ -119,14 +119,17 @@ func HandleAuthRecoveryPrepare(d Deps, req proto.AuthRecoveryPrepareRequest) pro
 	d.RecoveryKeySessions.Close(req.EnteredKeyHandle)
 	keepRecoveryHandle = true
 	return proto.BaseResponse{Success: true, Data: proto.AuthRecoveryPrepareResponseData{
-		OldChallengeSignature: oldSignature,
-		RecoveryHandle:        openData.RecoveryHandle,
-		RecoveryExpiresAt:     openData.ExpiresAtMs,
-		NewPublicKey:          keypairData.PublicKey,
-		NewRecoveryAuthSeed:   newAuthSeed,
-		NewWrappedKeeper:      keypairData.WrappedKeeper,
-		NewRecoveryKeyVersion: recoverykey.Version,
-		RotationStatement:     keypairData.RotationStatement,
+		OldChallengeSignature:     oldSignature,
+		RecoveryHandle:            openData.RecoveryHandle,
+		RecoveryExpiresAt:         openData.ExpiresAtMs,
+		NewPublicKey:              keypairData.PublicKey,
+		NewEncryptionPublicKey:    keypairData.EncryptionPublicKey,
+		NewEncryptionKeySignature: keypairData.EncryptionKeySignature,
+		NewEncryptionKeyAlg:       proto.AccountEncryptionKeyAlg,
+		NewRecoveryAuthSeed:       newAuthSeed,
+		NewWrappedKeeper:          keypairData.WrappedKeeper,
+		NewRecoveryKeyVersion:     recoverykey.Version,
+		RotationStatement:         keypairData.RotationStatement,
 	}}
 }
 

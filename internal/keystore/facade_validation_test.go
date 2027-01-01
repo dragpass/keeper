@@ -1,6 +1,6 @@
 // facade_validation_test.go: HandleRequest payload Validate() branch
-// checks for signalias / signaliaswithtimestamp / signchallengetoken /
-// generatekeypair / savesessioncode / recoverysign /
+// checks for signaliaswithtimestamp / signchallengetoken /
+// savesessioncode / recoverysign /
 // recovery_session_open / recovery_session_close actions in a single
 // table — covers empty / invalid fields.
 package keystore
@@ -12,10 +12,8 @@ func TestHandleRequest_ValidationErrors(t *testing.T) {
 		name string
 		msg  string
 	}{
-		{"signalias empty alias", `{"action":"signalias","payload":{"alias":""}}`},
 		{"signaliaswithtimestamp empty", `{"action":"signaliaswithtimestamp","payload":{"alias":""}}`},
 		{"signchallengetoken empty token", `{"action":"signchallengetoken","payload":{"challenge_token":"","signature":""}}`},
-		{"generatekeypair empty token", `{"action":"generatekeypair","payload":{"challenge_token":"","signature":""}}`},
 		{"savesessioncode empty", `{"action":"savesessioncode","payload":{"encrypted_session_code":"","signature":""}}`},
 		// recoverysign takes recovery_handle instead of old_private_key_pem.
 		{"recoverysign empty token", `{"action":"recoverysign","payload":{"challenge_token":"","signature":"x","recovery_handle":"y"}}`},
