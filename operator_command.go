@@ -165,7 +165,8 @@ func (c *operatorCommand) run() error {
 		}
 		return err
 	}
-	fmt.Fprintln(c.out, "Confirmed. Go back to the DragPass app to continue.")
+	fmt.Fprintf(c.out, "Confirmed. Keeper has the proof, and the DragPass app must fetch it before %s.\n"+
+		"Go back to the app now.\n", operatorClock(expires))
 	return nil
 }
 
@@ -299,22 +300,40 @@ func proveRecoveryKey(data proto.OperatorCommandReadData, request proto.Operator
 // signVerifierWithAccountKey opens the account key with the typed RK24 and
 // signs the new public key with it. It happens here and not in the running
 // Keeper, which cannot tell this command from another program that holds the
-// local secret: only the RK24 gives this signature.
+// local secret and would sign any key for it. The signature is the account
+// key's; on this channel the command gets that key only by opening the wrapped
+// key with the typed RK24. It does not prove that the RK24 was typed: see the
+// limit in docs/protocol.md, "Operator command channel".
 func signVerifierWithAccountKey(data proto.OperatorCommandReadData, request proto.OperatorRecoveryRequest, typed []byte, publicKeyB64 string) (string, error) {
 	wrapKey, err := recoverykey.DeriveWrapKey(typed, data.Alias, recoverykey.Version)
 	if err != nil {
 		return "", err
 	}
+	opened, err := openAccountKey(wrapKey, data.WrappedKeeperB64)
+	if err != nil {
+		return "", err
+	}
+	accountKey, err := parseAccountKey(opened)
+	if err != nil {
+		return "", err
+	}
+	return signVerifier(accountKey, request, publicKeyB64)
+}
+
+// openAccountKey wipes wrapKey. The caller wipes the PEM it returns.
+func openAccountKey(wrapKey []byte, wrappedKeeperB64 string) ([]byte, error) {
 	defer secure.Zeroize(wrapKey)
-	opened, err := crypto.AESGCMDecryptBase64(wrapKey, data.WrappedKeeperB64)
-	if err != nil {
-		return "", err
-	}
+	return crypto.AESGCMDecryptBase64(wrapKey, wrappedKeeperB64)
+}
+
+// parseAccountKey wipes opened. The caller wipes the key it returns.
+func parseAccountKey(opened []byte) (*crypto.PrivateKey, error) {
 	defer secure.Zeroize(opened)
-	accountKey, err := crypto.ParsePrivateKey(string(opened))
-	if err != nil {
-		return "", err
-	}
+	return crypto.ParsePrivateKey(string(opened))
+}
+
+// signVerifier wipes accountKey.
+func signVerifier(accountKey *crypto.PrivateKey, request proto.OperatorRecoveryRequest, publicKeyB64 string) (string, error) {
 	defer accountKey.Wipe()
 	public, err := crypto.PublicKeyToPEM(accountKey.Public())
 	if err != nil {
@@ -330,12 +349,14 @@ func signVerifierWithAccountKey(data proto.OperatorCommandReadData, request prot
 	return base64.StdEncoding.EncodeToString(signature), nil
 }
 
+// operatorClock is a time as the person reads it on this computer.
+func operatorClock(t time.Time) string { return t.Local().Format("15:04") }
+
 // operatorRequestText is what the person decides on. Every value in it comes
 // from the signed request and has a form that cannot move the cursor.
 func operatorRequestText(r proto.OperatorRecoveryRequest) string {
 	var text strings.Builder
 	row := func(name, value string) { fmt.Fprintf(&text, "  %-24s %s\n", name, value) }
-	expires := time.Unix(r.ExpiresAt, 0).Local().Format("15:04")
 	text.WriteString("DragPass Keeper: confirm with your recovery key\n\n")
 	row("Purpose", operatorPurposes[r.Step])
 	if r.IsGeneration() {
@@ -353,7 +374,7 @@ func operatorRequestText(r proto.OperatorRecoveryRequest) string {
 		row("Operator", r.OperatorID)
 		row("Account", r.AccountID)
 	}
-	row("Expires", expires)
+	row("Expires", operatorClock(time.Unix(r.ExpiresAt, 0)))
 	text.WriteString("\n")
 	switch {
 	case r.IsGeneration():

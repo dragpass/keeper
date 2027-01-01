@@ -264,3 +264,58 @@ func TestOperatorCommandChannelRecordsNoForeignKey(t *testing.T) {
 		t.Errorf("state = %v, signed = %v", got["state"], got["verifier_signature"] != nil)
 	}
 }
+
+// A KNOWN LIMIT, not a goal (docs/protocol.md, "Operator command channel"):
+// the recovery key re-issue gives whoever holds the local secret, like any
+// paired App, the account key under a recovery key of its own choosing, and
+// with that key it can record a verifier of its own. A change that closes this
+// has to change this test and the document together.
+func TestKnownLimitLocalSecretHolderRecordsItsOwnVerifierThroughTheReissue(t *testing.T) {
+	p := startOperatorProcess(t)
+	token := p.open(t, operatorTestChallenge, "record", 10*time.Minute)
+	secret, err := localsecret.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &testAppClient{address: p.address, origin: testOrigin, pairingKey: secret.AppPairingKey()}
+	if err := app.open(); err != nil {
+		t.Fatal(err)
+	}
+	const chosen = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"
+	response, err := app.call("/v1/auth/recovery-key/reissue-prepare", map[string]string{"alias": "operator-alice", "recovery_key": chosen})
+	if err != nil || !response.Success {
+		t.Fatalf("reissue-prepare: %+v %v", response, err)
+	}
+	wrapKey, err := recoverykey.DeriveWrapKey([]byte(chosen), "operator-alice", recoverykey.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := crypto.AESGCMDecryptBase64(wrapKey, response.Data.(map[string]any)["recovery_wrapped_keeper"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountKey, err := crypto.ParsePrivateKey(string(opened))
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := base64.StdEncoding.EncodeToString(public)
+	signature, err := crypto.SignData(accountKey, proto.OperatorRecoveryVerifierCanonical(operatorTestChallenge, verifier))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := DialOperatorCommand(p.address, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := channel.Complete(operatorTestChallenge, base64.StdEncoding.EncodeToString(ed25519.Sign(private, []byte(token))),
+		verifier, base64.StdEncoding.EncodeToString(signature)); err != nil {
+		t.Fatalf("the limit no longer holds; update docs/protocol.md too: %v", err)
+	}
+	if got := p.result(t, operatorTestChallenge); got["state"] != "done" || got["verifier_public_key"] != verifier {
+		t.Fatalf("state = %v", got["state"])
+	}
+}

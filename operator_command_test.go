@@ -386,6 +386,64 @@ func TestOperatorCommandRecordsOnlyTheAccountsOwnRecoveryKey(t *testing.T) {
 	}
 }
 
+// Each step of the signature with the account key wipes what it was given,
+// also when it fails.
+func TestOperatorCommandWipesTheOpenedAccountKey(t *testing.T) {
+	pair, err := crypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wiped := func(name string, secret []byte) {
+		t.Helper()
+		if !bytes.Equal(secret, make([]byte, len(secret))) {
+			t.Errorf("%s was not wiped", name)
+		}
+	}
+	newWrapKey := func() []byte { return bytes.Repeat([]byte{7}, 32) }
+	wrapped, err := crypto.AESGCMEncryptBase64(rand.Reader, newWrapKey(), []byte(pair.PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapKey := newWrapKey()
+	opened, err := openAccountKey(wrapKey, wrapped)
+	if err != nil || string(opened) != pair.PrivateKey {
+		t.Fatalf("open: %v", err)
+	}
+	wiped("the wrap key", wrapKey)
+	wrapKey = newWrapKey()
+	if _, err := openAccountKey(wrapKey, "AAAA"); err == nil {
+		t.Fatal("opened something that is not a wrapped key")
+	}
+	wiped("the wrap key after a failure", wrapKey)
+
+	if _, err := parseAccountKey(opened); err != nil {
+		t.Fatal(err)
+	}
+	wiped("the opened PEM", opened)
+	other := []byte("not a PEM")
+	if _, err := parseAccountKey(other); err == nil {
+		t.Fatal("parsed something that is not a key")
+	}
+	wiped("the opened bytes after a failure", other)
+
+	for name, fingerprint := range map[string]string{
+		"the account key":                 crypto.AccountKeyFingerprint([]byte(pair.PublicKey)),
+		"the account key after a failure": strings.Repeat("ab", 32),
+	} {
+		accountKey, err := crypto.ParsePrivateKey(pair.PrivateKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = signVerifier(accountKey, proto.OperatorRecoveryRequest{AccountKeyFingerprint: fingerprint}, "key")
+		if failed := name != "the account key"; (err != nil) != failed {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := crypto.SignData(accountKey, "message"); err == nil {
+			t.Errorf("%s was not wiped: it still signs", name)
+		}
+	}
+}
+
 func TestOperatorCommandInterruptedAtEveryPoint(t *testing.T) {
 	for name, at := range map[string]int{"at the confirmation": 1, "at the key": 2} {
 		r := newCommandRun(t, "start", "yes")
@@ -491,6 +549,23 @@ func TestOperatorCommandTakesTheRestOfTheKeyAfterTheExpiry(t *testing.T) {
 	stillWaits(t, ended)
 	r.signals <- os.Interrupt
 	check(t, r, ended)
+}
+
+// The command knows that the running Keeper took the proof, not that the App
+// fetched it, and a proof nobody fetches in time is dropped.
+func TestOperatorCommandSaysOnlyThatKeeperHasTheProof(t *testing.T) {
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
+	r := newCommandRun(t, "start", "yes", commandTestKey)
+	if err := r.command.run(); err != nil {
+		t.Fatal(err)
+	}
+	const want = "Confirmed. Keeper has the proof, and the DragPass app must fetch it before 08:10.\n" +
+		"Go back to the app now.\n"
+	if !strings.HasSuffix(r.out.String(), want) {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
 }
 
 func TestOperatorCommandWithoutAValidRequestAsksNothing(t *testing.T) {

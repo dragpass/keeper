@@ -148,6 +148,24 @@ func TestOperatorCommandOnARealTerminal(t *testing.T) {
 	p.checkNoTrace(t, before, c.screen.String())
 }
 
+// Text typed before a prompt is no part of the answer to it.
+func TestOperatorCommandDropsWhatWasTypedBeforeThePrompt(t *testing.T) {
+	p := startOperatorProcess(t)
+	p.open(t, operatorTestChallenge, "start", 10*time.Minute)
+	command := p.command(t)
+	// The shell starts the command when it has read its own line, so "early"
+	// waits in the terminal before the command exists.
+	c := startShellOnPTY(t, command.Env, append([]string{"/bin/sh", "-c", "read -r line; " + ptyShell}, command.Args...)...)
+	c.typeText(t, "start\nearly")
+	c.waitFor(t, `Type "yes" to continue: `, 1)
+	c.typeText(t, "yes\n")
+	c.waitFor(t, keyPrompt, 1)
+	c.typeText(t, operatorTestKey+"\n")
+	if code := c.wait(t); code != "0" {
+		t.Fatalf("exit %s:\n%s", code, c.screen.String())
+	}
+}
+
 // Ctrl+C in the middle of the key cancels the request, turns the echo on again
 // and leaves nothing of the typed key for the shell to read.
 func TestOperatorCommandCtrlCOnARealTerminal(t *testing.T) {

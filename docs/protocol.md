@@ -946,8 +946,11 @@ no such request is open.
 
 `verifier_signature` is set only for `record`: the account key signs
 `dragpass.operatorrecoveryverifier|1|<challenge id>|<verifier_public_key>`
-(RSA-PSS, SHA-256, Base64), so a page cannot put another public key in its
-place. The command makes this signature with the account key it opened with the
+(RSA-PSS, SHA-256, Base64). The signature binds the verifier to a holder of the
+account key. It does not prove that the account's recorded RK24 was typed,
+because `auth_recovery_reissue_prepare` gives a paired App the account key
+wrapped under a recovery key of the App's choosing (see the limit under
+"Operator command channel"). The command makes this signature with the account key it opened with the
 typed RK24, and only when that key has the fingerprint in the request. The
 running Keeper verifies it with the public key of the signed-in account and
 signs nothing itself.
@@ -980,7 +983,9 @@ off and the request open until it expires.
 On macOS and Linux the command ignores Ctrl+Z from the first key prompt on,
 because a shell turns the echo on when it brings a stopped command back. After a
 SIGSTOP, which cannot be ignored, it turns the echo off again as soon as it
-continues; what is typed before that can show. SIGTTIN and SIGTTOU stop it as
+continues. Until then the terminal is the shell's: the part of a key typed
+before the stop can be taken by the shell as input, shown, and run as a command
+at the next Enter, and what is typed while the command is stopped can show. SIGTTIN and SIGTTOU stop it as
 they stop any program, so in the background it neither reads the terminal nor
 changes its mode. Windows has no such stop: there Ctrl+Z is a typed character or
 the end of the input, which cancels.
@@ -992,7 +997,8 @@ seed and the Ed25519 private key. Not wiped, and possibly in its memory until
 the process exits: the copies of the account key that decoding and parsing its
 PEM make, and the one Go's RSA implementation keeps for its own use (all three
 for `record` only); the expanded form of the Ed25519 key that Go's
-`crypto/ed25519` caches; and the internal state of HMAC, HKDF and PBKDF2. The
+`crypto/ed25519` caches; the AES key schedule expanded from the wrap key; and
+the internal state of HMAC, HKDF and PBKDF2. The
 Ed25519 key is an ordinary slice and not in protected memory, because that cache
 fails on such memory. The process exits right after the last try. Core dumps are
 turned off on macOS and Linux, with a warning if that fails; on Windows Keeper
@@ -4312,6 +4318,16 @@ whether the RK24 was typed. A process that holds the local secret can read or
 cancel the open request, and deliver only what Keeper verifies; it gets no
 signature of the account key on this channel. These are not actions: no Native
 Messaging frame or App route reaches them.
+
+The limit: the same local secret also yields the App pairing key. With it a
+process can open an App session and call `auth_recovery_reissue_prepare` with a
+recovery key of its own choosing; Keeper asks for no proof of the old one and
+answers with the account's private key wrapped under the new one. The process
+opens it, signs the statement for a verifier of its own and completes `record`.
+So the recording step is not a defense against a process that holds the local
+secret, or against a compromised paired App. What protects the recording from
+them is outside Keeper: the server asks for the ceremony's two security key
+assertions.
 In a `keeper_e2e` build in E2E mode, `KEEPER_E2E_OPERATOR_RECOVERY_KEY_FILE`
 names a file that stands in for the terminal; a release build does not contain
 it.
