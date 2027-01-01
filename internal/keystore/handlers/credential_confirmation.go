@@ -17,8 +17,10 @@
 package handlers
 
 import (
+	"errors"
 	"time"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -45,9 +47,6 @@ func verifyExecutionConfirmation(d Deps, p proto.CredentialPolicy, c *proto.Cred
 	if c == nil {
 		return refuse("a personal credential request needs the server's execution confirmation")
 	}
-	if c.SignatureAlg != credentialPolicySignatureAlg {
-		return refuse("unsupported execution confirmation signature algorithm")
-	}
 	if c.ExecutionNonce != p.ExecutionNonce || c.EntryID != p.EntryID {
 		return refuse("the execution confirmation names another request")
 	}
@@ -62,7 +61,11 @@ func verifyExecutionConfirmation(d Deps, p proto.CredentialPolicy, c *proto.Cred
 	if expires.After(now.Add(credentialConfirmationMaxLifetime)) {
 		return refuse("the execution confirmation lives too long")
 	}
-	if err := d.ServerKeyVerifier.Verify(canonicalExecutionConfirmation(*c), c.Signature, c.ServerKeyVersion); err != nil {
+	err = d.ServerKeyVerifier.VerifyLabeled(canonicalExecutionConfirmation(*c), c.Signature, c.ServerKeyVersion, c.SignatureAlg)
+	if errors.Is(err, crypto.ErrSignatureAlgorithm) {
+		return refuse("unsupported execution confirmation signature algorithm")
+	}
+	if err != nil {
 		d.Logger.Printf("execution confirmation server signature verification error: %v", err)
 		return refuse("the execution confirmation is not signed by the server")
 	}

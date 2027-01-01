@@ -18,12 +18,14 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"crypto"
 
+	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
@@ -132,5 +134,35 @@ func TestVerifyServerSig_DifferentToken(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "server signature verification failed") {
 		t.Errorf("error prefix mismatch, got: %q", err.Error())
+	}
+}
+
+// The label is compared with the scheme of the key the version resolves to,
+// and a genuine signature does not make up for another label.
+func TestVerifyLabeledServerSig(t *testing.T) {
+	priv, store := installServerKeyForTest(t)
+	token := "labeled"
+	sig := signForVerifyTest(t, priv, token)
+
+	for _, version := range []uint{0, 1} {
+		if err := VerifyLabeledServerSig(store, token, sig, version, "rsa-pss-sha256", time.Now()); err != nil {
+			t.Errorf("version %d under the key's label: %v", version, err)
+		}
+		for _, label := range []string{"", "ed25519", "rsa-oaep-sha256-2048", "RSA-PSS-SHA256"} {
+			if err := VerifyLabeledServerSig(store, token, sig, version, label, time.Now()); !errors.Is(err, keepercrypto.ErrSignatureAlgorithm) {
+				t.Errorf("version %d under %q: got %v, want ErrSignatureAlgorithm", version, label, err)
+			}
+		}
+	}
+
+	// A key that does not resolve has no scheme to compare with.
+	err := VerifyLabeledServerSig(store, token, sig, 99, "rsa-pss-sha256", time.Now())
+	if err == nil || !strings.Contains(err.Error(), "failed to get server public key") {
+		t.Errorf("an unknown version: %v", err)
+	}
+	err = VerifyLabeledServerSig(store, "another token", sig, 1, "rsa-pss-sha256", time.Now())
+	if err == nil || errors.Is(err, keepercrypto.ErrSignatureAlgorithm) ||
+		!strings.Contains(err.Error(), "server signature verification failed") {
+		t.Errorf("a signature of another token: %v", err)
 	}
 }
