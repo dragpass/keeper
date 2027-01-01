@@ -95,3 +95,25 @@ func TestVerifyAccountEncryptionKey(t *testing.T) {
 		})
 	}
 }
+
+// An archive key is one key: the encryption key fields belong to an account
+// recipient only.
+func TestEncryptionKeyFieldsAreRefusedForAnArchiveRecipient(t *testing.T) {
+	const pem = "-----BEGIN PUBLIC KEY-----\nx\n-----END PUBLIC KEY-----"
+	for name, recipient := range map[string]DEKRewrapRecipient{
+		"key":       {PublicKey: pem, OrgArchive: true, EncryptionPublicKey: pem},
+		"signature": {PublicKey: pem, OrgArchive: true, EncryptionKeySignature: "c2ln"},
+	} {
+		if err := validateRewrapRecipients([]DEKRewrapRecipient{recipient}, ""); err == nil {
+			t.Errorf("an org archive recipient with an encryption %s is valid", name)
+		}
+	}
+	for name, request := range map[string]ArchiveUnwrapAndRewrapRequest{
+		"key":       {WrappedForArchiveB64: "eA==", RecipientPublicKey: pem, RecipientEncryptionPublicKey: pem},
+		"signature": {WrappedForArchiveB64: "eA==", RecipientPublicKey: pem, RecipientEncryptionKeySignature: "c2ln"},
+	} {
+		if err := request.Validate(); err == nil {
+			t.Errorf("an archive rewrap without a recipient account but with an encryption %s is valid", name)
+		}
+	}
+}
