@@ -254,7 +254,7 @@ func TestCredentialPolicyValidateRequiresSignatureEnvelope(t *testing.T) {
 			TargetPath:          "/x",
 			Method:              "GET",
 			Expiry:              "2100-01-01T00:00:00Z", ServerKeyVersion: 1,
-			SignatureAlg: credentialPolicySignatureAlg,
+			SignatureAlg: credTestSignatureAlg,
 		},
 	}
 	if err := req.Validate(); err == nil {

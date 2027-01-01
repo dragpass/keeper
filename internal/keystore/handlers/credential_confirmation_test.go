@@ -108,7 +108,7 @@ func (r personalCredentialRig) confirmation() *proto.CredentialExecutionConfirma
 		Expiry:           time.Now().UTC().Add(30 * time.Second).Format(time.RFC3339),
 		Signature:        "test-signature",
 		ServerKeyVersion: 1,
-		SignatureAlg:     credentialPolicySignatureAlg,
+		SignatureAlg:     credTestSignatureAlg,
 	}
 }
 

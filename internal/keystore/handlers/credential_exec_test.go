@@ -34,7 +34,7 @@ func credExecTestPolicy(executable string, args []string, cwd string, env map[st
 		Expiry:           "2100-01-01T00:00:00Z",
 		Signature:        "test-signature",
 		ServerKeyVersion: 1,
-		SignatureAlg:     credentialPolicySignatureAlg,
+		SignatureAlg:     credTestSignatureAlg,
 	}
 }
 
