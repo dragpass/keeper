@@ -24,10 +24,13 @@ func TestGroupRewrapPrepareBindsStoredMemberSourceWithoutWrapping(t *testing.T) 
 		Operation: "member_invite", SourceKind: "stored_member",
 		TokenID: "66666666-6666-4666-8666-666666666666", SessionIssuedAtNanos: 123,
 		Member: proto.DEKRewrapForMemberRequest{
-			WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
-			OtherPublicKey:  target.PublicKey, OwnerAccountID: f.v.AccountID,
-			OtherAccountID: "77777777-7777-4777-8777-777777777777",
-			GrantContext:   legacyContext(f.v),
+			WrappedForMeB64:             f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+			OtherPublicKey:              target.PublicKey,
+			OtherEncryptionPublicKey:    encryptionPublicOf(target),
+			OtherEncryptionKeySignature: vouchFor(target, "77777777-7777-4777-8777-777777777777"),
+			OwnerAccountID:              f.v.AccountID,
+			OtherAccountID:              "77777777-7777-4777-8777-777777777777",
+			GrantContext:                legacyContext(f.v),
 		},
 	}
 	before := f.store.(*testdouble.MemorySecretStore).Snapshot()
@@ -68,8 +71,8 @@ func TestGroupRewrapPrepareBindsEntireBatchWithoutWrapping(t *testing.T) {
 			WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
 			OwnerAccountID:  f.v.AccountID, GrantContext: legacyContext(f.v),
 			Recipients: []proto.DEKRewrapRecipient{
-				{AccountID: "77777777-7777-4777-8777-777777777777", PublicKey: first.PublicKey},
-				{AccountID: "88888888-8888-4888-8888-888888888888", PublicKey: last.PublicKey},
+				vouchedRecipient(first, "77777777-7777-4777-8777-777777777777"),
+				vouchedRecipient(last, "88888888-8888-4888-8888-888888888888"),
 			},
 		},
 	}

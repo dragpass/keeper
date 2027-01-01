@@ -4,7 +4,7 @@
 package proto
 
 // ────────────────────────────────────────────────────────────────────────
-// User RSA keypair voluntary rotation.
+// Voluntary rotation of the account's signing and encryption keys.
 //
 // 2-step: prepare (generate new keypair + sign with both) → the Extension
 // goes through server verification to fetch a confirmation → promote
@@ -58,8 +58,13 @@ func (r RotateUserKeypairPrepareRequest) Validate() error {
 // signatures + the peer-verifiable rotation statement.
 type RotateUserKeypairPrepareResponseData struct {
 	NewPublicKey string `json:"new_public_key"` // PEM string (Extension Base64-encodes it when sending to the server)
-	OldSignature string `json:"old_signature"`  // challenge signed by ACTIVE(OLD) priv, Base64
-	NewSignature string `json:"new_signature"`  // challenge signed by PENDING(NEW) priv, Base64
+	// NewEncryptionPublicKey is the new wrap target (PEM), and
+	// NewEncryptionKeySignature the new signing key's statement for it.
+	NewEncryptionPublicKey    string `json:"new_encryption_public_key"`
+	NewEncryptionKeySignature string `json:"new_encryption_key_signature"`
+	NewEncryptionKeyAlg       string `json:"new_encryption_key_alg"`
+	OldSignature              string `json:"old_signature"` // challenge signed by ACTIVE(OLD) priv, Base64
+	NewSignature              string `json:"new_signature"` // challenge signed by PENDING(NEW) priv, Base64
 	// RotationStatement is signed over the §5 canonical rather than over the
 	// challenge. The two challenge signatures above prove key ownership to
 	// the server and are untouched; this one proves the same thing to peers,

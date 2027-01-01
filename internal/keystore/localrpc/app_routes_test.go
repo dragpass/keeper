@@ -58,6 +58,22 @@ func routeKeypair(t *testing.T) *keepercrypto.KeyPair {
 	return pair
 }
 
+// encryptionOf is the encryption pair of a test account, which is made as its
+// signing pair.
+func encryptionOf(signingPublicPEM string) *keepercrypto.KeyPair {
+	return testdouble.EncryptionPairOf(signingPublicPEM)
+}
+
+// bundleOf is the plaintext of that account's recovery_wrapped_keeper.
+func bundleOf(t *testing.T, signing *keepercrypto.KeyPair) []byte {
+	t.Helper()
+	bundle, err := recoverykey.BuildBundle([]byte(signing.PrivateKey), []byte(encryptionOf(signing.PublicKey).PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bundle
+}
+
 func wrapTo(t *testing.T, publicKeyPEM string, secret []byte) string {
 	t.Helper()
 	key, err := cryptotest.ParsePublicKey(publicKeyPEM)
@@ -103,7 +119,7 @@ func TestAppRecoveryRoutesStageThenPromote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrappedOld, err := keepercrypto.AESGCMEncryptBase64(rand.Reader, wrapKey, []byte(old.PrivateKey))
+	wrappedOld, err := keepercrypto.AESGCMEncryptBase64(rand.Reader, wrapKey, bundleOf(t, old))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +155,7 @@ func TestAppRecoveryRoutesStageThenPromote(t *testing.T) {
 	groupDEK := bytes.Repeat([]byte{0x33}, 32)
 	rewrap := map[string]any{
 		"challenge_token": "server-challenge", "signature": "server-signature",
-		"recovery_handle": prep.RecoveryHandle, "encrypted_group_dek": wrapTo(t, old.PublicKey, groupDEK),
+		"recovery_handle": prep.RecoveryHandle, "encrypted_group_dek": wrapTo(t, encryptionOf(old.PublicKey).PublicKey, groupDEK),
 		"server_key_version": 1,
 	}
 	if code, result, body := callRoute(t, server, session, csrf, "/v1/auth/recovery/rewrap-group-dek", rewrap); code != http.StatusOK || result.Success {
@@ -147,7 +163,7 @@ func TestAppRecoveryRoutesStageThenPromote(t *testing.T) {
 	}
 
 	if code, result, body := callRoute(t, server, session, csrf, "/v1/auth/signup/save-session-code", map[string]any{
-		"encrypted_session_code": wrapTo(t, prep.NewPublicKey, []byte("new-session")),
+		"encrypted_session_code": wrapTo(t, prep.NewEncryptionPublicKey, []byte("new-session")),
 		"signature":              "server-signature", "server_key_version": 1,
 	}); code != http.StatusOK || !result.Success || strings.Contains(body, "new-session") {
 		t.Fatalf("save session code: %d %s", code, body)
@@ -162,7 +178,7 @@ func TestAppRecoveryRoutesStageThenPromote(t *testing.T) {
 	}
 	var rewrapped proto.DEKRewrapWithOldKeyResponseData
 	_ = json.Unmarshal(result.Data, &rewrapped)
-	activePrivate, _ := keychain.GetPrivateKey(store)
+	activePrivate, _ := keychain.GetEncryptionPrivateKeyForUse(store)
 	if !bytes.Equal(openWith(t, activePrivate, rewrapped.NewEncryptedGroupDEK), groupDEK) {
 		t.Fatal("the rewrap is not to the promoted key")
 	}
@@ -189,10 +205,7 @@ func TestAppRecoveryRoutesRefuseAndAbortWithoutAKeyringChange(t *testing.T) {
 	server.app.ServerKeyVerifier = testdouble.AlwaysOKVerifier{}
 	store := server.app.Store.(*testdouble.MemorySecretStore)
 	owner := routeKeypair(t)
-	if err := keychain.SavePrivateKey(store, owner.PrivateKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.SavePublicKey(store, owner.PublicKey); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(store, owner, routeOwner); err != nil {
 		t.Fatal(err)
 	}
 	if err := keychain.SaveSessionCode(store, "before"); err != nil {
@@ -201,7 +214,7 @@ func TestAppRecoveryRoutesRefuseAndAbortWithoutAKeyringChange(t *testing.T) {
 	session, csrf := openTestSession(t, server)
 	const alias, rk = "alice", "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"
 	_, wrapKey, _ := recoverykey.Derive([]byte(rk), alias, recoverykey.Version)
-	wrappedOld, _ := keepercrypto.AESGCMEncryptBase64(rand.Reader, wrapKey, []byte(owner.PrivateKey))
+	wrappedOld, _ := keepercrypto.AESGCMEncryptBase64(rand.Reader, wrapKey, bundleOf(t, owner))
 	before := store.Snapshot()
 
 	prepare := func(entered string) (routeResult, string) {
@@ -245,14 +258,13 @@ func TestAppGroupDEKRoutesAlwaysEnforcePins(t *testing.T) {
 	server := newTestServer(t)
 	store := server.app.Store.(*testdouble.MemorySecretStore)
 	own := routeKeypair(t)
-	_ = keychain.SavePrivateKey(store, own.PrivateKey)
-	_ = keychain.SavePublicKey(store, own.PublicKey)
+	_ = testdouble.SaveActiveAccountKeys(store, own, routeOwner)
 	session, csrf := openTestSession(t, server)
 	peer := routeKeypair(t)
 	archive := routeKeypair(t)
 	stranger := routeKeypair(t)
 	groupDEK := bytes.Repeat([]byte{0x44}, 32)
-	wrappedForMe := wrapTo(t, own.PublicKey, groupDEK)
+	wrappedForMe := wrapTo(t, encryptionOf(own.PublicKey).PublicKey, groupDEK)
 
 	// generate wraps to this Keeper's own key, whatever the caller wants.
 	code, generated, body := callRoute(t, server, session, csrf, "/v1/group-dek/generate", map[string]any{})
@@ -261,7 +273,7 @@ func TestAppGroupDEKRoutesAlwaysEnforcePins(t *testing.T) {
 	}
 	var gen proto.GroupDEKGenerateAndOpenResponseData
 	_ = json.Unmarshal(generated.Data, &gen)
-	if len(openWith(t, own.PrivateKey, gen.EncryptedForMeB64)) != 32 {
+	if len(openWith(t, encryptionOf(own.PublicKey).PrivateKey, gen.EncryptedForMeB64)) != 32 {
 		t.Fatal("generated DEK is not wrapped to the own key")
 	}
 	if code, _, _ := callRoute(t, server, session, csrf, "/v1/group-dek/generate",
@@ -344,8 +356,7 @@ func TestAppGroupDEKRoutesTakeTheirOwnSizeCap(t *testing.T) {
 	server := newTestServer(t)
 	store := server.app.Store.(*testdouble.MemorySecretStore)
 	own := routeKeypair(t)
-	_ = keychain.SavePrivateKey(store, own.PrivateKey)
-	_ = keychain.SavePublicKey(store, own.PublicKey)
+	_ = testdouble.SaveActiveAccountKeys(store, own, routeOwner)
 	session, csrf := openTestSession(t, server)
 	recipients := []map[string]any{}
 	for i := 0; i < 24; i++ {
@@ -355,7 +366,7 @@ func TestAppGroupDEKRoutesTakeTheirOwnSizeCap(t *testing.T) {
 		})
 	}
 	payload := map[string]any{
-		"wrapped_for_me_b64": wrapTo(t, own.PublicKey, bytes.Repeat([]byte{1}, 32)),
+		"wrapped_for_me_b64": wrapTo(t, encryptionOf(own.PublicKey).PublicKey, bytes.Repeat([]byte{1}, 32)),
 		"owner_account_id":   routeOwner, "recipients": recipients,
 	}
 	raw, _ := json.Marshal(payload)
@@ -383,22 +394,30 @@ func TestAppGroupDEKRoutesForwardEnrollmentEvidence(t *testing.T) {
 	bound, err := bindMemberRewrap(nil, context.Background(), &appMemberRewrap{
 		WrappedForMeB64: "d3JhcHBlZA==", OtherPublicKey: "peer", OwnerAccountID: routeOwner,
 		OtherAccountID: routePeer, EnrollmentEvidence: evidence,
+		OtherEncryptionPublicKey: "encryption", OtherEncryptionKeySignature: "signature",
 	})
 	if err != nil {
 		t.Fatalf("bind member rewrap: %v", err)
+	}
+	if got := bound.(proto.DEKRewrapForMemberRequest); got.OtherEncryptionPublicKey != "encryption" || got.OtherEncryptionKeySignature != "signature" {
+		t.Fatalf("member rewrap dropped the encryption key or its signature: %+v", got)
 	}
 	if got := bound.(proto.DEKRewrapForMemberRequest).EnrollmentEvidence; got != evidence {
 		t.Fatalf("member rewrap evidence = %v, want the App's", got)
 	}
 	bound, err = bindManyRewrap(nil, context.Background(), &appManyRewrap{
 		WrappedForMeB64: "d3JhcHBlZA==", SourceHandle: "generated-handle", OwnerAccountID: routeOwner,
-		Recipients: []appManyRecipient{{AccountID: routePeer, PublicKey: "peer", EnrollmentEvidence: evidence}},
+		Recipients: []appManyRecipient{{AccountID: routePeer, PublicKey: "peer", EnrollmentEvidence: evidence,
+			EncryptionPublicKey: "encryption", EncryptionKeySignature: "signature"}},
 	})
 	if err != nil {
 		t.Fatalf("bind many rewrap: %v", err)
 	}
 	if got := bound.(proto.DEKUnwrapAndRewrapForManyRequest).Recipients[0].EnrollmentEvidence; got != evidence {
 		t.Fatalf("many rewrap evidence = %v, want the App's", got)
+	}
+	if got := bound.(proto.DEKUnwrapAndRewrapForManyRequest).Recipients[0]; got.EncryptionPublicKey != "encryption" || got.EncryptionKeySignature != "signature" {
+		t.Fatalf("many rewrap dropped the encryption key or its signature: %+v", got)
 	}
 	if got := bound.(proto.DEKUnwrapAndRewrapForManyRequest).SourceHandle; got != "generated-handle" {
 		t.Fatal("App route dropped the generated Group DEK source handle")
@@ -416,12 +435,11 @@ func TestAppGroupDEKRoutesForwardEnrollmentEvidence(t *testing.T) {
 	server := newTestServer(t)
 	store := server.app.Store.(*testdouble.MemorySecretStore)
 	own := routeKeypair(t)
-	_ = keychain.SavePrivateKey(store, own.PrivateKey)
-	_ = keychain.SavePublicKey(store, own.PublicKey)
+	_ = testdouble.SaveActiveAccountKeys(store, own, routeOwner)
 	session, csrf := openTestSession(t, server)
 	peer := routeKeypair(t)
 	code, result, body := callRoute(t, server, session, csrf, "/v1/group-dek/rewrap-for-member", map[string]any{
-		"wrapped_for_me_b64": wrapTo(t, own.PublicKey, bytes.Repeat([]byte{0x44}, 32)),
+		"wrapped_for_me_b64": wrapTo(t, encryptionOf(own.PublicKey).PublicKey, bytes.Repeat([]byte{0x44}, 32)),
 		"other_public_key":   peer.PublicKey, "owner_account_id": routeOwner, "other_account_id": routePeer,
 		"enrollment_evidence": evidence,
 	})

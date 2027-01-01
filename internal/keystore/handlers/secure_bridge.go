@@ -9,14 +9,15 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/secure"
 )
 
-// GetPrivateKeySecure retrieves the private key from keychain,
-// copies it into a memguard LockedBuffer, and wipes the original Go string copy.
-// Caller MUST call buf.Destroy() when done.
-func GetPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuffer, error) {
-	pemStr, err := keychain.GetPrivateKey(store)
+// GetSigningPrivateKeySecure retrieves the account's signing private key from
+// keychain, copies it into a memguard LockedBuffer, and wipes the original Go
+// string copy. Caller MUST call buf.Destroy() when done.
+func GetSigningPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuffer, error) {
+	pemStr, err := keychain.GetSigningPrivateKeyForUse(store)
 	if err != nil {
 		return nil, err
 	}
@@ -28,9 +29,10 @@ func GetPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuffer, er
 	return buf, nil
 }
 
-// GetPendingPrivateKeySecure is the same as GetPrivateKeySecure but for pending keys.
-func GetPendingPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuffer, error) {
-	pemStr, err := keychain.GetPendingPrivateKey(store)
+// GetEncryptionPrivateKeySecure is the same for the account's encryption
+// private key.
+func GetEncryptionPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuffer, error) {
+	pemStr, err := keychain.GetEncryptionPrivateKeyForUse(store)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +43,7 @@ func GetPendingPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuf
 	return buf, nil
 }
 
-// getArchiveSlotPrivateKeySecure is the same as GetPrivateKeySecure but for an
+// getArchiveSlotPrivateKeySecure is the same as GetSigningPrivateKeySecure but for an
 // org archive slot, device-wide or org-scoped. Returns keychain.ErrSecretNotFound
 // (→ not_found) when the slot is empty.
 func getArchiveSlotPrivateKeySecure(store keychain.SecretStore, slot keychain.ArchiveKeySlot) (*memguard.LockedBuffer, error) {
@@ -74,15 +76,20 @@ func GetAccountArchivePrivateKeySecure(store keychain.SecretStore) (*memguard.Lo
 	return buf, nil
 }
 
-// ParsePrivateKeyFromSecureBuf parses an RSA private key from a LockedBuffer.
-// The LockedBuffer is NOT destroyed here — caller controls lifetime.
-func ParsePrivateKeyFromSecureBuf(buf *memguard.LockedBuffer) (*crypto.PrivateKey, error) {
-	return crypto.ParsePrivateKey(string(buf.Bytes()))
+// openWithEncryptionKey decrypts with the encryption private key in a
+// LockedBuffer. The caller keeps the buffer and zeroizes the result.
+func openWithEncryptionKey(privKeyBuf *memguard.LockedBuffer, encryptedData []byte, gc *proto.GrantContext) ([]byte, error) {
+	privateKey, err := crypto.AccountEncryptionKey.ParsePrivate(string(privKeyBuf.Bytes()))
+	if err != nil {
+		return nil, err
+	}
+	defer privateKey.Wipe()
+	return unwrapGrant(privateKey, encryptedData, gc)
 }
 
 // DecryptToSecureBuf decrypts data and returns the plaintext in a LockedBuffer.
 // The raw decrypted bytes are wiped immediately after copying into protected memory.
-func DecryptToSecureBuf(privateKey *crypto.PrivateKey, encryptedData []byte) (*memguard.LockedBuffer, error) {
+func DecryptToSecureBuf(privateKey crypto.Unwrapper, encryptedData []byte) (*memguard.LockedBuffer, error) {
 	plainBytes, err := crypto.DecryptData(privateKey, encryptedData)
 	if err != nil {
 		return nil, err
@@ -94,13 +101,14 @@ func DecryptToSecureBuf(privateKey *crypto.PrivateKey, encryptedData []byte) (*m
 	return buf, nil
 }
 
-// SignDataSecure signs data using a private key from a LockedBuffer.
+// SignDataSecure signs data using an account signing key from a LockedBuffer.
 // Returns base64-encoded signature.
 func SignDataSecure(privKeyBuf *memguard.LockedBuffer, data string) (string, error) {
-	privateKey, err := ParsePrivateKeyFromSecureBuf(privKeyBuf)
+	privateKey, err := crypto.AccountSigningKey.ParsePrivate(string(privKeyBuf.Bytes()))
 	if err != nil {
 		return "", err
 	}
+	defer privateKey.Wipe()
 
 	sigBytes, err := crypto.SignData(privateKey, data)
 	if err != nil {
@@ -116,19 +124,15 @@ func SignDataSecure(privKeyBuf *memguard.LockedBuffer, data string) (string, err
 // Other handler files that import this file call these via shorter names.
 // ────────────────────────────────────────────────────────────────────────
 
-func getPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuffer, error) {
-	return GetPrivateKeySecure(store)
+func getSigningPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuffer, error) {
+	return GetSigningPrivateKeySecure(store)
 }
 
-func getPendingPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuffer, error) {
-	return GetPendingPrivateKeySecure(store)
+func getEncryptionPrivateKeySecure(store keychain.SecretStore) (*memguard.LockedBuffer, error) {
+	return GetEncryptionPrivateKeySecure(store)
 }
 
-func parsePrivateKeyFromSecureBuf(buf *memguard.LockedBuffer) (*crypto.PrivateKey, error) {
-	return ParsePrivateKeyFromSecureBuf(buf)
-}
-
-func decryptToSecureBuf(privateKey *crypto.PrivateKey, encryptedData []byte) (*memguard.LockedBuffer, error) {
+func decryptToSecureBuf(privateKey crypto.Unwrapper, encryptedData []byte) (*memguard.LockedBuffer, error) {
 	return DecryptToSecureBuf(privateKey, encryptedData)
 }
 

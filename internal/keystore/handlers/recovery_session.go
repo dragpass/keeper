@@ -11,7 +11,7 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/secure"
 )
 
-// HandleRecoverySessionOpen unwraps the recovery PEM into memguard after
+// HandleRecoverySessionOpen unwraps the recovery bundle into memguard after
 // verifying the server challenge signature.
 func HandleRecoverySessionOpen(d Deps, req proto.RecoverySessionOpenRequest) proto.BaseResponse {
 	d.Logger.Println("recovery session open request processing...")
@@ -39,16 +39,25 @@ func HandleRecoverySessionOpen(d Deps, req proto.RecoverySessionOpenRequest) pro
 
 func openRecoverySessionWithWrapKey(d Deps, wrappedKeeperB64 string, wrapKey *memguard.LockedBuffer) proto.BaseResponse {
 
-	// AES-GCM decrypt wrappedKeeper → raw PEM bytes
-	pemBytes, err := crypto.AESGCMDecryptBase64(wrapKey.Bytes(), wrappedKeeperB64)
+	// AES-GCM decrypt wrappedKeeper → the bundle of both private keys
+	bundle, err := crypto.AESGCMDecryptBase64(wrapKey.Bytes(), wrappedKeeperB64)
 	if err != nil {
 		d.Logger.Printf("recovery session open error: AES-GCM unwrap failed: %v", err)
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "wrapped keeper decrypt failed (wrong wrap key?): "+err.Error())
 	}
 
-	handle, expiresAt, openErr := d.RecoverySessions.Open(pemBytes)
+	// Checked now rather than at the first use: a bare PEM, the form before
+	// the account had two keys, or a key its role does not accept opens no
+	// session.
+	if err := checkRecoveryBundle(bundle); err != nil {
+		secure.Zeroize(bundle)
+		d.Logger.Printf("recovery session open error: %v", err)
+		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "the recovery bundle is unreadable: "+err.Error())
+	}
+
+	handle, expiresAt, openErr := d.RecoverySessions.Open(bundle)
 	if openErr != nil {
-		secure.Zeroize(pemBytes)
+		secure.Zeroize(bundle)
 		d.Logger.Printf("recovery session open error: store.Open failed: %v", openErr)
 		return errs.CodeResponse(errs.ErrCodeInternal, "store open failed: "+openErr.Error())
 	}
@@ -58,6 +67,22 @@ func openRecoverySessionWithWrapKey(d Deps, wrappedKeeperB64 string, wrapKey *me
 		RecoveryHandle: handle,
 		ExpiresAtMs:    expiresAt.UnixMilli(),
 	}}
+}
+
+func checkRecoveryBundle(bundle []byte) error {
+	return useRecoveryBundle(bundle, func(signingPrivate, encryptionPrivate *memguard.LockedBuffer) error {
+		signingKey, err := crypto.AccountSigningKey.ParsePrivate(string(signingPrivate.Bytes()))
+		if err != nil {
+			return err
+		}
+		signingKey.Wipe()
+		encryptionKey, err := crypto.AccountEncryptionKey.ParsePrivate(string(encryptionPrivate.Bytes()))
+		if err != nil {
+			return err
+		}
+		encryptionKey.Wipe()
+		return nil
+	})
 }
 
 // HandleRecoverySessionClose explicitly discards the handle. Idempotent.

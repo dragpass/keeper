@@ -78,14 +78,15 @@ func TestApp_PromotePendingKeypair_MovesEntriesInMemoryStore(t *testing.T) {
 	store := testdouble.NewMemorySecretStore()
 	app := NewApp(Deps{Store: store})
 
-	if err := keychain.SavePendingPrivateKey(app.Store, "priv-pem"); err != nil {
-		t.Fatalf("savePendingPrivateKey: %v", err)
+	pair, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := keychain.SavePendingPublicKey(app.Store, "pub-pem"); err != nil {
-		t.Fatalf("savePendingPublicKey: %v", err)
+	if err := keychain.StagePendingAccountKeys(app.Store, testdouble.AccountKeysOf(pair, testdouble.AccountID)); err != nil {
+		t.Fatalf("StagePendingAccountKeys: %v", err)
 	}
-	if store.Size() != 2 {
-		t.Fatalf("expected 2 pending entries, got %d", store.Size())
+	if store.Size() != 4 {
+		t.Fatalf("expected 4 pending entries, got %d", store.Size())
 	}
 
 	promoted, err := keychain.PromotePendingKeypair(app.Store)
@@ -96,15 +97,18 @@ func TestApp_PromotePendingKeypair_MovesEntriesInMemoryStore(t *testing.T) {
 		t.Fatalf("expected promoted=true when pending exists")
 	}
 
-	// Copied to active and pending removed → only 2 active entries remain in store.
-	if store.Size() != 2 {
-		t.Fatalf("expected 2 active entries after promotion, got %d", store.Size())
+	// Copied to active and pending removed → only 4 active entries remain in store.
+	if store.Size() != 4 {
+		t.Fatalf("expected 4 active entries after promotion, got %d", store.Size())
 	}
-	if got, err := keychain.GetPrivateKey(app.Store); err != nil || got != "priv-pem" {
+	if got, err := keychain.GetPrivateKey(app.Store); err != nil || got != pair.PrivateKey {
 		t.Fatalf("getPrivateKey after promote: %q err=%v", got, err)
 	}
-	if got, err := keychain.GetPublicKey(app.Store); err != nil || got != "pub-pem" {
+	if got, err := keychain.GetPublicKey(app.Store); err != nil || got != pair.PublicKey {
 		t.Fatalf("getPublicKey after promote: %q err=%v", got, err)
+	}
+	if _, err := keychain.GetEncryptionPrivateKeyForUse(app.Store); err != nil {
+		t.Fatalf("encryption key after promote: %v", err)
 	}
 	if _, err := keychain.GetPendingPrivateKey(app.Store); !errors.Is(err, ErrSecretNotFound) {
 		t.Fatalf("pending priv must be gone after promote, got err=%v", err)

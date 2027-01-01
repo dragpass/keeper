@@ -20,6 +20,7 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/mls"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // sameAccount is a new machine of a's account: the account key pair and
@@ -31,10 +32,7 @@ func sameAccount(t testing.TB, a *account) *account {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePrivateKey(b.store, priv); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.SavePublicKey(b.store, a.pem); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(b.store, &crypto.KeyPair{PrivateKey: priv, PublicKey: a.pem}, a.id); err != nil {
 		t.Fatal(err)
 	}
 	b.pem, b.priv = a.pem, a.priv

@@ -14,11 +14,18 @@ import (
 // those with the same key, and no other action may sign or accept one. Only
 // operator_recovery_proof_open uses checkServerSig, after its own parse.
 func verifyServerSig(d Deps, token, sig string, version uint, context string) (bool, proto.BaseResponse) {
-	if strings.HasPrefix(token, proto.OperatorRecoveryRequestDomain) {
-		d.Logger.Println(context + " refused: the token is an operator recovery proof request")
-		return false, errs.CodeResponse(errs.ErrCodeValidation, "an operator recovery proof request is not accepted by this action")
+	if resp, refused := refuseOperatorRequest(d, token, context); refused {
+		return false, resp
 	}
 	return checkServerSig(d, token, sig, version, context)
+}
+
+func refuseOperatorRequest(d Deps, token, context string) (proto.BaseResponse, bool) {
+	if !strings.HasPrefix(token, proto.OperatorRecoveryRequestDomain) {
+		return proto.BaseResponse{}, false
+	}
+	d.Logger.Println(context + " refused: the token is an operator recovery proof request")
+	return errs.CodeResponse(errs.ErrCodeValidation, "an operator recovery proof request is not accepted by this action"), true
 }
 
 func checkServerSig(d Deps, token, sig string, version uint, context string) (bool, proto.BaseResponse) {

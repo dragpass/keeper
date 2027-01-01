@@ -87,8 +87,8 @@ func TestDecryptOnlyGrantOpensOnlyUnderItsLabel(t *testing.T) {
 	deps, _, store := newTestDeps(t)
 	pubPEM, _ := setupHandlerKeyPair(t, store)
 	v := loadAuditVectors(t)
-	pub, _ := cryptotest.ParsePublicKey(pubPEM)
-	grant, _ := wrapGrant(cryptotest.Public(pub), mustHex(t, v.GroupDEKHex), decryptOnlyContext(v))
+	pub := encryptionKeyOf(t, pubPEM)
+	grant, _ := wrapGrant(pub, mustHex(t, v.GroupDEKHex), decryptOnlyContext(v))
 	open := func(gc *proto.GrantContext) proto.BaseResponse {
 		return HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{
 			EncryptedGroupDEK: base64.StdEncoding.EncodeToString(grant), GrantContext: gc,
@@ -116,8 +116,8 @@ func TestNarrowToDecryptOnly(t *testing.T) {
 	pubPEM, _ := setupHandlerKeyPair(t, store)
 	v := loadAuditVectors(t)
 	dek := mustHex(t, v.GroupDEKHex)
-	pub, _ := cryptotest.ParsePublicKey(pubPEM)
-	legacyGrant, _ := wrapGrant(cryptotest.Public(pub), dek, nil)
+	pub := encryptionKeyOf(t, pubPEM)
+	legacyGrant, _ := wrapGrant(pub, dek, nil)
 	legacyB64 := base64.StdEncoding.EncodeToString(legacyGrant)
 	peer, _ := crypto.GenerateRSAKeyPair()
 	peerPriv, _ := cryptotest.ParsePrivateKey(peer.PrivateKey)
@@ -144,8 +144,8 @@ func TestNarrowToDecryptOnly(t *testing.T) {
 	}
 
 	// Narrowing never widens and needs the version named.
-	auditGrant, _ := wrapGrant(cryptotest.Public(pub), dek, audit)
-	doGrant, _ := wrapGrant(cryptotest.Public(pub), dek, decryptOnlyContext(v))
+	auditGrant, _ := wrapGrant(pub, dek, audit)
+	doGrant, _ := wrapGrant(pub, dek, decryptOnlyContext(v))
 	for name, req := range map[string]proto.DEKUnwrapAndRewrapForManyRequest{
 		"no context":   {WrappedForMeB64: legacyB64, NarrowToDecryptOnly: true},
 		"audit-only":   {WrappedForMeB64: base64.StdEncoding.EncodeToString(auditGrant), GrantContext: audit, NarrowToDecryptOnly: true},
@@ -162,37 +162,37 @@ func TestDecryptOnlyGrantRewrapsStayDecryptOnly(t *testing.T) {
 	deps, _, store := newTestDeps(t)
 	pubPEM, _ := setupHandlerKeyPair(t, store)
 	v := loadAuditVectors(t)
-	pub, _ := cryptotest.ParsePublicKey(pubPEM)
+	pub := encryptionKeyOf(t, pubPEM)
 	gc := decryptOnlyContext(v)
-	mine, _ := wrapGrant(cryptotest.Public(pub), mustHex(t, v.GroupDEKHex), gc)
+	mine, _ := wrapGrant(pub, mustHex(t, v.GroupDEKHex), gc)
 	mineB64 := base64.StdEncoding.EncodeToString(mine)
 	peer, _ := crypto.GenerateRSAKeyPair()
 	peerPriv, _ := cryptotest.ParsePrivateKey(peer.PrivateKey)
-	check := func(name, b64 string) {
+	check := func(name string, private *crypto.PrivateKey, b64 string) {
 		t.Helper()
 		w, _ := base64.StdEncoding.DecodeString(b64)
-		if _, err := crypto.DecryptData(cryptotest.Private(peerPriv), w); err == nil {
+		if _, err := crypto.DecryptData(private, w); err == nil {
 			t.Fatalf("%s: output opened without the label", name)
 		}
-		if _, err := crypto.DecryptDataWithLabel(cryptotest.Private(peerPriv), w, proto.GroupDEKGrantLabel(gc)); err != nil {
+		if _, err := crypto.DecryptDataWithLabel(private, w, proto.GroupDEKGrantLabel(gc)); err != nil {
 			t.Fatalf("%s: output did not open under the decrypt-only label", name)
 		}
 	}
 	member := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: mineB64, OtherPublicKey: peer.PublicKey, GrantContext: gc,
+		WrappedForMeB64: mineB64, OtherPublicKey: peer.PublicKey, OtherEncryptionPublicKey: encryptionPublicOf(peer), OtherEncryptionKeySignature: vouchFor(peer, pinPeer), GrantContext: gc,
 		OwnerAccountID: pinOwnerA, OtherAccountID: pinPeer,
 	})
 	if !member.Success {
 		t.Fatalf("member: %+v", member)
 	}
-	check("dek_rewrap_for_member", member.Data.(proto.DEKRewrapForMemberResponseData).EncryptedForOtherB64)
+	check("dek_rewrap_for_member", encryptionPrivateOf(t, peer.PublicKey), member.Data.(proto.DEKRewrapForMemberResponseData).EncryptedForOtherB64)
 	many := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: mineB64, Recipients: archiveRecipient(peer.PublicKey), GrantContext: gc,
 	})
 	if !many.Success {
 		t.Fatalf("many: %+v", many)
 	}
-	check("dek_unwrap_and_rewrap_for_many", many.Data.(proto.DEKUnwrapAndRewrapForManyResponseData).EncryptedForRecipientsB64[0])
+	check("dek_unwrap_and_rewrap_for_many", cryptotest.Private(peerPriv), many.Data.(proto.DEKUnwrapAndRewrapForManyResponseData).EncryptedForRecipientsB64[0])
 }
 
 func TestGenerateRefusesADecryptOnlyContext(t *testing.T) {

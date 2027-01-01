@@ -48,10 +48,12 @@ func TestPeerKeyOwner_RecordedOnFirstUse(t *testing.T) {
 	}
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if !resp.Success {
 		t.Fatalf("first wrap failed: %s", resp.Error)
@@ -106,10 +108,12 @@ func TestPeerKeyOwner_MismatchRefusesEveryAction(t *testing.T) {
 
 	// Owner A binds the device and pins its peer.
 	first := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if !first.Success {
 		t.Fatalf("owner A wrap failed: %s", first.Error)
@@ -122,10 +126,12 @@ func TestPeerKeyOwner_MismatchRefusesEveryAction(t *testing.T) {
 	}{
 		{"dek_rewrap_for_member", func() proto.BaseResponse {
 			return HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-				WrappedForMeB64: fixture.wrapped,
-				OtherPublicKey:  intruderKey.pair.PublicKey,
-				OwnerAccountID:  pinOwnerB,
-				OtherAccountID:  pinPeer,
+				WrappedForMeB64:             fixture.wrapped,
+				OtherPublicKey:              intruderKey.pair.PublicKey,
+				OtherEncryptionPublicKey:    encryptionPublicOf(intruderKey.pair),
+				OtherEncryptionKeySignature: vouchFor(intruderKey.pair, pinPeer),
+				OwnerAccountID:              pinOwnerB,
+				OtherAccountID:              pinPeer,
 			})
 		}},
 		{"dek_unwrap_and_rewrap_for_many", func() proto.BaseResponse {
@@ -133,7 +139,7 @@ func TestPeerKeyOwner_MismatchRefusesEveryAction(t *testing.T) {
 				WrappedForMeB64: fixture.wrapped,
 				OwnerAccountID:  pinOwnerB,
 				Recipients: []proto.DEKRewrapRecipient{
-					{AccountID: pinPeer, PublicKey: intruderKey.pair.PublicKey},
+					vouchedRecipient(intruderKey.pair, pinPeer),
 				},
 			})
 		}},
@@ -207,10 +213,12 @@ func TestPeerKeyOwner_EmptyNamespaceAttackIsRefused(t *testing.T) {
 
 	// Lie one on its own is already refused: same owner, swapped key.
 	sameOwner := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  attacker.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              attacker.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(attacker.pair),
+		OtherEncryptionKeySignature: vouchFor(attacker.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if sameOwner.ErrorCode != string(errs.ErrCodePeerKeyChanged) {
 		t.Fatalf("swapped key under the right owner gave %q, want peer_key_changed", sameOwner.ErrorCode)
@@ -219,10 +227,12 @@ func TestPeerKeyOwner_EmptyNamespaceAttackIsRefused(t *testing.T) {
 	// Lie two added: a different account id moves the lookup into a namespace
 	// nothing was ever written to.
 	bothLies := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  attacker.pair.PublicKey,
-		OwnerAccountID:  pinOwnerB,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              attacker.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(attacker.pair),
+		OtherEncryptionKeySignature: vouchFor(attacker.pair, pinPeer),
+		OwnerAccountID:              pinOwnerB,
+		OtherAccountID:              pinPeer,
 	})
 	if bothLies.Success {
 		t.Fatal("the empty-namespace attack produced a wrap")
@@ -253,10 +263,12 @@ func TestHandlePeerKeyOwnerReset(t *testing.T) {
 	peer := newTrustKey(t)
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	}); !resp.Success {
 		t.Fatalf("owner A wrap failed: %s", resp.Error)
 	}
@@ -303,10 +315,12 @@ func TestPeerKeyOwner_ForgetDoesNotUnbindTheDevice(t *testing.T) {
 	peer := newTrustKey(t)
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	}); !resp.Success {
 		t.Fatalf("owner A wrap failed: %s", resp.Error)
 	}

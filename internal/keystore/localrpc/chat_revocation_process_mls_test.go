@@ -38,6 +38,7 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/localsecret"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 const (
@@ -125,12 +126,14 @@ func newRevocationDevice(t *testing.T, server rvServer) *rvDeviceDir {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed, _ := json.Marshal(map[string]string{
+	entries := map[string]string{
 		config.Service + "|" + config.DragPassServerPublicKeyVersionedPrefix + "1": server.publicPEM,
 		config.Service + "|" + config.DragPassServerPublicKeyActiveVersion:         "1",
-		config.Service + "|" + config.DragPassKeeperPrivateKey:                     keeper.PrivateKey,
-		config.Service + "|" + config.DragPassKeeperPublicKey:                      keeper.PublicKey,
-	})
+	}
+	for name, value := range testdouble.ActiveAccountKeyItems(keeper, testdouble.AccountID) {
+		entries[config.Service+"|"+name] = value
+	}
+	seed, _ := json.Marshal(entries)
 	if err := os.WriteFile(filepath.Join(dir, "keyring.json"), seed, 0o600); err != nil {
 		t.Fatal(err)
 	}

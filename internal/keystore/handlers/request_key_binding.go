@@ -54,9 +54,9 @@ func HandleRequestKeyBinding(d Deps, request proto.ArchiveLoginScope) proto.Base
 		if err != nil || crypto.RequestKey.Verify(raw, []byte(payload), proof) != nil {
 			return errs.CodeResponse(errs.ErrCodeCryptoFailure, "request key pair is inconsistent")
 		}
-		accountKey, err := getPrivateKeySecure(d.Store)
+		accountKey, err := getSigningPrivateKeySecure(d.Store)
 		if err != nil {
-			return errs.CodeResponse(errs.ErrCodeNotFound, "account key required")
+			return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeNotFound, "account key required"))
 		}
 		defer accountKey.Destroy()
 		signature, err := signDataSecure(accountKey, payload)

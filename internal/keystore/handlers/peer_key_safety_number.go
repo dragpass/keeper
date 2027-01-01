@@ -50,7 +50,7 @@ func ownSafetyNumber(d Deps, ownerID, peerID, peerPEM string) (value []byte, dig
 	if err != nil || own == "" {
 		return nil, "", "", "", errs.CodeResponse(errs.ErrCodeNotFound, "account public key not found (signup required first)"), false
 	}
-	if _, err := crypto.AccountKey.ParsePublic(peerPEM); err != nil {
+	if _, err := crypto.AccountSigningKey.ParsePublic(peerPEM); err != nil {
 		return nil, "", "", "", errs.CodeResponse(errs.ErrCodeValidation, "failed to parse public key"), false
 	}
 	ownFP = crypto.AccountKeyFingerprint([]byte(own))

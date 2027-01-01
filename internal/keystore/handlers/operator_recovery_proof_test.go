@@ -53,7 +53,7 @@ func newOperatorStage(t *testing.T) *operatorStage {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(keychain.SavePrivateKey(store, pair.PrivateKey), keychain.SavePublicKey(store, pair.PublicKey)); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(store, pair, opAccount); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := keychain.SetAccountBinding(store, opAccount, opAlias, true); err != nil {
@@ -63,7 +63,7 @@ func newOperatorStage(t *testing.T) *operatorStage {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, err := crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, []byte(pair.PrivateKey))
+	wrapped, err := crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, []byte(recoveryBundleOf(t, pair)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestOperatorRecoveryProofNeedsTheSignedInAccountAtEveryPoint(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := errors.Join(keychain.SavePrivateKey(s.store, pair.PrivateKey), keychain.SavePublicKey(s.store, pair.PublicKey)); err != nil {
+		if err := testdouble.SaveActiveAccountKeys(s.store, pair, opAccount); err != nil {
 			t.Fatal(err)
 		}
 	}

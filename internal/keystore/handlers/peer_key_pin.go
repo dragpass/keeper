@@ -30,7 +30,10 @@ const peerKeyPinStateExempt = "exempt"
 // peerKeyPinCheck is one recipient's input to the state machine. An empty
 // accountID means "no pin to enforce" and short-circuits to exempt.
 type peerKeyPinCheck struct {
-	accountID          string
+	accountID string
+	// recipient is the account the wrap is for, with the encryption key its
+	// signing key has to vouch for.
+	recipient          accountRecipient
 	observed           string
 	publicKey          string
 	statements         []proto.KeyRotationStatement
@@ -49,6 +52,9 @@ type peerKeyPinCheck struct {
 // The device policy (§6.5) is read once here and applied to each verdict. With
 // strict mode on a peer nobody has compared out of band refuses the call the
 // same way, under `peer_key_unverified`.
+//
+// A recipient whose accepted signing key does not vouch for the encryption key
+// in the request refuses the call as well (accountRecipient.encryptionKey).
 func enforcePeerKeyPins(
 	d Deps, ownerAccountID string, checks []peerKeyPinCheck,
 ) ([]string, proto.BaseResponse, bool) {
@@ -130,6 +136,12 @@ func enforcePeerKeyPins(
 					PinnedFingerprint:   outcome.PinnedFingerprint,
 				},
 			}, false
+		}
+		// The signing key is the accepted one; now it has to vouch for the key
+		// the wrap goes to. Before any pin is written: a refused wrap records
+		// nothing.
+		if _, err := check.recipient.encryptionKey(); err != nil {
+			return nil, encryptionKeyNotVouched(d), false
 		}
 		states[i] = string(outcome.State)
 		updates = append(updates, pendingPin{accountID: check.accountID, pin: outcome.Pin})
@@ -249,7 +261,7 @@ func HandlePeerKeyPinVerify(d Deps, req proto.PeerKeyPinVerifyRequest) proto.Bas
 
 	// Parse before hashing: a string that starts with a PEM header but holds
 	// no key should fail as a bad key, not settle as a trusted fingerprint.
-	if _, err := crypto.AccountKey.ParsePublic(req.PublicKey); err != nil {
+	if _, err := crypto.AccountSigningKey.ParsePublic(req.PublicKey); err != nil {
 		d.Logger.Printf("peer key pin verify error: failed to parse public key: %v", err)
 		return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse public key: "+err.Error())
 	}

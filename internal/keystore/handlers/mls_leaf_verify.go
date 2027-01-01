@@ -189,7 +189,7 @@ func (v *MLSLeafVerifier) judge(
 	if err != nil {
 		return judgedLeaf{}, untrusted("leaf declaration extension is malformed")
 	}
-	accountKey, err := crypto.AccountKey.ParsePublic(ext.AccountPublicKey)
+	accountKey, err := crypto.AccountSigningKey.ParsePublic(ext.AccountPublicKey)
 	if err != nil {
 		return judgedLeaf{}, untrusted("leaf declaration carries an unreadable account key")
 	}

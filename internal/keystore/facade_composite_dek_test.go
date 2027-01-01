@@ -20,6 +20,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // TestHandleAppRequest_GroupDEKGenerateAndOpen_JSONDispatch verifies that
@@ -62,7 +63,7 @@ func TestHandleAppRequest_DEKRewrapForMember_JSONDispatch(t *testing.T) {
 	for i := range dek {
 		dek[i] = byte(0x10 + i)
 	}
-	myPub, _ := ParsePublicKey(myPubPEM)
+	myPub, _ := ParsePublicKey(testdouble.EncryptionPairOf(myPubPEM).PublicKey)
 	wrappedForMe, _ := EncryptData(myPub, dek)
 	wrappedB64 := base64.StdEncoding.EncodeToString(wrappedForMe)
 
@@ -220,7 +221,7 @@ func TestHandleAppRequest_DEKRewrapForMember_NoAccountForeignKeyRefused(t *testi
 	otherKP, _ := GenerateRSAKeyPair()
 
 	dek := make([]byte, 32)
-	myPub, _ := ParsePublicKey(myPubPEM)
+	myPub, _ := ParsePublicKey(testdouble.EncryptionPairOf(myPubPEM).PublicKey)
 	wrappedForMe, _ := EncryptData(myPub, dek)
 	wrappedJSON, _ := json.Marshal(base64.StdEncoding.EncodeToString(wrappedForMe))
 	pubJSON, _ := json.Marshal(otherKP.PublicKey)

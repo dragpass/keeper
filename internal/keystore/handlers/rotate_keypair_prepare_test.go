@@ -16,6 +16,7 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/keytransparency"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 func TestApp_HandleRotateUserKeypairPrepare_VerifyFailedShortCircuits(t *testing.T) {
@@ -91,11 +92,8 @@ func seedActiveKeypairForRotateTest(t *testing.T, store keychain.SecretStore) (o
 	if err != nil {
 		t.Fatalf("active keypair: %v", err)
 	}
-	if err := keychain.SavePrivateKey(store, kp.PrivateKey); err != nil {
-		t.Fatalf("SavePrivateKey: %v", err)
-	}
-	if err := keychain.SavePublicKey(store, kp.PublicKey); err != nil {
-		t.Fatalf("SavePublicKey: %v", err)
+	if err := testdouble.SaveActiveAccountKeys(store, kp, testdouble.AccountID); err != nil {
+		t.Fatal(err)
 	}
 	return kp.PublicKey, kp
 }

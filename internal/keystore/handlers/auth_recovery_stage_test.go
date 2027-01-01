@@ -28,11 +28,11 @@ const (
 	stageRotatedAtNow = int64(1_000_000)
 )
 
-// openTestRecoverySession registers raw PEM bytes with deps's
+// openTestRecoverySession registers a recovery bundle with deps's
 // RecoverySessions and returns a handle. Auto-closed on test end.
-func openTestRecoverySession(t *testing.T, deps Deps, rawPEM string) string {
+func openTestRecoverySession(t *testing.T, deps Deps, bundle string) string {
 	t.Helper()
-	rawCopy := []byte(rawPEM)
+	rawCopy := []byte(bundle)
 	handle, _, err := deps.RecoverySessions.Open(rawCopy)
 	if err != nil {
 		t.Fatalf("openTestRecoverySession: %v", err)
@@ -58,14 +58,11 @@ func newRecoveryStage(t *testing.T, withAccount bool) *recoveryStage {
 	deps, _, store := newTestDeps(t)
 	deps.Clock = func() time.Time { return time.Unix(stageRotatedAtNow, 0) }
 	old := newTrustKey(t)
-	wrapped := wrapUnderStageRK24(t, old.pair.PrivateKey)
+	wrapped := wrapUnderStageRK24(t, recoveryBundleOf(t, old.pair))
 	if withAccount {
 		// The same device still holds the account: its key, session code,
 		// device key and personal DEK must all survive a refused recovery.
-		if err := keychain.SavePrivateKey(store, old.pair.PrivateKey); err != nil {
-			t.Fatal(err)
-		}
-		if err := keychain.SavePublicKey(store, old.pair.PublicKey); err != nil {
+		if err := testdouble.SaveActiveAccountKeys(store, old.pair, testdouble.AccountID); err != nil {
 			t.Fatal(err)
 		}
 		if err := keychain.SaveSessionCode(store, stageOldSession); err != nil {
@@ -79,14 +76,14 @@ func newRecoveryStage(t *testing.T, withAccount bool) *recoveryStage {
 	return &recoveryStage{deps: deps, store: store, oldKey: old, wrappedOld: wrapped}
 }
 
-func wrapUnderStageRK24(t *testing.T, privateKeyPEM string) string {
+func wrapUnderStageRK24(t *testing.T, bundle string) string {
 	t.Helper()
 	_, wrapKey, err := recoverykey.Derive([]byte(stageRecoveryKey), stageAlias, recoverykey.Version)
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
 	defer secure.Zeroize(wrapKey)
-	wrapped, err := crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, []byte(privateKeyPEM))
+	wrapped, err := crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, []byte(bundle))
 	if err != nil {
 		t.Fatalf("wrap old key: %v", err)
 	}
@@ -135,10 +132,10 @@ func (s *recoveryStage) prepare(t *testing.T) proto.AuthRecoveryPrepareResponseD
 }
 
 // serverSessionCode is what ariadne returns from /recovery/complete: a fresh
-// session code encrypted to the public key it accepted.
-func serverSessionCode(t *testing.T, publicKeyPEM, code string) string {
+// session code encrypted to the encryption key it accepted.
+func serverSessionCode(t *testing.T, encryptionPublicKeyPEM, code string) string {
 	t.Helper()
-	publicKey, err := cryptotest.ParsePublicKey(publicKeyPEM)
+	publicKey, err := cryptotest.ParsePublicKey(encryptionPublicKeyPEM)
 	if err != nil {
 		t.Fatalf("ParsePublicKey: %v", err)
 	}
@@ -190,7 +187,7 @@ func TestAuthRecoveryKeepsTheActiveKeypairUntilTheServerAccepts(t *testing.T) {
 			t.Fatalf("withAccount=%t: staged public key = %q, %v", withAccount, staged, err)
 		}
 
-		if response := saveSessionCode(stage.deps, serverSessionCode(t, prepared.NewPublicKey, stageNewSession)); !response.Success {
+		if response := saveSessionCode(stage.deps, serverSessionCode(t, prepared.NewEncryptionPublicKey, stageNewSession)); !response.Success {
 			t.Fatalf("withAccount=%t: save_session_code: %s", withAccount, response.Error)
 		}
 		if active, _ := keychain.GetPublicKey(stage.store); active != prepared.NewPublicKey {
@@ -210,7 +207,7 @@ func TestAuthRecoveryKeepsTheActiveKeypairUntilTheServerAccepts(t *testing.T) {
 
 		// A retried save (a lost response) is a no-op on the promoted key.
 		promoted := stage.store.Snapshot()
-		if response := saveSessionCode(stage.deps, serverSessionCode(t, prepared.NewPublicKey, stageNewSession)); !response.Success {
+		if response := saveSessionCode(stage.deps, serverSessionCode(t, prepared.NewEncryptionPublicKey, stageNewSession)); !response.Success {
 			t.Fatalf("withAccount=%t: repeated save_session_code: %s", withAccount, response.Error)
 		}
 		assertSnapshot(t, stage.store, promoted, "a repeated save_session_code")
@@ -234,6 +231,9 @@ func TestAuthRecoveryRefusedLeavesTheKeyringByteIdentical(t *testing.T) {
 		}},
 		{name: "malformed new RK24", entered: stageRecoveryKey, mutate: func(_ *recoveryStage, r *proto.AuthRecoveryPrepareRequest) {
 			r.NewRecoveryKey = "not-a-recovery-key"
+		}},
+		{name: "a bare PEM, the bundle before v2", entered: stageRecoveryKey, mutate: func(s *recoveryStage, r *proto.AuthRecoveryPrepareRequest) {
+			r.WrappedKeeperB64 = wrapUnderStageRK24(t, s.oldKey.pair.PrivateKey)
 		}},
 		{name: "unreadable wrapped key", entered: stageRecoveryKey, mutate: func(s *recoveryStage, r *proto.AuthRecoveryPrepareRequest) {
 			r.WrappedKeeperB64 = wrapUnderStageRK24(t, "not a private key")
@@ -300,11 +300,11 @@ func TestAuthRecoveryRetriedPrepareReplacesOnlyTheStagedKeypair(t *testing.T) {
 	}
 	// The first attempt's key is no longer on this device: its acceptance
 	// cannot be completed here and must not promote anything.
-	if response := saveSessionCode(stage.deps, serverSessionCode(t, first.NewPublicKey, stageNewSession)); response.Success {
+	if response := saveSessionCode(stage.deps, serverSessionCode(t, first.NewEncryptionPublicKey, stageNewSession)); response.Success {
 		t.Fatal("a session code for a replaced attempt was accepted")
 	}
 	assertSnapshot(t, stage.store, after, "a session code for a replaced attempt")
-	if response := saveSessionCode(stage.deps, serverSessionCode(t, second.NewPublicKey, stageNewSession)); !response.Success {
+	if response := saveSessionCode(stage.deps, serverSessionCode(t, second.NewEncryptionPublicKey, stageNewSession)); !response.Success {
 		t.Fatalf("save for the latest attempt: %s", response.Error)
 	}
 	if active, _ := keychain.GetPublicKey(stage.store); active != second.NewPublicKey {
@@ -320,17 +320,14 @@ func TestSaveSessionCodeNeverPromotesAPendingKeyTheServerDidNotAccept(t *testing
 	activePublic, _ := setupHandlerKeyPair(t, store)
 	abandonedSignup := newTrustKey(t)
 	abandonedRecovery := newTrustKey(t)
-	if err := keychain.SavePendingPrivateKey(store, abandonedSignup.pair.PrivateKey); err != nil {
+	if err := keychain.StagePendingAccountKeys(store, testdouble.AccountKeysOf(abandonedSignup.pair, testdouble.AccountID)); err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePendingPublicKey(store, abandonedSignup.pair.PublicKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.StagePendingRecoveryKeypair(store, abandonedRecovery.pair.PrivateKey, abandonedRecovery.pair.PublicKey); err != nil {
+	if err := keychain.StagePendingRecoveryKeypair(store, testdouble.AccountKeysOf(abandonedRecovery.pair, testdouble.AccountID)); err != nil {
 		t.Fatal(err)
 	}
 
-	if response := saveSessionCode(deps, serverSessionCode(t, activePublic, "login-session")); !response.Success {
+	if response := saveSessionCode(deps, serverSessionCode(t, testdouble.EncryptionPairOf(activePublic).PublicKey, "login-session")); !response.Success {
 		t.Fatalf("save_session_code for the active key: %s", response.Error)
 	}
 	if active, _ := keychain.GetPublicKey(store); active != activePublic {
@@ -342,7 +339,7 @@ func TestSaveSessionCodeNeverPromotesAPendingKeyTheServerDidNotAccept(t *testing
 
 	stranger := newTrustKey(t)
 	snapshot := store.Snapshot()
-	response := saveSessionCode(deps, serverSessionCode(t, stranger.pair.PublicKey, "someone-else"))
+	response := saveSessionCode(deps, serverSessionCode(t, encryptionPublicOf(stranger.pair), "someone-else"))
 	if response.Success {
 		t.Fatal("a session code for a key this device does not hold was accepted")
 	}
@@ -362,7 +359,7 @@ func TestAuthRecoveryPromotionLeavesPeerPinsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepared := stage.prepare(t)
-	if response := saveSessionCode(stage.deps, serverSessionCode(t, prepared.NewPublicKey, stageNewSession)); !response.Success {
+	if response := saveSessionCode(stage.deps, serverSessionCode(t, prepared.NewEncryptionPublicKey, stageNewSession)); !response.Success {
 		t.Fatalf("save_session_code: %s", response.Error)
 	}
 	got, err := keychain.GetPeerKeyPin(stage.store, statementAccount, peer)
@@ -377,7 +374,7 @@ func TestDEKRewrapWithOldKeyToSelf(t *testing.T) {
 	stage := newRecoveryStage(t, false)
 	prepared := stage.prepare(t)
 	groupDEK := bytes.Repeat([]byte{0x5a}, 32)
-	wrappedForOld, err := crypto.EncryptData(cryptotest.Public(&stage.oldKey.priv.PublicKey), groupDEK)
+	wrappedForOld, err := crypto.EncryptData(encryptionKeyOf(t, stage.oldKey.pair.PublicKey), groupDEK)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +390,7 @@ func TestDEKRewrapWithOldKeyToSelf(t *testing.T) {
 		t.Fatal("rewrap ran before the server accepted the recovery")
 	}
 
-	if response := saveSessionCode(stage.deps, serverSessionCode(t, prepared.NewPublicKey, stageNewSession)); !response.Success {
+	if response := saveSessionCode(stage.deps, serverSessionCode(t, prepared.NewEncryptionPublicKey, stageNewSession)); !response.Success {
 		t.Fatalf("save_session_code: %s", response.Error)
 	}
 	response := HandleDEKRewrapWithOldKeyToSelf(stage.deps, request)
@@ -404,7 +401,7 @@ func TestDEKRewrapWithOldKeyToSelf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	activePrivate, _ := keychain.GetPrivateKey(stage.store)
+	activePrivate, _ := keychain.GetEncryptionPrivateKeyForUse(stage.store)
 	newPrivate, err := cryptotest.ParsePrivateKey(activePrivate)
 	if err != nil {
 		t.Fatal(err)
@@ -425,8 +422,8 @@ func TestDEKRewrapWithOldKeyToSelf(t *testing.T) {
 // promoted) cannot use the rewrap to copy grants onto themselves.
 func TestDEKRewrapWithOldKeyToSelfRefusesTheUnrotatedKey(t *testing.T) {
 	stage := newRecoveryStage(t, true)
-	handle := openTestRecoverySession(t, stage.deps, stage.oldKey.pair.PrivateKey)
-	wrapped, err := crypto.EncryptData(cryptotest.Public(&stage.oldKey.priv.PublicKey), bytes.Repeat([]byte{0x11}, 32))
+	handle := openTestRecoverySession(t, stage.deps, recoveryBundleOf(t, stage.oldKey.pair))
+	wrapped, err := crypto.EncryptData(encryptionKeyOf(t, stage.oldKey.pair.PublicKey), bytes.Repeat([]byte{0x11}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}

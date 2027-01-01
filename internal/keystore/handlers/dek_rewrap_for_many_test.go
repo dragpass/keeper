@@ -23,7 +23,6 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
-	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -76,31 +75,25 @@ func TestHandleDEKUnwrapAndRewrapForMany_RoundTrip(t *testing.T) {
 	for i := range groupDEK {
 		groupDEK[i] = byte(0xA0 + i)
 	}
-	myPub, err := cryptotest.ParsePublicKey(myPubPEM)
-	if err != nil {
-		t.Fatalf("ParsePublicKey (my): %v", err)
-	}
-	wrappedForMe, err := crypto.EncryptData(cryptotest.Public(myPub), groupDEK)
+	wrappedForMe, err := crypto.EncryptData(encryptionKeyOf(t, myPubPEM), groupDEK)
 	if err != nil {
 		t.Fatalf("EncryptData (my): %v", err)
 	}
 
 	// three recipient keypairs — each must recover the OLD Group DEK
 	recipients := make([]*crypto.KeyPair, 3)
-	pems := make([]string, 3)
 	for i := range recipients {
 		kp, err := crypto.GenerateRSAKeyPair()
 		if err != nil {
 			t.Fatalf("GenerateRSAKeyPair (recipient %d): %v", i, err)
 		}
 		recipients[i] = kp
-		pems[i] = kp.PublicKey
 	}
 
 	resp := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: base64.StdEncoding.EncodeToString(wrappedForMe),
 		OwnerAccountID:  pinOwnerA,
-		Recipients:      namedRecipients(pems...),
+		Recipients:      namedRecipients(recipients...),
 	})
 	if !resp.Success {
 		t.Fatalf("HandleDEKUnwrapAndRewrapForMany failed: %s", resp.Error)
@@ -109,20 +102,16 @@ func TestHandleDEKUnwrapAndRewrapForMany_RoundTrip(t *testing.T) {
 	var data proto.DEKUnwrapAndRewrapForManyResponseData
 	rawJSON, _ := json.Marshal(resp.Data)
 	_ = json.Unmarshal(rawJSON, &data)
-	if len(data.EncryptedForRecipientsB64) != len(pems) {
-		t.Fatalf("wraps count = %d, want %d", len(data.EncryptedForRecipientsB64), len(pems))
+	if len(data.EncryptedForRecipientsB64) != len(recipients) {
+		t.Fatalf("wraps count = %d, want %d", len(data.EncryptedForRecipientsB64), len(recipients))
 	}
 
 	for i, wrapB64 := range data.EncryptedForRecipientsB64 {
-		priv, err := cryptotest.ParsePrivateKey(recipients[i].PrivateKey)
-		if err != nil {
-			t.Fatalf("ParsePrivateKey (recipient %d): %v", i, err)
-		}
 		raw, err := base64.StdEncoding.DecodeString(wrapB64)
 		if err != nil {
 			t.Fatalf("decode wrap %d: %v", i, err)
 		}
-		decrypted, err := crypto.DecryptData(cryptotest.Private(priv), raw)
+		decrypted, err := crypto.DecryptData(encryptionPrivateOf(t, recipients[i].PublicKey), raw)
 		if err != nil {
 			t.Fatalf("DecryptData (recipient %d): %v", i, err)
 		}
@@ -149,8 +138,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_NoRawInResponse(t *testing.T) {
 		0xDE, 0xAD, 0xBE, 0xEF, 0xDE, 0xAD, 0xBE, 0xEF,
 	}
 	rawB64 := base64.StdEncoding.EncodeToString(groupDEK)
-	myPub, _ := cryptotest.ParsePublicKey(myPubPEM)
-	wrappedForMe, _ := crypto.EncryptData(cryptotest.Public(myPub), groupDEK)
+	wrappedForMe, _ := crypto.EncryptData(encryptionKeyOf(t, myPubPEM), groupDEK)
 
 	recipientKP, _ := crypto.GenerateRSAKeyPair()
 	resp := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
@@ -178,14 +166,12 @@ func archiveRecipient(pem string) []proto.DEKRewrapRecipient {
 	return []proto.DEKRewrapRecipient{{PublicKey: pem, OrgArchive: true}}
 }
 
-// namedRecipients names a distinct account for each key, so every key is a
-// peer judged by its pin (first observation here).
-func namedRecipients(pems ...string) []proto.DEKRewrapRecipient {
-	out := make([]proto.DEKRewrapRecipient, len(pems))
-	for i, pem := range pems {
-		out[i] = proto.DEKRewrapRecipient{
-			AccountID: fmt.Sprintf("%08d-0000-4000-8000-000000000000", i+1), PublicKey: pem,
-		}
+// namedRecipients names a distinct account for each signing pair, so every
+// key is a peer judged by its pin (first observation here).
+func namedRecipients(pairs ...*crypto.KeyPair) []proto.DEKRewrapRecipient {
+	out := make([]proto.DEKRewrapRecipient, len(pairs))
+	for i, pair := range pairs {
+		out[i] = vouchedRecipient(pair, fmt.Sprintf("%08d-0000-4000-8000-000000000000", i+1))
 	}
 	return out
 }

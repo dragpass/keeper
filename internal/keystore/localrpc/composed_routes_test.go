@@ -11,6 +11,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // interleaveAfter sends a Native Messaging frame right after a composed
@@ -84,8 +85,7 @@ func TestAppDeviceForgetRunsAsOneUnit(t *testing.T) {
 func TestRoomRowNameSealRunsAsOneUnit(t *testing.T) {
 	server, _ := newChatTestServer(t)
 	own := routeKeypair(t)
-	_ = keychain.SavePrivateKey(server.app.Store, own.PrivateKey)
-	_ = keychain.SavePublicKey(server.app.Store, own.PublicKey)
+	_ = testdouble.SaveActiveAccountKeys(server.app.Store, own, routeOwner)
 	session, csrf := openTestSession(t, server)
 	// A device sign-out closes every group handle, the throwaway one too.
 	wait := interleaveAfter(t, server, proto.ActionGroupDEKGenerateAndOpen, `{"action":"device_signout"}`)

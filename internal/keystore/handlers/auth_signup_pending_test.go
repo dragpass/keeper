@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // Until the server accepts the signup (save_session_code), the new DEK is
@@ -63,7 +65,11 @@ func TestStalePendingSignupDEKIsDroppedNotPromoted(t *testing.T) {
 	if err := keychain.SavePendingSignupDeviceWrappedDEK(store, "stale"); err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePrivateKey(store, "active-private-key"); err != nil {
+	active, err := crypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testdouble.SaveActiveAccountKeys(store, active, testdouble.AccountID); err != nil {
 		t.Fatal(err)
 	}
 	if accepted, _, err := keychain.AcceptSessionCode(store, openAnySessionCode); err != nil ||

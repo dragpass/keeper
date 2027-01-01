@@ -42,10 +42,7 @@ func recoveredKeeper(t *testing.T, of *keeper, device string) (*keeper, proto.Ke
 		t.Fatal(err)
 	}
 	store := testdouble.NewMemorySecretStore()
-	if err := keychain.SavePrivateKey(store, pair.PrivateKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.SavePublicKey(store, pair.PublicKey); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(store, pair, of.id); err != nil {
 		t.Fatal(err)
 	}
 	st := proto.KeyRotationStatement{

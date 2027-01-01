@@ -596,7 +596,7 @@ func TestLocalRPCAppLoginSigningUsesTypedActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePrivateKey(server.app.Store, pair.PrivateKey); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(server.app.Store, pair, testdouble.AccountID); err != nil {
 		t.Fatal(err)
 	}
 	session, csrf := openTestSession(t, server)
@@ -983,7 +983,7 @@ func TestLocalRPCReissuesTheRecoveryKeyThroughATypedRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePrivateKey(server.app.Store, pair.PrivateKey); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(server.app.Store, pair, testdouble.AccountID); err != nil {
 		t.Fatal(err)
 	}
 	session, csrf := openTestSession(t, server)

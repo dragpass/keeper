@@ -71,7 +71,7 @@ func prepareArchiveKeySplit(d Deps, req proto.ArchiveKeySplitRequest, binding ar
 	// Parse all recipient keys before touching the archive key — fail early.
 	pubs := make([]*crypto.PublicKey, len(req.RecipientPublicKeys))
 	for i, pem := range req.RecipientPublicKeys {
-		pk, err := crypto.ParsePublicKey(pem)
+		pk, err := crypto.ArchiveKey.ParsePublic(pem)
 		if err != nil {
 			return errs.CodeResponse(errs.ErrCodeValidation,
 				fmt.Sprintf("failed to parse recipient_public_keys[%d]: %v", i, err))

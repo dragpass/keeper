@@ -453,38 +453,6 @@ App 이 이 기기에서 로그인한 계정을 기록합니다 (0.0.58). Extens
 
 ### Keypair Management
 
-#### `generatekeypair` - Generate RSA Keypair
-
-헬퍼용 RSA-2048 키쌍을 새로 생성합니다. 서버 서명 검증이 필요합니다.
-
-**Request:**
-```json
-{
-  "action": "generatekeypair",
-  "payload": {
-    "challenge_token": "server_provided_challenge_token",
-    "signature": "base64_server_signature"
-  }
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": {
-    "publickey": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
-  }
-}
-```
-
-**Notes:**
-- 서버 공개키로 서명을 검증합니다
-- 새 키쌍을 생성하기 전에 기존 세션 코드와 키쌍을 삭제합니다
-- 개인키와 공개키를 모두 OS 키스토어에 저장합니다
-
----
-
 #### `getpublickey` - Get Helper Public Key
 
 헬퍼의 공개키를 가져옵니다.
@@ -580,42 +548,9 @@ OS 키스토어에 저장된 서버 공개키를 가져옵니다.
 
 ### Signup Flow
 
-#### `signalias` - Sign User Alias
+#### `auth_signup_prepare`
 
-키쌍을 생성하고 사용자 별칭(alias)에 서명합니다. 회원가입 시 사용됩니다. 회원가입이 실패했을 때 고아 키가 남지 않도록 **대기 저장소(pending storage)**를 사용합니다.
-
-**Request:**
-```json
-{
-  "action": "signalias",
-  "payload": {
-    "alias": "user_alias"
-  }
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": {
-    "signature": "base64_signature",
-    "publickey": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
-  }
-}
-```
-
-**Process:**
-1. 기기가 이미 등록되어 있는지 확인합니다 (키쌍 + 세션 코드 존재 여부)
-2. 새 RSA-2048 키쌍을 생성합니다
-3. 키쌍을 **대기 저장소**에 저장합니다 (아직 영구 저장 아님)
-4. 대기 중인 개인키로 별칭에 서명합니다 (RSA PKCS#1 v1.5 with SHA-256)
-5. 서명과 대기 중인 공개키를 반환합니다
-
-**Notes:**
-- 키쌍은 대기 저장소에 저장되며, `savesessioncode`에 의해 영구 저장소로 승격됩니다
-- 회원가입이 실패하면 (예: 409 Conflict) 재시도 시 대기 중인 키쌍을 안전하게 덮어쓸 수 있습니다
-- 이를 통해 회원가입 실패 시 OS 키스토어에 고아 키쌍이 남는 것을 방지합니다
+계정의 서명 키와 암호화 키를 Keeper 안에서 만들고, 서버가 가입을 받아들일 때까지 대기 저장소에 둡니다. 두 키는 `savesessioncode`가 함께 활성화합니다. App 전용입니다. 필드는 [docs/protocol.md](docs/protocol.md)의 "Identity / signup / login"과 "An account's two keys"를 참고하세요.
 
 ---
 
@@ -707,8 +642,12 @@ Items:
 - server_public_key_active_version (DragPassServerPublicKeyActiveVersion) - Legacy, neither read nor written
 - keeper_private_key (DragPassKeeperPrivateKey)
 - keeper_public_key (DragPassKeeperPublicKey)
+- keeper_encryption_private_key (DragPassKeeperEncryptionPrivateKey)
+- keeper_encryption_public_key (DragPassKeeperEncryptionPublicKey)
 - pending_keeper_private_key (PendingDragPassKeeperPrivateKey) - Temporary during signup
 - pending_keeper_public_key (PendingDragPassKeeperPublicKey) - Temporary during signup
+- pending_keeper_encryption_private_key (PendingDragPassKeeperEncryptionPrivateKey)
+- pending_keeper_encryption_public_key (PendingDragPassKeeperEncryptionPublicKey)
 - device_key (DeviceKey)
 - session_code (SessionCode)
 ```
@@ -723,8 +662,12 @@ Items:
 - server_public_key_active_version (DragPassServerPublicKeyActiveVersion) - Legacy, neither read nor written
 - keeper_private_key (DragPassKeeperPrivateKey)
 - keeper_public_key (DragPassKeeperPublicKey)
+- keeper_encryption_private_key (DragPassKeeperEncryptionPrivateKey)
+- keeper_encryption_public_key (DragPassKeeperEncryptionPublicKey)
 - pending_keeper_private_key (PendingDragPassKeeperPrivateKey) - Temporary during signup
 - pending_keeper_public_key (PendingDragPassKeeperPublicKey) - Temporary during signup
+- pending_keeper_encryption_private_key (PendingDragPassKeeperEncryptionPrivateKey)
+- pending_keeper_encryption_public_key (PendingDragPassKeeperEncryptionPublicKey)
 - device_key (DeviceKey)
 - session_code (SessionCode)
 ```
@@ -738,8 +681,12 @@ Credentials:
 - server_public_key_active_version (DragPassServerPublicKeyActiveVersion) - Legacy, neither read nor written
 - keeper_private_key (DragPassKeeperPrivateKey)
 - keeper_public_key (DragPassKeeperPublicKey)
+- keeper_encryption_private_key (DragPassKeeperEncryptionPrivateKey)
+- keeper_encryption_public_key (DragPassKeeperEncryptionPublicKey)
 - pending_keeper_private_key (PendingDragPassKeeperPrivateKey) - Temporary during signup
 - pending_keeper_public_key (PendingDragPassKeeperPublicKey) - Temporary during signup
+- pending_keeper_encryption_private_key (PendingDragPassKeeperEncryptionPrivateKey)
+- pending_keeper_encryption_public_key (PendingDragPassKeeperEncryptionPublicKey)
 - device_key (DeviceKey)
 - session_code (SessionCode)
 ```

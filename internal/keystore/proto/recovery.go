@@ -41,11 +41,14 @@ type RecoverySignResponseData struct {
 }
 
 // GenerateKeypairWithRecoveryWrapResponseData is the recovery keypair step's
-// output: a new RSA keypair whose private key is wrapped with the RK24 wrap
-// key, plus the rotation statement whose OLD half the recovery handle signed.
+// output: new account keys whose private halves are wrapped with the RK24 wrap
+// key as one recovery bundle, plus the rotation statement whose OLD half the
+// recovery handle signed.
 type GenerateKeypairWithRecoveryWrapResponseData struct {
-	PublicKey     string `json:"publickey"`
-	WrappedKeeper string `json:"wrapped_keeper"` // private key AES-GCM-wrapped with wrap_key (Base64: iv || ciphertext)
+	PublicKey              string `json:"publickey"`
+	EncryptionPublicKey    string `json:"encryption_public_key"`
+	EncryptionKeySignature string `json:"encryption_key_signature"`
+	WrappedKeeper          string `json:"wrapped_keeper"` // recovery bundle AES-GCM-wrapped with wrap_key (Base64: iv || ciphertext)
 	// RotationStatement has the same shape the voluntary rotation produces,
 	// with reason fixed to `recovery`. The Extension sends it on to the
 	// server's recovery complete, which refuses the recovery without it.
@@ -53,13 +56,14 @@ type GenerateKeypairWithRecoveryWrapResponseData struct {
 }
 
 // ────────────────────────────────────────────────────────────────────────
-// Recovery old PEM opaque handle
+// Recovery bundle opaque handle
 //
-// Closes the surface where the old Keeper RSA private-key PEM would
-// otherwise live as a string in the Extension JS heap during Recovery.
+// Closes the surface where the old account private keys would otherwise
+// live as strings in the Extension JS heap during Recovery.
 // The Keeper takes wrappedKeeper + wrap_key, unwraps internally → keeps in
 // memguard → issues a handle. Subsequent recoverysign /
-// dek_rewrap_with_old_key_to_self operate on PEM bytes via the handle.
+// dek_rewrap_with_old_key_to_self use the bundle's signing and encryption
+// key via the handle.
 // ────────────────────────────────────────────────────────────────────────
 
 // RecoverySessionOpenRequest — the Extension sends both the wrap_key it

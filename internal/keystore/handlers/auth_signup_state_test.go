@@ -8,6 +8,7 @@ import (
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 const signupRecoveryKey = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"
@@ -26,8 +27,7 @@ func seedRegisteredDevice(t *testing.T, store keychain.SecretStore) {
 		t.Fatal(err)
 	}
 	for _, save := range []error{
-		keychain.SavePrivateKey(store, pair.PrivateKey),
-		keychain.SavePublicKey(store, pair.PublicKey),
+		testdouble.SaveActiveAccountKeys(store, pair, testdouble.AccountID),
 		keychain.SaveSessionCode(store, "existing-session-code"),
 		keychain.SavePersonalDeviceWrappedDEK(store, "existing-device-wrapped-dek"),
 	} {

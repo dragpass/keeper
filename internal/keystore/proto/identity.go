@@ -1,39 +1,7 @@
-// identity_models.go — RSA keypair / public key / alias signing payloads.
-// GenerateKeypair / SignAlias / SignAliasWithTimestamp / SignChallengeToken
-// request·response + GetPublicKey / GetServerPublicKey response.
+// identity_models.go — public key / alias signing payloads.
+// SignAliasWithTimestamp / SignChallengeToken request·response + GetPublicKey / GetServerPublicKey response.
 
 package proto
-
-type GenerateKeypairRequest struct {
-	ChallengeToken   string `json:"challenge_token"`
-	Signature        string `json:"signature"`
-	ServerKeyVersion uint   `json:"server_key_version,omitempty"` // falls back to active when 0
-}
-
-func (r GenerateKeypairRequest) Validate() error {
-	if err := requireString(r.ChallengeToken, "challenge_token"); err != nil {
-		return err
-	}
-	return requireString(r.Signature, "signature")
-}
-
-// SignAliasRequest
-//
-// If WrapKeyB64 is non-empty, the Keeper internally wraps the newly
-// generated pending private key with wrap_key (AES-GCM 32B raw) and
-// returns the wrapped result in the response's WrappedKeeper. Used in
-// the signup flow to set up the Recovery Key.
-//
-// If WrapKeyB64 is empty, the original behavior (return signature +
-// publickey only) is kept.
-type SignAliasRequest struct {
-	Alias      string `json:"alias"`
-	WrapKeyB64 string `json:"wrap_key_b64,omitempty"`
-}
-
-func (r SignAliasRequest) Validate() error {
-	return requireString(r.Alias, "alias")
-}
 
 type SignAliasWithTimestampRequest struct {
 	Alias string `json:"alias"`
@@ -56,22 +24,12 @@ func (r SignChallengeTokenRequest) Validate() error {
 	return requireString(r.Signature, "signature")
 }
 
-type GenerateKeypairResponseData struct {
-	PublicKey string `json:"publickey"`
-}
-
 type GetPublicKeyResponseData struct {
 	PublicKey string `json:"publickey"`
 }
 
 type GetServerPublicKeyResponseData struct {
 	PublicKey string `json:"publickey"`
-}
-
-type SignAliasResponseData struct {
-	Signature     string `json:"signature"`
-	PublicKey     string `json:"publickey"`
-	WrappedKeeper string `json:"wrapped_keeper,omitempty"` // pending private key wrapped with wrap_key (set when WrapKeyB64 is provided in signup)
 }
 
 type SignAliasWithTimestampResponseData struct {

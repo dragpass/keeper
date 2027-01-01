@@ -46,7 +46,7 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(keychain.SavePrivateKey(store, pair.PrivateKey), keychain.SavePublicKey(store, pair.PublicKey)); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(store, pair, operatorTestAccount); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := keychain.SetAccountBinding(store, operatorTestAccount, "alice", true); err != nil {

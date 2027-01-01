@@ -6,8 +6,8 @@ import (
 	"github.com/dragpass/keeper/config"
 )
 
-// A recovery's new account keypair waits in its own pending slots until the
-// server accepts it. Until then the active keypair, the session code and every
+// A recovery's new account keys wait in their own pending slots until the
+// server accepts them. Until then the active keys, the session code and every
 // other slot stay as they were, so a recovery the server refuses, or one that
 // never reaches the server, changes nothing a login depends on.
 
@@ -17,13 +17,11 @@ import (
 var ErrSessionCodeUnopened = errors.New("session code does not open with any local key")
 
 // StagePendingRecoveryKeypair replaces the recovery pending slots. A retried
-// prepare overwrites only these.
-func StagePendingRecoveryKeypair(store SecretStore, privateKey, publicKey string) error {
+// prepare overwrites only these. It refuses with ErrAccountKeyStaged while the
+// promotion of the keys already there is unfinished.
+func StagePendingRecoveryKeypair(store SecretStore, keys AccountKeys) error {
 	return withPersonalKeyBundleLock(store, func() error {
-		if err := store.Set(config.Service, config.PendingRecoveryKeeperPrivateKey, privateKey); err != nil {
-			return err
-		}
-		return store.Set(config.Service, config.PendingRecoveryKeeperPublicKey, publicKey)
+		return pendingRecoveryAccountKeys.stageLocked(store, keys, ErrAccountKeyStaged)
 	})
 }
 
@@ -44,27 +42,21 @@ func DeletePendingRecoveryPublicKey(store SecretStore) error {
 }
 
 // HasPendingRecoveryKeypair reports a staged recovery the server has not yet
-// been seen to accept.
+// been seen to accept. Half a staged slot is none: its prepare never answered,
+// or its keys are already active.
 func HasPendingRecoveryKeypair(store SecretStore) (bool, error) {
 	var present bool
 	err := withPersonalKeyBundleLock(store, func() error {
-		_, privErr := GetPendingRecoveryPrivateKey(store)
-		_, pubErr := GetPendingRecoveryPublicKey(store)
-		if privErr != nil && !errors.Is(privErr, ErrSecretNotFound) {
-			return privErr
-		}
-		if pubErr != nil && !errors.Is(pubErr, ErrSecretNotFound) {
-			return pubErr
-		}
-		present = privErr == nil || pubErr == nil
-		return nil
+		var err error
+		_, present, err = pendingRecoveryAccountKeys.read(store)
+		return err
 	})
 	return present, err
 }
 
-// DiscardPendingRecoveryKeypair drops the staged keypair only when it is the
-// one whose public key the caller names, so an abort cannot remove a later
-// recovery's key. Idempotent.
+// DiscardPendingRecoveryKeypair drops the staged keys only when they are the
+// ones whose signing public key the caller names, so an abort cannot remove a
+// later recovery's keys. Idempotent.
 func DiscardPendingRecoveryKeypair(store SecretStore, publicKey string) (bool, error) {
 	var discarded bool
 	err := withPersonalKeyBundleLock(store, func() error {
@@ -78,17 +70,7 @@ func DiscardPendingRecoveryKeypair(store SecretStore, publicKey string) (bool, e
 		if staged != publicKey {
 			return nil
 		}
-		pendingEventID, err := PendingKeyTransparencyEventID([]byte(publicKey))
-		if err != nil {
-			return err
-		}
-		if err := DeletePendingKeyTransparencyEvent(store, pendingEventID); err != nil {
-			return err
-		}
-		if err := DeletePendingRecoveryPrivateKey(store); err != nil && !errors.Is(err, ErrSecretNotFound) {
-			return err
-		}
-		if err := DeletePendingRecoveryPublicKey(store); err != nil && !errors.Is(err, ErrSecretNotFound) {
+		if err := removeStagedAccountKeysLocked(store, pendingRecoveryAccountKeys, publicKey, ErrAccountKeyStaged); err != nil {
 			return err
 		}
 		discarded = true
@@ -97,8 +79,8 @@ func DiscardPendingRecoveryKeypair(store SecretStore, publicKey string) (bool, e
 	return discarded, err
 }
 
-// SessionCodeOpener decrypts the server's session code with one private key
-// PEM, or reports that the key does not open it.
+// SessionCodeOpener decrypts the server's session code with one encryption
+// private key PEM, or reports that the key does not open it.
 type SessionCodeOpener func(privateKeyPEM string) (sessionCode string, opened bool)
 
 // SessionCodeAcceptance says which local key the server's session code was
@@ -112,9 +94,10 @@ const (
 )
 
 // AcceptSessionCode stores the server's session code and promotes the pending
-// keypair the server accepted. The server encrypts the session code to the
-// public key it now holds for the account, so a pending keypair becomes active
-// only when the session code opens with it; a stale pending keypair left by an
+// keys the server accepted. The server encrypts the session code to the
+// encryption key it now holds for the account, so a pending slot becomes
+// active, signing and encryption key together, only when the session code
+// opens with its encryption key; a stale pending keypair left by an
 // abandoned signup or recovery is never promoted by an unrelated save. The
 // whole decision runs under the keychain process lock and a repeated save
 // finds the promoted key active and changes nothing else.
@@ -124,28 +107,21 @@ func AcceptSessionCode(store SecretStore, open SessionCodeOpener) (SessionCodeAc
 	err := withPersonalKeyBundleLock(store, func() error {
 		candidates := 0
 
-		if privateKey, publicKey, ok := readPair(store,
-			config.PendingRecoveryKeeperPrivateKey, config.PendingRecoveryKeeperPublicKey); ok {
+		recovery, ok, err := pendingRecoveryAccountKeys.read(store)
+		if err != nil {
+			return err
+		}
+		if ok {
 			candidates++
-			if code, opened := open(privateKey); opened {
-				pendingEventID, err := PendingKeyTransparencyEventID([]byte(publicKey))
-				if err != nil {
-					return err
-				}
-				if err := PromoteKeyTransparencyEvent(store, pendingEventID); err != nil {
-					return err
-				}
-				if err := activateKeypair(store, privateKey, publicKey, code); err != nil {
+			if code, opened := open(recovery.EncryptionPrivateKey); opened {
+				if err := activateStagedKeysLocked(store, recovery, code); err != nil {
 					return err
 				}
 				// A signup DEK still pending belongs to an abandoned signup.
 				if err := promotePendingSignupDEKLocked(store, false); err != nil {
 					return err
 				}
-				if err := DeletePendingRecoveryPrivateKey(store); err != nil && !errors.Is(err, ErrSecretNotFound) {
-					return err
-				}
-				if err := DeletePendingRecoveryPublicKey(store); err != nil && !errors.Is(err, ErrSecretNotFound) {
+				if err := pendingRecoveryAccountKeys.remove(store); err != nil {
 					return err
 				}
 				accepted, sessionCode = SessionCodeAcceptedRecovery, code
@@ -153,27 +129,30 @@ func AcceptSessionCode(store SecretStore, open SessionCodeOpener) (SessionCodeAc
 			}
 		}
 
-		if privateKey, publicKey, ok := readPair(store,
-			config.PendingDragPassKeeperPrivateKey, config.PendingDragPassKeeperPublicKey); ok {
+		pending, ok, err := pendingAccountKeys.read(store)
+		if err != nil {
+			return err
+		}
+		if ok {
 			candidates++
-			if code, opened := open(privateKey); opened {
-				if err := activateKeypair(store, privateKey, publicKey, code); err != nil {
+			if code, opened := open(pending.EncryptionPrivateKey); opened {
+				if err := activateStagedKeysLocked(store, pending, code); err != nil {
 					return err
 				}
 				if err := promotePendingSignupDEKLocked(store, true); err != nil {
 					return err
 				}
-				_ = DeletePendingPrivateKey(store)
-				_ = DeletePendingPublicKey(store)
+				_ = pendingAccountKeys.remove(store)
 				_ = DeletePendingSignupPrepareInput(store)
 				accepted, sessionCode = SessionCodeAcceptedSignup, code
 				return nil
 			}
 		}
 
-		if privateKey, err := GetPrivateKey(store); err == nil && privateKey != "" {
+		active, err := GetEncryptionPrivateKeyForUse(store)
+		if err == nil {
 			candidates++
-			if code, opened := open(privateKey); opened {
+			if code, opened := open(active); opened {
 				if err := promotePendingSignupDEKLocked(store, false); err != nil {
 					return err
 				}
@@ -183,7 +162,7 @@ func AcceptSessionCode(store SecretStore, open SessionCodeOpener) (SessionCodeAc
 				accepted, sessionCode = SessionCodeAcceptedActive, code
 				return nil
 			}
-		} else if err != nil && !errors.Is(err, ErrSecretNotFound) {
+		} else if !errors.Is(err, ErrSecretNotFound) {
 			return err
 		}
 
@@ -195,52 +174,51 @@ func AcceptSessionCode(store SecretStore, open SessionCodeOpener) (SessionCodeAc
 	return accepted, sessionCode, err
 }
 
-func readPair(store SecretStore, privateSlot, publicSlot string) (string, string, bool) {
-	privateKey, privErr := store.Get(config.Service, privateSlot)
-	publicKey, pubErr := store.Get(config.Service, publicSlot)
-	if privErr != nil || pubErr != nil || privateKey == "" || publicKey == "" {
-		return "", "", false
-	}
-	return privateKey, publicKey, true
-}
-
-// activateKeypair writes the session code last: a crash before it leaves the
-// pending slot in place, and the retried save opens it again and finishes.
-func activateKeypair(store SecretStore, privateKey, publicKey, sessionCode string) error {
-	if err := SavePrivateKey(store, privateKey); err != nil {
+// activateStagedKeysLocked writes the session code last: a crash before it
+// leaves the pending slot in place, and the retried save opens it again and
+// finishes. A rotation or a recovery staged a Key Transparency event under
+// its signing key; it becomes known with the key, whichever way the key is
+// promoted. A signup staged none.
+func activateStagedKeysLocked(store SecretStore, keys AccountKeys, sessionCode string) error {
+	pendingEventID, err := PendingKeyTransparencyEventID([]byte(keys.SigningPublicKey))
+	if err != nil {
 		return err
 	}
-	crashAt(CrashSessionCodeAfterPrivateKey)
-	if err := SavePublicKey(store, publicKey); err != nil {
+	if err := PromoteKeyTransparencyEvent(store, pendingEventID); err != nil {
+		return err
+	}
+	if err := promoteAccountKeys(store, keys); err != nil {
 		return err
 	}
 	return SaveSessionCode(store, sessionCode)
 }
 
-// StagedAccountKeypair is an account keypair a recovery or a signup staged
-// and save_session_code has not promoted.
+// StagedAccountKeypair is the account keys a recovery, a signup or a rotation
+// staged and save_session_code has not promoted.
 type StagedAccountKeypair struct {
-	Stage      SessionCodeAcceptance
-	PrivateKey string
-	PublicKey  string
+	Stage SessionCodeAcceptance
+	AccountKeys
 }
 
-// StagedAccountKeypairs reads the staged keypairs, the recovery one first:
-// on one device a recovery is always the later of the two, since signup
-// refuses a registered device. It only reads.
+// StagedAccountKeypairs reads the staged keys, the recovery's first: on one
+// device a recovery is always the later of the two, since signup refuses a
+// registered device. It only reads.
 func StagedAccountKeypairs(store SecretStore) ([]StagedAccountKeypair, error) {
 	var staged []StagedAccountKeypair
 	err := withPersonalKeyBundleLock(store, func() error {
-		slots := []struct {
-			stage                   SessionCodeAcceptance
-			privateSlot, publicSlot string
+		for _, slot := range []struct {
+			stage SessionCodeAcceptance
+			keys  accountKeySlot
 		}{
-			{SessionCodeAcceptedRecovery, config.PendingRecoveryKeeperPrivateKey, config.PendingRecoveryKeeperPublicKey},
-			{SessionCodeAcceptedSignup, config.PendingDragPassKeeperPrivateKey, config.PendingDragPassKeeperPublicKey},
-		}
-		for _, slot := range slots {
-			if privateKey, publicKey, ok := readPair(store, slot.privateSlot, slot.publicSlot); ok {
-				staged = append(staged, StagedAccountKeypair{Stage: slot.stage, PrivateKey: privateKey, PublicKey: publicKey})
+			{SessionCodeAcceptedRecovery, pendingRecoveryAccountKeys},
+			{SessionCodeAcceptedSignup, pendingAccountKeys},
+		} {
+			keys, ok, err := slot.keys.read(store)
+			if err != nil {
+				return err
+			}
+			if ok {
+				staged = append(staged, StagedAccountKeypair{Stage: slot.stage, AccountKeys: keys})
 			}
 		}
 		return nil

@@ -23,6 +23,12 @@ type AuthSignupPrepareResponseData struct {
 	RecoveryKeyVersion    uint   `json:"recovery_key_version"`
 	Signature             string `json:"signature"`
 	PublicKey             string `json:"publickey"`
+	// EncryptionPublicKey is the account's wrap target (PEM).
+	// EncryptionKeySignature is the signing key's statement for it
+	// (AccountEncryptionKeyCanonical).
+	EncryptionPublicKey    string `json:"encryption_public_key"`
+	EncryptionKeySignature string `json:"encryption_key_signature"`
+	EncryptionKeyAlg       string `json:"encryption_key_alg"`
 }
 
 // AuthSignupAbortRequest names the staged signup public key (PEM, as the
@@ -125,13 +131,18 @@ func (r AuthRecoveryPrepareRequest) Validate() error {
 }
 
 type AuthRecoveryPrepareResponseData struct {
-	OldChallengeSignature string `json:"old_challenge_signature"`
-	RecoveryHandle        string `json:"recovery_handle"`
-	RecoveryExpiresAt     int64  `json:"recovery_expires_at_ms"`
-	NewPublicKey          string `json:"new_publickey"`
-	NewRecoveryAuthSeed   string `json:"new_recovery_auth_seed"`
-	NewWrappedKeeper      string `json:"new_recovery_wrapped_keeper"`
-	NewRecoveryKeyVersion uint   `json:"new_recovery_key_version"`
+	OldChallengeSignature  string `json:"old_challenge_signature"`
+	RecoveryHandle         string `json:"recovery_handle"`
+	RecoveryExpiresAt      int64  `json:"recovery_expires_at_ms"`
+	NewPublicKey           string `json:"new_publickey"`
+	NewEncryptionPublicKey string `json:"new_encryption_public_key"`
+	// NewEncryptionKeySignature is the new signing key's statement for the
+	// new encryption key.
+	NewEncryptionKeySignature string `json:"new_encryption_key_signature"`
+	NewEncryptionKeyAlg       string `json:"new_encryption_key_alg"`
+	NewRecoveryAuthSeed       string `json:"new_recovery_auth_seed"`
+	NewWrappedKeeper          string `json:"new_recovery_wrapped_keeper"`
+	NewRecoveryKeyVersion     uint   `json:"new_recovery_key_version"`
 	// RotationStatement is passed straight through from the keypair step, so
 	// the app-first recovery can post it to the server's complete call.
 	RotationStatement KeyRotationStatement `json:"rotation_statement"`

@@ -48,7 +48,6 @@ func TestRolesAcceptOnlyTheirKeySizes(t *testing.T) {
 		role PEMRole
 		want map[int]bool
 	}{
-		{"account", AccountKey, map[int]bool{1024: false, 2048: true, 3072: false}},
 		{"archive session", ArchiveSessionKey, map[int]bool{1024: false, 2048: true, 3072: false}},
 		{"archive", ArchiveKey, map[int]bool{1024: false, 2048: true, 3072: true}},
 		{"server", ServerKey, map[int]bool{1024: false, 2048: true, 3072: true}},
@@ -83,18 +82,18 @@ func TestParsePublicKeyRefusesAKeyBelowEveryRolesSize(t *testing.T) {
 func TestRolesRefuseAKeyOfAnotherAlgorithm(t *testing.T) {
 	// An Ed25519 key in PKIX form.
 	const ed25519PEM = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=\n-----END PUBLIC KEY-----\n"
-	if _, err := AccountKey.ParsePublic(ed25519PEM); !errors.Is(err, ErrKeyAlgorithm) {
+	if _, err := ArchiveKey.ParsePublic(ed25519PEM); !errors.Is(err, ErrKeyAlgorithm) {
 		t.Errorf("got %v, want ErrKeyAlgorithm", err)
 	}
 }
 
 func TestPublicKeyEqualIsAboutTheKeyNotItsText(t *testing.T) {
 	text := publicPEMOfSize(t, 2048)
-	a, err := AccountKey.ParsePublic(text)
+	a, err := ArchiveKey.ParsePublic(text)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := AccountKey.ParsePublic(text + "\n")
+	b, err := ArchiveKey.ParsePublic(text + "\n")
 	if err != nil {
 		t.Fatal(err)
 	}

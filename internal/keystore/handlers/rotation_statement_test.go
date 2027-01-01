@@ -122,7 +122,7 @@ func TestRotationStatement_RecoveryOutputRotatesAPin(t *testing.T) {
 	// The key the recovery restores. It is deliberately NOT the Keychain's
 	// active key, so a statement built from the active slot would fail here.
 	restored := newTrustKey(t)
-	handle := openTestRecoverySession(t, deps, restored.pair.PrivateKey)
+	handle := openTestRecoverySession(t, deps, recoveryBundleOf(t, restored.pair))
 
 	now := time.Now().Unix()
 	wrapKey := memguard.NewBufferFromBytes(bytes.Repeat([]byte{0x07}, 32))
@@ -229,7 +229,7 @@ func TestRotatedAtBound_AuthRecoveryPrepare(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
-	wrappedOldKey, err := crypto.AESGCMEncryptBase64(rand.Reader, oldWrapKey, []byte(oldKeypair.PrivateKey))
+	wrappedOldKey, err := crypto.AESGCMEncryptBase64(rand.Reader, oldWrapKey, []byte(recoveryBundleOf(t, oldKeypair)))
 	secure.Zeroize(oldWrapKey)
 	if err != nil {
 		t.Fatalf("AESGCMEncryptBase64: %v", err)

@@ -33,7 +33,7 @@ import (
 // A rotate without a local leaf is not a wider door than a rotate with one.
 // What makes any declaration speak for the account is the account key's
 // signature over it, and signing requires the account private key in this
-// device's keyring (the same getPrivateKeySecure every declaration goes
+// device's keyring (the same getSigningPrivateKeySecure every declaration goes
 // through). A device holding that key could already enroll a leaf of its own,
 // so letting it rotate lets it do nothing it could not; and nothing about the
 // old device's leaf is needed or touched here. Whether the new declaration
@@ -121,9 +121,9 @@ func declareLocked(d Deps, req proto.MLSLeafDeclareRequest) (proto.BaseResponse,
 		return errs.CodeResponse(errs.ErrCodeValidation, "an mls leaf key is already active; rotate to replace it"), false
 	}
 
-	accountPriv, err := getPrivateKeySecure(d.Store)
+	accountPriv, err := getSigningPrivateKeySecure(d.Store)
 	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeNotFound, "account keypair not found (signup required first)"), false
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeNotFound, "account keypair not found (signup required first)")), false
 	}
 	defer accountPriv.Destroy()
 	accountPublicKeyPEM, err := keychain.GetPublicKey(d.Store)
@@ -556,7 +556,7 @@ func requirePurposeChallenge(
 // The fingerprint is recomputed from the declared key rather than trusted, for
 // the same reason verifyRotationStatement recomputes its own: otherwise a
 // declaration could vouch for one key while carrying another.
-func VerifyLeafDeclaration(decl proto.MLSLeafDeclaration, accountPublicKey *crypto.PublicKey) error {
+func VerifyLeafDeclaration(decl proto.MLSLeafDeclaration, accountPublicKey *crypto.SigningPublicKey) error {
 	if accountPublicKey == nil {
 		return errors.New("mls leaf declaration has no account key to verify against")
 	}

@@ -142,7 +142,9 @@ const (
 
 	// ErrCodeAccountKeyRotationPending: the operation needs the account key,
 	// but a rotation left a pending key the server may already hold. The App
-	// finishes or drops the rotation first; nothing was written.
+	// finishes or drops the rotation first; nothing was written. Also the
+	// answer to any use of the active keys, and to an abort, while a
+	// promotion stopped between two writes: only finishing it helps then.
 	ErrCodeAccountKeyRotationPending ErrorCode = "account_key_rotation_pending"
 
 	// ErrCodePeerKeyChanged: a wrap named a peer account whose public key no
@@ -153,6 +155,11 @@ const (
 	// remaining members, and surfaces the two fingerprints for a human to
 	// compare. There is no retry and no bypass: the user either confirms the
 	// new key through peer_key_pin_verify or forgets the peer.
+	//
+	// Also a wrap whose encryption key the peer's signing key does not vouch
+	// for (encryption_key_signature missing or failing): a key nobody
+	// accepted stands where the peer's should. It carries no data, because
+	// there are no two signing keys to compare.
 	ErrCodePeerKeyChanged ErrorCode = "peer_key_changed"
 
 	// ErrCodePeerKeyUnverified: strict mode is on and the peer's pin is
@@ -208,6 +215,8 @@ const (
 //     sessions.ErrGroupSessionNotFound    → ErrCodeNotFound
 //   - sessions.ErrRecoverySessionExpired /
 //     sessions.ErrGroupSessionExpired     → ErrCodeExpiredSession
+//   - keychain.ErrAccountKeyRotationPending → ErrCodeAccountKeyRotationPending
+//   - keychain.ErrAccountKeyStaged        → ErrCodeAccountKeyStaged
 //   - all others                           → ErrCodeInternal
 //
 // crypto_failure / storage_failure / unsupported are assigned by the caller
@@ -233,6 +242,10 @@ func CodeForError(err error) ErrorCode {
 		// never an absent item. Deliberately not ErrCodeKeyringLocked: that
 		// code says the action did not run, and this call failed inside it.
 		return ErrCodeStorageFailure
+	case errors.Is(err, keychain.ErrAccountKeyRotationPending):
+		return ErrCodeAccountKeyRotationPending
+	case errors.Is(err, keychain.ErrAccountKeyStaged):
+		return ErrCodeAccountKeyStaged
 	case errors.Is(err, sessions.ErrRecoverySessionExpired),
 		errors.Is(err, sessions.ErrRecoveryKeySessionExpired),
 		errors.Is(err, sessions.ErrGroupSessionExpired):

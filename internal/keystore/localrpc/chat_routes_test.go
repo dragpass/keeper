@@ -533,8 +533,7 @@ func TestRoomRowNameSealUsesAThrowawayKeyAndTheFixedAAD(t *testing.T) {
 	server, _ := newChatTestServer(t)
 	store := server.app.Store.(*testdouble.MemorySecretStore)
 	own := routeKeypair(t)
-	_ = keychain.SavePrivateKey(store, own.PrivateKey)
-	_ = keychain.SavePublicKey(store, own.PublicKey)
+	_ = testdouble.SaveActiveAccountKeys(store, own, routeOwner)
 	session, csrf := openTestSession(t, server)
 	seen := observeActions(server)
 
@@ -560,7 +559,7 @@ func TestRoomRowNameSealUsesAThrowawayKeyAndTheFixedAAD(t *testing.T) {
 			raw, _ := json.Marshal(a.response.Data)
 			var generated proto.GroupDEKGenerateAndOpenResponseData
 			_ = json.Unmarshal(raw, &generated)
-			dek = openWith(t, own.PrivateKey, generated.EncryptedForMeB64)
+			dek = openWith(t, encryptionOf(own.PublicKey).PrivateKey, generated.EncryptedForMeB64)
 		}
 	}
 	if strings.Join(actions, ",") != proto.ActionGetPublicKey+",group_dek_generate_and_open,group_encrypt_with_aad,group_session_close" {
@@ -644,6 +643,13 @@ func TestPeerKeyRoutesPassTheirTypedRequests(t *testing.T) {
 	})
 	if code != http.StatusOK || result.Success || result.ErrorCode != "key_transparency_trust_invalid" {
 		t.Fatalf("required transparency without trust: HTTP %d, code %s", code, result.ErrorCode)
+	}
+	code, result, _ = callRoute(t, server, session, csrf, "/v1/peer-key/chain-evaluate", map[string]any{
+		"owner_account_id": routeOwner, "account_id": routePeer, "public_key": peer.PublicKey,
+		"encryption_public_key": encryptionOf(peer.PublicKey).PublicKey, "encryption_key_signature": "c2ln",
+	})
+	if code != http.StatusOK || result.Success || result.ErrorCode != "peer_key_changed" {
+		t.Fatalf("an encryption key without a valid statement: HTTP %d, code %s", code, result.ErrorCode)
 	}
 	// Forgetting a pin re-TOFUs a changed key; the key-trust UI dropped it
 	// (MLS hardening policy Q9 (a)) and the App origin cannot reach it.

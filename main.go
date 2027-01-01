@@ -29,28 +29,26 @@ import (
 // - Server public key (saved on init)
 // - device key
 // - session code
-// - Keeper private key
-// - Keeper public key
+// - account signing private / public key
+// - account encryption private / public key
 
 // API Actions:
 // (ping) health check
 // (deletedevicekey) delete device key request
 // (device_key_status) report whether a device key is stored
 // (device_key_ensure) generate and store a device key inside Keeper when absent
-// (generatekeypair) generate keypair request [Internal: delete session code, delete existing keypair, save new keypair]
-// (getpublickey) fetch Keeper public key request
+// (getpublickey) fetch the account signing public key request
 
 // Signup:
-// (signalias) pass Alias -> generate Signature over Alias with Helper private key -> return Signature, Helper public key
-// (savesessioncode) encrypted session code, Signature -> verify Signature with server public key, decrypt with Helper private key, save session code -> return session code
+// (auth_signup_prepare) generate the account signing and encryption keys -> return the public keys, their signatures and the wrapped recovery bundle
+// (savesessioncode) encrypted session code, Signature -> verify Signature with server public key, decrypt with the account encryption key, save session code -> return session code
 
 // Login:
-// (signaliaswithtimestamp) pass Alias -> generate Signature over Alias + Timestamp with Helper private key (signing) -> return Signature, Timestamp
-// (signchallengetoken) pass Signature, ChallengeToken -> verify Signature with server public key, sign challenge token with Helper private key -> return Signature
+// (signaliaswithtimestamp) pass Alias -> generate Signature over Alias + Timestamp with the account signing key -> return Signature, Timestamp
+// (signchallengetoken) pass Signature, ChallengeToken -> verify Signature with server public key, sign challenge token with the account signing key -> return Signature
 
 // Login on a different device:
-// (generatekeypair) pass Signature, ChallengeToken -> verify Signature with server public key, generate keypair -> return Public Key
-// (getpublickey) fetch Keeper public key
+// (getpublickey) fetch the account signing public key
 // (savesessioncode) save encrypted session code
 
 // Logging policy:

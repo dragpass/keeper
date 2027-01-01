@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"encoding/base64"
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 func TestPendingKeyRewrapRefusesCallerChosenTarget(t *testing.T) {
@@ -14,10 +16,7 @@ func TestPendingKeyRewrapRefusesCallerChosenTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePendingPublicKey(f.store, pending.PublicKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.SavePendingPrivateKey(f.store, pending.PrivateKey); err != nil {
+	if err := keychain.StagePendingAccountKeys(f.store, testdouble.AccountKeysOf(pending, f.v.AccountID)); err != nil {
 		t.Fatal(err)
 	}
 	request := proto.DEKRewrapForMemberRequest{
@@ -28,7 +27,15 @@ func TestPendingKeyRewrapRefusesCallerChosenTarget(t *testing.T) {
 		t.Fatal("active key accepted as rotation's pending target")
 	}
 	request.OtherPublicKey = pending.PublicKey
-	if response := HandleDEKRewrapToPendingKey(f.deps, request); !response.Success {
+	response := HandleDEKRewrapToPendingKey(f.deps, request)
+	if !response.Success {
 		t.Fatalf("Keeper-held pending key refused: %s", response.ErrorCode)
+	}
+	out, err := base64.StdEncoding.DecodeString(response.Data.(proto.DEKRewrapForMemberResponseData).EncryptedForOtherB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unwrapGrant(encryptionPrivateOf(t, pending.PublicKey), out, nil); err != nil {
+		t.Fatalf("the rewrap does not open with the pending encryption key: %v", err)
 	}
 }

@@ -25,7 +25,7 @@ func HandleAuthSignupPrepare(d Deps, req proto.AuthSignupPrepareRequest) proto.B
 	}
 	// Every check runs before any write. A refused signup (a registered
 	// device, a bad password or recovery key, another signup already staged)
-	// leaves the keyring as it was; the new keypair and DEK are written to
+	// leaves the keyring as it was; the new account keys and DEK are written to
 	// pending slots only, and save_session_code promotes them once the server
 	// accepted the signup. The staged-signup check and the staging cannot
 	// interleave with another request in this process: every handler runs
@@ -60,18 +60,18 @@ func HandleAuthSignupPrepare(d Deps, req proto.AuthSignupPrepareRequest) proto.B
 	}
 	defer secure.Zeroize(normalizedRecoveryKey)
 
-	stagedPrivate, stagedPublic, staged, err := keychain.StagedSignupKeypair(d.Store)
+	stagedKeys, staged, err := keychain.StagedSignupKeypair(d.Store)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the staged signup")
 	}
 	if staged {
-		// The server may already hold the staged key, so only the input that
-		// staged it may be answered again; anything else must not replace it.
-		if !signupInputMatches(d, stagedPublic, req.Alias, normalizedRecoveryKey, passwordBuffer) {
-			secure.WipeString(&stagedPrivate)
+		// The server may already hold the staged keys, so only the input that
+		// staged them may be answered again; anything else must not replace
+		// them.
+		if !signupInputMatches(d, stagedKeys.SigningPublicKey, req.Alias, normalizedRecoveryKey, passwordBuffer) {
 			return errs.CodeResponse(errs.ErrCodeSignupPending, "a signup is already staged on this device")
 		}
-		return answerStagedSignup(d, req.Alias, stagedPrivate, stagedPublic, passwordBuffer, recoveryAuthSeed, wrapKey)
+		return answerStagedSignup(d, req.Alias, stagedKeys, passwordBuffer, recoveryAuthSeed, wrapKey)
 	}
 
 	if _, response := ensureDeviceKey(d); !response.Success {
@@ -86,17 +86,20 @@ func HandleAuthSignupPrepare(d Deps, req proto.AuthSignupPrepareRequest) proto.B
 		return response
 	}
 
-	signResponse := signAliasWithWrapKey(d, req.Alias, wrapKey)
-	if !signResponse.Success {
-		return signResponse
+	keys, err := generateAccountKeys(accountID)
+	if err != nil {
+		return errs.CodeResponse(errs.ErrCodeInternal, "account key generation failed")
 	}
-	signData := signResponse.Data.(proto.SignAliasResponseData)
-	if signData.WrappedKeeper == "" {
-		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "recovery-wrapped private key missing")
+	defer keys.destroy()
+	// Pending, not active: save_session_code promotes them once the server
+	// accepted the signup.
+	if err := keychain.StagePendingAccountKeys(d.Store, keys.stored()); err != nil {
+		d.Logger.Printf("signup prepare error: staging the account keys failed: %v", err)
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the account keys failed: "+err.Error()))
 	}
 	// Written last: a prepare that stops before this leaves a staged key no
 	// retry can match, which the App aborts or signs in with.
-	record, err := newSignupInputRecord(d, signData.PublicKey, accountID, req.Alias, normalizedRecoveryKey, passwordBuffer)
+	record, err := newSignupInputRecord(d, keys.signingPublicPEM, accountID, req.Alias, normalizedRecoveryKey, passwordBuffer)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeInternal, "failed to record the signup input")
 	}
@@ -104,33 +107,55 @@ func HandleAuthSignupPrepare(d Deps, req proto.AuthSignupPrepareRequest) proto.B
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to record the signup input")
 	}
 
-	pendingPrivate, err := getPendingPrivateKeySecure(d.Store)
-	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to load the staged signup key")
-	}
-	enrollmentSignature, err := signDataSecure(
-		pendingPrivate,
-		proto.AccountKeyEnrollmentCanonical(accountID, crypto.AccountKeyFingerprint([]byte(signData.PublicKey))),
-	)
-	pendingPrivate.Destroy()
-	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to sign the account enrollment")
+	proof, response := signSignup(d, req.Alias, accountID, keys.signingPublicPEM, keys.signingPrivate, keys.encryptionPrivate, wrapKey)
+	if !response.Success {
+		return response
 	}
 	return proto.BaseResponse{Success: true, Data: proto.AuthSignupPrepareResponseData{
-		AccountID:             accountID,
-		EnrollmentSignature:   enrollmentSignature,
-		PasswordWrappedDEKB64: dekData.PasswordWrappedDEKB64,
-		DeviceWrappedDEKB64:   dekData.DeviceWrappedDEKB64,
-		RecoveryAuthSeed:      recoveryAuthSeed,
-		RecoveryWrappedKeeper: signData.WrappedKeeper,
-		RecoveryKeyVersion:    recoverykey.Version,
-		Signature:             signData.Signature,
-		PublicKey:             signData.PublicKey,
+		AccountID:              accountID,
+		EnrollmentSignature:    proof.enrollmentSignature,
+		PasswordWrappedDEKB64:  dekData.PasswordWrappedDEKB64,
+		DeviceWrappedDEKB64:    dekData.DeviceWrappedDEKB64,
+		RecoveryAuthSeed:       recoveryAuthSeed,
+		RecoveryWrappedKeeper:  proof.wrappedKeeper,
+		RecoveryKeyVersion:     recoverykey.Version,
+		Signature:              proof.aliasSignature,
+		PublicKey:              keys.signingPublicPEM,
+		EncryptionPublicKey:    keys.encryptionPublicPEM,
+		EncryptionKeySignature: keys.encryptionKeySignature,
+		EncryptionKeyAlg:       proto.AccountEncryptionKeyAlg,
 	}}
 }
 
-// signupAllowed is the registered-device check signAliasWithWrapKey also
-// makes, run before anything is written.
+// signupProof is what a signup answer carries that is made from the private
+// keys: freshly at every answer, so a retry needs nothing stored.
+type signupProof struct {
+	aliasSignature      string
+	enrollmentSignature string
+	wrappedKeeper       string
+}
+
+func signSignup(
+	d Deps, alias, accountID, signingPublicPEM string,
+	signingPrivate, encryptionPrivate *memguard.LockedBuffer, wrapKey []byte,
+) (signupProof, proto.BaseResponse) {
+	aliasSignature, err := signDataSecure(signingPrivate, alias)
+	if err != nil {
+		return signupProof{}, errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to sign alias")
+	}
+	enrollmentSignature, err := signDataSecure(signingPrivate,
+		proto.AccountKeyEnrollmentCanonical(accountID, crypto.AccountKeyFingerprint([]byte(signingPublicPEM))))
+	if err != nil {
+		return signupProof{}, errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to sign the account enrollment")
+	}
+	wrappedKeeper, err := wrapRecoveryBundle(d, wrapKey, signingPrivate, encryptionPrivate)
+	if err != nil {
+		return signupProof{}, errs.CodeResponse(errs.ErrCodeCryptoFailure, "wrapping the account keys for recovery failed")
+	}
+	return signupProof{aliasSignature, enrollmentSignature, wrappedKeeper}, proto.BaseResponse{Success: true}
+}
+
+// signupAllowed refuses a registered device before anything is written.
 func signupAllowed(d Deps) proto.BaseResponse {
 	_, keyErr := keychain.GetPrivateKey(d.Store)
 	_, sessionErr := keychain.GetSessionCode(d.Store)
@@ -144,7 +169,7 @@ func signupAllowed(d Deps) proto.BaseResponse {
 }
 
 // HandleAuthRecoveryReissuePrepare derives the replacement recovery material
-// and returns only the verifier seed and wrapped active private key.
+// and returns only the verifier seed and the wrapped active private keys.
 func HandleAuthRecoveryReissuePrepare(d Deps, req proto.AuthRecoveryReissuePrepareRequest) proto.BaseResponse {
 	if err := req.Validate(); err != nil {
 		return errs.Response(err)
@@ -161,7 +186,7 @@ func HandleAuthRecoveryReissuePrepare(d Deps, req proto.AuthRecoveryReissuePrepa
 	}
 	// A signup the server accepted but save_session_code never promoted: the
 	// sign-in promotes it, and only then is there an active key to wrap.
-	if _, _, staged, err := keychain.StagedSignupKeypair(d.Store); err != nil || staged {
+	if _, staged, err := keychain.StagedSignupKeypair(d.Store); err != nil || staged {
 		secure.WipeString(&req.RecoveryKey)
 		if err != nil {
 			return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the signup state")
@@ -187,7 +212,7 @@ func HandleAuthRecoveryReissuePrepare(d Deps, req proto.AuthRecoveryReissuePrepa
 	}
 	defer secure.Zeroize(wrapKey)
 
-	wrappedKeeper, keyProof, response := wrapActivePrivateKeyWithProof(d, wrapKey, authSeed, recoverykey.Version)
+	wrappedKeeper, keyProof, response := wrapActiveKeysWithProof(d, wrapKey, authSeed, recoverykey.Version)
 	if !response.Success {
 		return response
 	}
@@ -200,30 +225,34 @@ func HandleAuthRecoveryReissuePrepare(d Deps, req proto.AuthRecoveryReissuePrepa
 	}}
 }
 
-// wrapActivePrivateKeyWithProof AES-GCM-wraps the current active Keeper
-// privkey with wrapKey and signs RecoveryKeyReissueCanonical with the same
-// key, read once, so the proof is from the key that was wrapped. The keypair
-// itself is unchanged; only the wrap key is swapped, which is what an RK24
-// re-issue needs.
-func wrapActivePrivateKeyWithProof(d Deps, wrapKey []byte, authSeed string, version uint) (string, string, proto.BaseResponse) {
-	privKeyBuf, err := getPrivateKeySecure(d.Store)
+// wrapActiveKeysWithProof wraps the active signing and encryption private
+// keys with wrapKey as one recovery bundle and signs
+// RecoveryKeyReissueCanonical with the signing key, read once, so the proof is
+// from the key that was wrapped. The keys themselves are unchanged; only the
+// wrap key is swapped, which is what an RK24 re-issue needs.
+func wrapActiveKeysWithProof(d Deps, wrapKey []byte, authSeed string, version uint) (string, string, proto.BaseResponse) {
+	signingPrivate, err := getSigningPrivateKeySecure(d.Store)
 	if err != nil {
-		d.Logger.Printf("wrap active private key error: keychain lookup: %v", err)
-		return "", "", errs.CodeResponse(errs.ErrCodeStorageFailure,
-			"active private key not found in keychain: "+err.Error())
+		d.Logger.Printf("wrap active keys error: signing key: %v", err)
+		return "", "", activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure,
+			"active signing key not readable in keychain: "+err.Error()))
 	}
-	defer privKeyBuf.Destroy()
-	if privKeyBuf.Size() == 0 {
-		return "", "", errs.CodeResponse(errs.ErrCodeNotFound, "active private key empty in keychain")
+	defer signingPrivate.Destroy()
+	encryptionPrivate, err := getEncryptionPrivateKeySecure(d.Store)
+	if err != nil {
+		d.Logger.Printf("wrap active keys error: encryption key: %v", err)
+		return "", "", activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure,
+			"active encryption key not readable in keychain: "+err.Error()))
 	}
+	defer encryptionPrivate.Destroy()
 
-	wrappedB64, err := crypto.AESGCMEncryptBase64(d.Random(), wrapKey, privKeyBuf.Bytes())
+	wrappedB64, err := wrapRecoveryBundle(d, wrapKey, signingPrivate, encryptionPrivate)
 	if err != nil {
-		d.Logger.Printf("wrap active private key error: AES-GCM wrap failed: %v", err)
+		d.Logger.Printf("wrap active keys error: %v", err)
 		return "", "", errs.CodeResponse(errs.ErrCodeCryptoFailure,
-			"AES-GCM wrap failed: "+err.Error())
+			"wrapping the account keys failed: "+err.Error())
 	}
-	proof, err := signDataSecure(privKeyBuf, proto.RecoveryKeyReissueCanonical(version, authSeed, wrappedB64))
+	proof, err := signDataSecure(signingPrivate, proto.RecoveryKeyReissueCanonical(version, authSeed, wrappedB64))
 	if err != nil {
 		return "", "", errs.CodeResponse(errs.ErrCodeCryptoFailure, "recovery key proof signature failed")
 	}

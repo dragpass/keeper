@@ -7,8 +7,8 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
-// HandleDEKRewrapToPendingKey enforces the pending-key target in the action
-// itself, including App dispatch calls that did not pass through local RPC.
+// HandleDEKRewrapToPendingKey wraps to the staged encryption key. The request
+// names the staged signing key; the action itself enforces that, including App dispatch calls that did not pass through local RPC.
 func HandleDEKRewrapToPendingKey(d Deps, req proto.DEKRewrapForMemberRequest) proto.BaseResponse {
 	deny := func() proto.BaseResponse {
 		return errs.CodeResponse(errs.ErrCodeNotFound, "Pending key rewrap unavailable")
@@ -22,16 +22,12 @@ func HandleDEKRewrapToPendingKey(d Deps, req proto.DEKRewrapForMemberRequest) pr
 	if pendingPrivate, err := keychain.GetPendingPrivateKey(d.Store); err != nil || pendingPrivate == "" {
 		return deny()
 	}
-	pendingPEM, err := keychain.GetPendingPublicKey(d.Store)
-	if err != nil || pendingPEM == "" {
-		return deny()
-	}
-	pending, err := crypto.AccountKey.ParsePublic(pendingPEM)
+	pending, err := keychain.GetPendingPublicKeys(d.Store)
 	if err != nil {
 		return deny()
 	}
-	target, err := crypto.ParsePublicKey(req.OtherPublicKey)
-	if err != nil || !pending.Equal(target) {
+	target, err := crypto.AccountSigningKey.ParsePublic(req.OtherPublicKey)
+	if err != nil || !pending.Signing.Equal(target) {
 		return deny()
 	}
 	return HandleDEKRewrapForMember(d, req)

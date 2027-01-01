@@ -339,9 +339,9 @@ func requireOwnAccount(d Deps, accountID string) (proto.BaseResponse, bool) {
 }
 
 func signWithAccountKey(d Deps, canonical string) (string, proto.BaseResponse, bool) {
-	accountPriv, err := getPrivateKeySecure(d.Store)
+	accountPriv, err := getSigningPrivateKeySecure(d.Store)
 	if err != nil {
-		return "", errs.CodeResponse(errs.ErrCodeNotFound, "account keypair not found (signup required first)"), false
+		return "", activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeNotFound, "account keypair not found (signup required first)")), false
 	}
 	defer accountPriv.Destroy()
 	sig, err := signDataSecure(accountPriv, canonical)

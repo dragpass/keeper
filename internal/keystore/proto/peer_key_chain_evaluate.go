@@ -25,6 +25,12 @@ type PeerKeyChainEvaluateRequest struct {
 	PublicKey           string                   `json:"public_key"`
 	RotationStatements  []KeyRotationStatement   `json:"rotation_statements,omitempty"`
 	EnrollmentEvidence  *KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
+
+	// The peer's encryption key (PEM) and the signing key's statement for it
+	// (Base64), both or neither. With them the evaluation also verifies the
+	// statement, as a wrap does.
+	EncryptionPublicKey    string `json:"encryption_public_key,omitempty"`
+	EncryptionKeySignature string `json:"encryption_key_signature,omitempty"`
 }
 
 func (r PeerKeyChainEvaluateRequest) Validate() error {
@@ -36,6 +42,14 @@ func (r PeerKeyChainEvaluateRequest) Validate() error {
 	}
 	if err := requirePEM(r.PublicKey, "public_key"); err != nil {
 		return err
+	}
+	// Only their presence is checked: a key or a signature that does not parse
+	// is a statement that fails, as in a wrap.
+	if r.EncryptionPublicKey == "" && r.EncryptionKeySignature != "" {
+		return newValidationError("encryption_public_key", "is required with encryption_key_signature")
+	}
+	if r.EncryptionPublicKey != "" && r.EncryptionKeySignature == "" {
+		return newValidationError("encryption_key_signature", "is required with encryption_public_key")
 	}
 	if err := ValidateKeyRotationStatements(r.RotationStatements); err != nil {
 		return err
@@ -59,6 +73,11 @@ type PeerKeyChainEvaluateResponseData struct {
 	// Fingerprint is what the Keeper computed from the supplied PEM, never a
 	// value the caller sent.
 	Fingerprint string `json:"fingerprint"`
+	// EncryptionKeyFingerprint is the fingerprint of the account's encryption
+	// key, set only when the request asked for it and the signing key judged
+	// here vouches for it. For this Keeper's own account it is the key in its
+	// keychain.
+	EncryptionKeyFingerprint string `json:"encryption_key_fingerprint,omitempty"`
 	// Advanced reports whether the stored pin moved: a pin created where
 	// there was none, or an existing one carried to a new fingerprint by a
 	// valid chain. False when the key was already the pinned one (only

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -100,4 +101,32 @@ func mustJSON(t *testing.T, value any) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// The re-grant route hands the member's encryption key and its statement to
+// the handler, and refuses them for the two archive-key targets.
+func TestArchiveRewrapRouteTakesAnEncryptionKeyOnlyForAMember(t *testing.T) {
+	bound, err := bindArchiveRewrap(nil, context.Background(), &appArchiveRewrap{
+		WrappedForArchiveB64: "eA==", RecipientPublicKey: "signing", OwnerAccountID: routeOwner, RecipientAccountID: routePeer,
+		RecipientEncryptionPublicKey: "encryption", RecipientEncryptionKeySignature: "signature",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bound.(proto.ArchiveUnwrapAndRewrapRequest); got.RecipientEncryptionPublicKey != "encryption" || got.RecipientEncryptionKeySignature != "signature" {
+		t.Fatalf("the route dropped the encryption key or its signature: %+v", got)
+	}
+	for name, in := range map[string]*appArchiveRewrap{
+		"handoff": {
+			WrappedForArchiveB64: "eA==", AccountArchivePublicKey: "archive", OwnerAccountID: routeOwner,
+			ArchiveRecipientAccountID: routePeer, RecipientEncryptionPublicKey: "encryption",
+		},
+		"rotation": {
+			WrappedForArchiveB64: "eA==", ToStagedArchiveKey: true, OwnerAccountID: routeOwner, RecipientEncryptionKeySignature: "signature",
+		},
+	} {
+		if _, err := bindArchiveRewrap(nil, context.Background(), in); !errors.Is(err, errAppRouteRefused) {
+			t.Fatalf("%s with an encryption key: %v, want refused", name, err)
+		}
+	}
 }

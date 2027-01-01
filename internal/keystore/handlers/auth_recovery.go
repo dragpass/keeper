@@ -47,13 +47,14 @@ func HandleAuthRecoveryPrepare(d Deps, req proto.AuthRecoveryPrepareRequest) pro
 	if d.RecoveryKeySessions == nil || d.RecoverySessions == nil {
 		return errs.CodeResponse(errs.ErrCodeInternal, "recovery session store unavailable")
 	}
-	if ok, response := verifyServerSig(
+	challenge, response, ok := acceptAccountChallenge(
 		d,
 		req.ChallengeToken,
 		req.Signature,
 		req.ServerKeyVersion,
 		"app-first recovery prepare",
-	); !ok {
+	)
+	if !ok {
 		return response
 	}
 
@@ -88,7 +89,7 @@ func HandleAuthRecoveryPrepare(d Deps, req proto.AuthRecoveryPrepareRequest) pro
 		}
 	}()
 
-	signResponse := signRecoveryChallenge(d, req.ChallengeToken, openData.RecoveryHandle)
+	signResponse := signRecoveryChallenge(d, challenge, openData.RecoveryHandle)
 	if !signResponse.Success {
 		return signResponse
 	}
@@ -119,14 +120,17 @@ func HandleAuthRecoveryPrepare(d Deps, req proto.AuthRecoveryPrepareRequest) pro
 	d.RecoveryKeySessions.Close(req.EnteredKeyHandle)
 	keepRecoveryHandle = true
 	return proto.BaseResponse{Success: true, Data: proto.AuthRecoveryPrepareResponseData{
-		OldChallengeSignature: oldSignature,
-		RecoveryHandle:        openData.RecoveryHandle,
-		RecoveryExpiresAt:     openData.ExpiresAtMs,
-		NewPublicKey:          keypairData.PublicKey,
-		NewRecoveryAuthSeed:   newAuthSeed,
-		NewWrappedKeeper:      keypairData.WrappedKeeper,
-		NewRecoveryKeyVersion: recoverykey.Version,
-		RotationStatement:     keypairData.RotationStatement,
+		OldChallengeSignature:     oldSignature,
+		RecoveryHandle:            openData.RecoveryHandle,
+		RecoveryExpiresAt:         openData.ExpiresAtMs,
+		NewPublicKey:              keypairData.PublicKey,
+		NewEncryptionPublicKey:    keypairData.EncryptionPublicKey,
+		NewEncryptionKeySignature: keypairData.EncryptionKeySignature,
+		NewEncryptionKeyAlg:       proto.AccountEncryptionKeyAlg,
+		NewRecoveryAuthSeed:       newAuthSeed,
+		NewWrappedKeeper:          keypairData.WrappedKeeper,
+		NewRecoveryKeyVersion:     recoverykey.Version,
+		RotationStatement:         keypairData.RotationStatement,
 	}}
 }
 

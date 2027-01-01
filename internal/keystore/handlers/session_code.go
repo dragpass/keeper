@@ -9,6 +9,7 @@ import (
 	"errors"
 
 	"github.com/awnumar/memguard"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -29,16 +30,18 @@ func HandleSaveSessionCode(d Deps, req proto.SaveSessionCodeRequest) proto.BaseR
 		return errs.CodeResponse(errs.ErrCodeValidation, "failed to decode encrypted session code: "+err.Error())
 	}
 
-	// The server encrypted the session code to the public key it now holds
-	// for the account. Whichever local key opens it is the one the server
-	// accepted, and only that keypair is promoted (keychain.AcceptSessionCode).
+	// The server encrypted the session code to the encryption key it now
+	// holds for the account. Whichever local key opens it is the one the
+	// server accepted, and only that slot is promoted, signing and encryption
+	// key together (keychain.AcceptSessionCode).
 	accepted, sessionCode, err := keychain.AcceptSessionCode(d.Store, func(privateKeyPEM string) (string, bool) {
 		keyBuf := memguard.NewBufferFromBytes([]byte(privateKeyPEM))
 		defer keyBuf.Destroy()
-		privateKey, err := parsePrivateKeyFromSecureBuf(keyBuf)
+		privateKey, err := crypto.AccountEncryptionKey.ParsePrivate(string(keyBuf.Bytes()))
 		if err != nil {
 			return "", false
 		}
+		defer privateKey.Wipe()
 		sessionBuf, err := decryptToSecureBuf(privateKey, encryptedBytes)
 		if err != nil {
 			return "", false
@@ -56,7 +59,7 @@ func HandleSaveSessionCode(d Deps, req proto.SaveSessionCodeRequest) proto.BaseR
 		if errors.Is(err, keychain.ErrSecretNotFound) {
 			return errs.Response(err)
 		}
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "session code save failed: "+err.Error())
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "session code save failed: "+err.Error()))
 	}
 	switch accepted {
 	case keychain.SessionCodeAcceptedSignup:

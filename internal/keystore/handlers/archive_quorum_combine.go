@@ -39,9 +39,9 @@ func HandleArchiveQuorumCombineAndRewrap(d Deps, req proto.ArchiveQuorumCombineA
 	if req.Decision == nil {
 		return deny()
 	}
-	context, _, _, err := combineRewrapCommitments(req)
+	context, _, _, err := combineRewrapCommitments(d, req)
 	if err != nil {
-		return deny()
+		return commitmentFailure(d, err, deny())
 	}
 	var deadline time.Time
 	var ownerErr error
@@ -90,21 +90,17 @@ func combineArchiveForAccount(d Deps, orgID, decisionAccount string, req proto.A
 	}
 
 	recipients := req.Recipients
-	pubs := make([]*crypto.PublicKey, len(recipients))
+	accounts := make([]accountRecipient, len(recipients))
 	checks := make([]peerKeyPinCheck, len(recipients))
 	for i, recipient := range recipients {
-		pk, err := crypto.ParsePublicKey(recipient.PublicKey)
+		account, err := resolveAccountRecipient(d, req.OwnerAccountID, listedRecipient(recipient))
 		if err != nil {
-			return errs.CodeResponse(errs.ErrCodeValidation,
-				fmt.Sprintf("failed to parse recipient public key [%d]: %v", i, err))
+			return recipientFailure(d, err, fmt.Sprintf("recipient public key [%d]", i), "recipients.public_key")
 		}
-		pubs[i] = pk
-		pinAccount, resp, ok := archiveRegrantPinAccount(d, req.OwnerAccountID, recipient.AccountID, pk)
-		if !ok {
-			return resp
-		}
+		accounts[i] = account
 		checks[i] = peerKeyPinCheck{
-			accountID:          pinAccount,
+			accountID:          archiveRegrantPinAccount(account),
+			recipient:          account,
 			observed:           crypto.AccountKeyFingerprint([]byte(recipient.PublicKey)),
 			publicKey:          recipient.PublicKey,
 			statements:         recipient.RotationStatements,
@@ -115,6 +111,13 @@ func combineArchiveForAccount(d Deps, orgID, decisionAccount string, req proto.A
 	// refusal leaves nothing half granted and no key material ever opened.
 	if _, pinResp, ok := enforcePeerKeyPins(d, req.OwnerAccountID, checks); !ok {
 		return pinResp
+	}
+	targets := make([]*crypto.EncryptionPublicKey, len(accounts))
+	for i, account := range accounts {
+		var err error
+		if targets[i], err = account.encryptionKey(); err != nil {
+			return encryptionKeyNotVouched(d)
+		}
 	}
 
 	wrappedOldDEK, err := base64.StdEncoding.DecodeString(req.WrappedOldDEKB64)
@@ -184,8 +187,8 @@ func combineArchiveForAccount(d Deps, orgID, decisionAccount string, req proto.A
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "unexpected group dek length (want 32)")
 	}
 
-	grants := make([]proto.QuorumRewrapGrant, len(pubs))
-	for i, pk := range pubs {
+	grants := make([]proto.QuorumRewrapGrant, len(targets))
+	for i, pk := range targets {
 		enc, encErr := wrapGrant(pk, groupDEK, req.GrantContext)
 		if encErr != nil {
 			return errs.CodeResponse(errs.ErrCodeCryptoFailure,

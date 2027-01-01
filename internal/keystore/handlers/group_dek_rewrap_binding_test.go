@@ -10,24 +10,20 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
-	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
-// wrapForStoredKey wraps a fixed 32-byte Group DEK to the stored public key.
+// wrapForStoredKey wraps a fixed 32-byte Group DEK to the stored encryption key.
 func wrapForStoredKey(t *testing.T, myPubPEM string) string {
 	t.Helper()
-	pub, err := cryptotest.ParsePublicKey(myPubPEM)
-	if err != nil {
-		t.Fatalf("ParsePublicKey: %v", err)
-	}
 	dek := make([]byte, 32)
 	for i := range dek {
 		dek[i] = byte(i + 1)
 	}
-	wrapped, err := crypto.EncryptData(cryptotest.Public(pub), dek)
+	wrapped, err := crypto.EncryptData(encryptionKeyOf(t, myPubPEM), dek)
 	if err != nil {
 		t.Fatalf("EncryptData: %v", err)
 	}
@@ -67,8 +63,8 @@ func TestDEKRewrapForMember_NoAccountAcceptsStagedRotationKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateRSAKeyPair: %v", err)
 	}
-	if err := keychain.SavePendingPublicKey(store, staged.PublicKey); err != nil {
-		t.Fatalf("SavePendingPublicKey: %v", err)
+	if err := keychain.StagePendingAccountKeys(store, testdouble.AccountKeysOf(staged, testdouble.AccountID)); err != nil {
+		t.Fatalf("StagePendingAccountKeys: %v", err)
 	}
 
 	resp := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
@@ -77,6 +73,13 @@ func TestDEKRewrapForMember_NoAccountAcceptsStagedRotationKey(t *testing.T) {
 	})
 	if !resp.Success {
 		t.Fatalf("a wrap to the staged rotation key was refused: %s (%s)", resp.Error, resp.ErrorCode)
+	}
+	out, err := base64.StdEncoding.DecodeString(resp.Data.(proto.DEKRewrapForMemberResponseData).EncryptedForOtherB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crypto.DecryptData(encryptionPrivateOf(t, staged.PublicKey), out); err != nil {
+		t.Fatalf("the wrap does not open with the staged encryption key: %v", err)
 	}
 }
 
