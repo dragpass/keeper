@@ -54,6 +54,23 @@ func (r accountRecipient) encryptionKey() (*crypto.EncryptionPublicKey, error) {
 		r.named.encryptionPublicKey, proto.AccountEncryptionKeyAlg, r.named.encryptionKeySignature)
 }
 
+// encryptionKeyFingerprint is the account key fingerprint of encryptionKey,
+// over the PEM the statement is about. For the own key that is the one form
+// Keeper writes a public key in.
+func (r accountRecipient) encryptionKeyFingerprint() (string, error) {
+	key, err := r.encryptionKey()
+	if err != nil {
+		return "", err
+	}
+	publicPEM := r.named.encryptionPublicKey
+	if r.own != nil {
+		if publicPEM, err = crypto.PublicKeyToPEM(key); err != nil {
+			return "", err
+		}
+	}
+	return crypto.AccountKeyFingerprint([]byte(publicPEM)), nil
+}
+
 // commitmentFingerprint identifies the key a wrap for this recipient goes to,
 // for the recipient commitment of a rewrap decision.
 func (r accountRecipient) commitmentFingerprint() (string, error) {
