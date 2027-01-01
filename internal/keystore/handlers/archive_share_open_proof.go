@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
@@ -137,10 +136,13 @@ func openArchiveShareProof(d Deps, req proto.ArchiveShareOpenProofRequest, decis
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "derive share proof key failed")
 	}
 	defer secure.Zeroize(proofKey)
-	if base64.StdEncoding.EncodeToString(proofKey.Public().(ed25519.PublicKey)) != decision.ProofPublicKey {
+	if base64.StdEncoding.EncodeToString(crypto.ShareProofKey.PublicOf(proofKey)) != decision.ProofPublicKey {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "share does not derive the bound proof key")
 	}
-	signature := ed25519.Sign(proofKey, []byte(proto.ArchiveShareOpenProofStatement(decision)))
+	signature, err := crypto.ShareProofKey.Sign(proofKey, []byte(proto.ArchiveShareOpenProofStatement(decision)))
+	if err != nil {
+		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "derive share proof key failed")
+	}
 	d.Logger.Println("archive share open proof signed (share never left Keeper)")
 	return proto.BaseResponse{Success: true, Data: proto.ArchiveShareOpenProofResponseData{
 		Signature: base64.StdEncoding.EncodeToString(signature),

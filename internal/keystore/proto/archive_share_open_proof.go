@@ -1,10 +1,10 @@
 package proto
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"strconv"
 )
 
@@ -162,7 +162,7 @@ type ArchiveShareOpenProofResponseData struct {
 
 func validateProofPublicKey(value, field string) error {
 	b, err := base64.StdEncoding.DecodeString(value)
-	if err != nil || len(b) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(b) != value {
+	if err != nil || !crypto.ShareProofKey.ValidPublicKey(b) || base64.StdEncoding.EncodeToString(b) != value {
 		return newValidationError(field, "must be a Base64 Ed25519 public key")
 	}
 	return nil

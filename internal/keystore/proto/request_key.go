@@ -18,10 +18,10 @@
 package proto
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -171,8 +171,8 @@ func (r RequestKeyBinding) Canonical() (string, error) {
 		return "", err
 	}
 	raw, err := base64.StdEncoding.DecodeString(r.PublicKey)
-	if err != nil || len(raw) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(raw) != r.PublicKey {
+	if err != nil || !crypto.RequestKey.ValidPublicKey(raw) || base64.StdEncoding.EncodeToString(raw) != r.PublicKey {
 		return "", newValidationError("public_key", "a canonical Ed25519 public key is required")
 	}
-	return strings.Join([]string{"dragpass.request-key-binding", "1", r.AccountID, r.DeviceID, "ed25519", r.PublicKey}, "|"), nil
+	return strings.Join([]string{"dragpass.request-key-binding", "1", r.AccountID, r.DeviceID, string(crypto.RequestKey.Algorithm()), r.PublicKey}, "|"), nil
 }

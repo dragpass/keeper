@@ -5,8 +5,6 @@
 package handlers
 
 import (
-	"crypto/ed25519"
-
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
@@ -107,7 +105,7 @@ func HandleMLSLeafHandoverSign(d Deps, req proto.MLSLeafHandoverSignRequest) pro
 
 func signHandover(active *keychain.MLSLeafKey, decl proto.MLSLeafDeclaration, now, expiresAt int64) proto.BaseResponse {
 	oldFingerprint, err := crypto.MLSLeafSignatureKeyFingerprint(active.PublicKey)
-	if err != nil || len(active.SecretKey) != ed25519.PrivateKeySize {
+	if err != nil || !crypto.MLSLeafKey.ValidPrivateKey(active.SecretKey) {
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "the active mls leaf key is unreadable")
 	}
 	h := chatstate.LeafHandover{
@@ -119,7 +117,10 @@ func signHandover(active *keychain.MLSLeafKey, decl proto.MLSLeafDeclaration, no
 		IssuedAt:       now,
 		ExpiresAt:      expiresAt,
 	}
-	h.Signature = ed25519.Sign(ed25519.PrivateKey(active.SecretKey), []byte(chatstate.LeafHandoverCanonical(h)))
+	h.Signature, err = crypto.MLSLeafKey.Sign(active.SecretKey, []byte(chatstate.LeafHandoverCanonical(h)))
+	if err != nil {
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "the active mls leaf key is unreadable")
+	}
 	if err := h.VerifyUnder(active.PublicKey); err != nil {
 		return errs.CodeResponse(errs.ErrCodeInternal, "the handover did not verify under the key that signed it")
 	}

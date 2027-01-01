@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 
@@ -65,7 +64,7 @@ func verifiedArchiveRequester(d Deps, req proto.ArchiveShareRewrapRequest, priva
 
 func (p *archiveRequesterProof) verifiesSession(req proto.ArchiveShareRewrapRequest, deviceKey string) bool {
 	device, err := base64.StdEncoding.DecodeString(deviceKey)
-	if err != nil || len(device) != ed25519.PublicKeySize {
+	if err != nil || !crypto.RequestKey.ValidPublicKey(device) {
 		return false
 	}
 	spki, err := crypto.RewrapKeyFingerprint(req.SessionPublicKey)
@@ -88,7 +87,7 @@ func (p *archiveRequesterProof) verifiesSession(req proto.ArchiveShareRewrapRequ
 		statement = scope.Canonical(t.RequesterAccountID, p.RequesterDeviceID, spki)
 	}
 	sig, err := base64.StdEncoding.DecodeString(p.SessionSignatureB64)
-	return err == nil && ed25519.Verify(device, []byte(statement), sig)
+	return err == nil && crypto.RequestKey.Verify(device, []byte(statement), sig) == nil
 }
 
 func (p *archiveRequesterProof) verifyAccountForRelease(d Deps, owner, accountFingerprint string) bool {

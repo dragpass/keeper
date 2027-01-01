@@ -12,11 +12,11 @@
 package handlers
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"fmt"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -50,7 +50,7 @@ func HandleRotateRequestKeyPrepare(d Deps, req proto.RotateRequestKeyPrepareRequ
 		d.Logger.Println("rotate prepare: no active request key — enroll first")
 		return errs.CodeResponse(errs.ErrCodeNotFound, "no active request signing key. enroll first")
 	}
-	oldPriv, err := decodeEd25519Private(oldPrivB64)
+	oldPriv, err := decodeRequestPrivateKey(oldPrivB64)
 	if err != nil {
 		d.Logger.Printf("rotate prepare: stored OLD priv corrupt: %v", err)
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "stored old request priv key corrupt")
@@ -66,9 +66,9 @@ func HandleRotateRequestKeyPrepare(d Deps, req proto.RotateRequestKeyPrepareRequ
 	}
 
 	// 2) generate NEW keypair + save into pending slot.
-	newPub, newPriv, err := ed25519.GenerateKey(d.Random())
+	newPub, newPriv, err := crypto.RequestKey.Generate(d.Random())
 	if err != nil {
-		d.Logger.Printf("rotate prepare: ed25519 keygen failed: %v", err)
+		d.Logger.Printf("rotate prepare: keygen failed: %v", err)
 		return errs.CodeResponse(errs.ErrCodeInternal, "request key keygen failed: "+err.Error())
 	}
 	defer secure.Zeroize(newPriv)
@@ -87,9 +87,15 @@ func HandleRotateRequestKeyPrepare(d Deps, req proto.RotateRequestKeyPrepareRequ
 	}
 
 	// 3) OLD signature.
-	oldSig := ed25519.Sign(oldPriv, []byte(req.ChallengeToken))
+	oldSig, err := crypto.RequestKey.Sign(oldPriv, []byte(req.ChallengeToken))
+	if err != nil {
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "stored request priv key corrupt")
+	}
 	// 4) NEW signature.
-	newSig := ed25519.Sign(newPriv, []byte(req.ChallengeToken))
+	newSig, err := crypto.RequestKey.Sign(newPriv, []byte(req.ChallengeToken))
+	if err != nil {
+		return errs.CodeResponse(errs.ErrCodeInternal, "request key keygen failed: "+err.Error())
+	}
 
 	d.Logger.Println("rotate prepare: pending key saved + OLD/NEW signatures produced")
 	return proto.BaseResponse{Success: true, Data: proto.RotateRequestKeyPrepareResponseData{
@@ -187,18 +193,18 @@ func HandleRotateRequestKeyAbort(d Deps, req proto.RotateRequestKeyAbortRequest)
 	}}
 }
 
-// decodeEd25519Private — base64 → ed25519.PrivateKey (64B). Returns a non-nil
-// error on wrong length / decode failure.
-func decodeEd25519Private(b64 string) (ed25519.PrivateKey, error) {
+// decodeRequestPrivateKey decodes base64 of a raw request private key.
+// Returns a non-nil error on wrong length / decode failure.
+func decodeRequestPrivateKey(b64 string) ([]byte, error) {
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("ed25519 private key length=%d want %d",
-			len(raw), ed25519.PrivateKeySize)
+	if !crypto.RequestKey.ValidPrivateKey(raw) {
+		return nil, fmt.Errorf("request private key length=%d want %d",
+			len(raw), crypto.RequestKey.PrivateKeySize())
 	}
-	return ed25519.PrivateKey(raw), nil
+	return raw, nil
 }
 
 // Avoid an unused-import warning since errs's sentinels aren't directly used here.

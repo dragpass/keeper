@@ -7,7 +7,6 @@ package handlers
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 
@@ -132,7 +131,7 @@ func declareLocked(d Deps, req proto.MLSLeafDeclareRequest) (proto.BaseResponse,
 		return errs.CodeResponse(errs.ErrCodeNotFound, "account public key not found (signup required first)"), false
 	}
 
-	public, secret, err := ed25519.GenerateKey(d.Random())
+	public, secret, err := crypto.MLSLeafKey.Generate(d.Random())
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeInternal, "mls leaf key generation failed"), false
 	}

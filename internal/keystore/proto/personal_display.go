@@ -1,11 +1,9 @@
 package proto
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"math"
 	"strconv"
 	"strings"
@@ -62,15 +60,10 @@ func (r PersonalDisplayPrepareRequest) Validate() error {
 	if err != nil {
 		return err
 	}
-	if len(frameSPKI) < 64 || len(frameSPKI) > 256 {
+	if len(frameSPKI) < crypto.FramePublicKeyMinSize || len(frameSPKI) > crypto.FramePublicKeyMaxSize {
 		return newValidationError("frame_public_key_spki_b64", "decoded length must be within 64..256 bytes")
 	}
-	parsed, err := x509.ParsePKIXPublicKey(frameSPKI)
-	if err != nil {
-		return newValidationError("frame_public_key_spki_b64", "must be a P-256 public key")
-	}
-	key, ok := parsed.(*ecdsa.PublicKey)
-	if !ok || key.Curve != elliptic.P256() {
+	if !crypto.ValidFramePublicKey(frameSPKI) {
 		return newValidationError("frame_public_key_spki_b64", "must be a P-256 public key")
 	}
 	if err := requireMessageUUID(r.TokenID, "token_id"); err != nil {
