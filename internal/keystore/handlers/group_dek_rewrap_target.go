@@ -51,7 +51,7 @@ func (r accountRecipient) encryptionKey() (*crypto.EncryptionPublicKey, error) {
 		return r.own, nil
 	}
 	return proto.VerifyAccountEncryptionKey(r.named.accountID, r.named.publicKey,
-		r.named.encryptionPublicKey, proto.AccountEncryptionKeyAlg, r.named.encryptionKeySignature)
+		r.named.encryptionPublicKey, string(crypto.AccountEncryptionKey.Algorithm()), r.named.encryptionKeySignature)
 }
 
 // encryptionKeyFingerprint is the account key fingerprint of encryptionKey,

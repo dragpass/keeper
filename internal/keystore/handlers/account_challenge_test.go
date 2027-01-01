@@ -112,7 +112,7 @@ func TestAStatementIsNotSignedAsAChallenge(t *testing.T) {
 	for name, signer := range newChallengeSigners(t) {
 		for what, challenge := range map[string]string{
 			"an encryption key statement": proto.AccountEncryptionKeyCanonical(testdouble.AccountID,
-				fingerprint(signer.signer.PublicKey), fingerprint(attacker.PublicKey), proto.AccountEncryptionKeyAlg),
+				fingerprint(signer.signer.PublicKey), fingerprint(attacker.PublicKey), string(crypto.AccountEncryptionKey.Algorithm())),
 			"a key rotation statement": proto.KeyRotationCanonical(testdouble.AccountID,
 				fingerprint(signer.signer.PublicKey), fingerprint(attacker.PublicKey), 1758240000, proto.KeyRotationReasonVoluntary),
 			"an overlong token": strings.Repeat("a", 129),

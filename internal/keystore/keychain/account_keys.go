@@ -89,7 +89,7 @@ type accountKeyItem struct{ name, value string }
 func (s accountKeySlot) items(keys AccountKeys) ([]accountKeyItem, error) {
 	record, err := json.Marshal(accountEncryptionRecord{
 		Version: accountEncryptionRecordVersion, AccountID: keys.AccountID,
-		PublicKey: keys.EncryptionPublicKey, Alg: proto.AccountEncryptionKeyAlg,
+		PublicKey: keys.EncryptionPublicKey, Alg: string(crypto.AccountEncryptionKey.Algorithm()),
 		Signature: keys.EncryptionKeySignature,
 	})
 	if err != nil {
@@ -218,7 +218,7 @@ func promoteAccountKeys(store SecretStore, keys AccountKeys) error {
 func decodeAccountEncryptionRecord(raw string) (accountEncryptionRecord, error) {
 	var record accountEncryptionRecord
 	if err := decodeStrictJSON(raw, &record); err != nil ||
-		record.Version != accountEncryptionRecordVersion || record.Alg != proto.AccountEncryptionKeyAlg {
+		record.Version != accountEncryptionRecordVersion || !crypto.AccountEncryptionKey.Accepts(record.Alg) {
 		return accountEncryptionRecord{}, errors.New("account encryption key record is malformed")
 	}
 	return record, nil
@@ -232,7 +232,7 @@ func (k AccountKeys) check() error {
 		return err
 	}
 	encryptionKey, err := proto.VerifyAccountEncryptionKey(k.AccountID, k.SigningPublicKey,
-		k.EncryptionPublicKey, proto.AccountEncryptionKeyAlg, k.EncryptionKeySignature)
+		k.EncryptionPublicKey, string(crypto.AccountEncryptionKey.Algorithm()), k.EncryptionKeySignature)
 	if err != nil {
 		return err
 	}

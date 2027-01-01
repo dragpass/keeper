@@ -160,7 +160,7 @@ func answerStagedSignup(d Deps, alias string, keys keychain.AccountKeys, passwor
 		PublicKey:              keys.SigningPublicKey,
 		EncryptionPublicKey:    keys.EncryptionPublicKey,
 		EncryptionKeySignature: keys.EncryptionKeySignature,
-		EncryptionKeyAlg:       proto.AccountEncryptionKeyAlg,
+		EncryptionKeyAlg:       string(crypto.AccountEncryptionKey.Algorithm()),
 	}}
 }
 

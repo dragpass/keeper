@@ -22,10 +22,6 @@ import (
 const (
 	accountEncryptionKeyDomain  = "dragpass.account-encryption-key"
 	accountEncryptionKeyVersion = "1"
-
-	// AccountEncryptionKeyAlg is the label of every account encryption key
-	// this Keeper makes, and the only one it accepts.
-	AccountEncryptionKeyAlg = string(crypto.RSAOAEPSHA256)
 )
 
 // ErrEncryptionKeyNotVouched: the encryption key has no statement, or its
@@ -50,7 +46,7 @@ func AccountEncryptionKeyCanonical(accountID, signingFingerprint, encryptionFing
 func VerifyAccountEncryptionKey(
 	accountID, signingPublicKeyPEM, encryptionPublicKeyPEM, alg, signatureB64 string,
 ) (*crypto.EncryptionPublicKey, error) {
-	if accountID == "" || alg != AccountEncryptionKeyAlg || signatureB64 == "" {
+	if accountID == "" || signatureB64 == "" {
 		return nil, ErrEncryptionKeyNotVouched
 	}
 	signingKey, err := crypto.AccountSigningKey.ParsePublic(signingPublicKeyPEM)
@@ -59,6 +55,11 @@ func VerifyAccountEncryptionKey(
 	}
 	encryptionKey, err := crypto.AccountEncryptionKey.ParsePublic(encryptionPublicKeyPEM)
 	if err != nil {
+		return nil, ErrEncryptionKeyNotVouched
+	}
+	// The key decides its label; a statement that gives it another is not
+	// about this key.
+	if alg != string(encryptionKey.Algorithm()) {
 		return nil, ErrEncryptionKeyNotVouched
 	}
 	if encryptionKey.IsSigningKey(signingKey) {

@@ -104,7 +104,7 @@ func TestAuthSignupPrepareRetryWithTheSameInputAnswersForTheStagedKey(t *testing
 		t.Fatal("the retry's recovery bundle does not hold the staged private keys")
 	}
 	if again.EncryptionPublicKey != first.EncryptionPublicKey || again.EncryptionKeySignature != first.EncryptionKeySignature ||
-		again.EncryptionKeyAlg != proto.AccountEncryptionKeyAlg {
+		again.EncryptionKeyAlg != string(crypto.AccountEncryptionKey.Algorithm()) {
 		t.Fatal("the retry answered for another encryption key")
 	}
 	password := memguard.NewBufferFromBytes([]byte(signupRequest().Password))

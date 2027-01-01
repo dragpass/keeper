@@ -45,7 +45,7 @@ func EncryptionKeySignature(signing *crypto.KeyPair, accountID string) string {
 	signature, err := crypto.SignData(key, proto.AccountEncryptionKeyCanonical(accountID,
 		crypto.AccountKeyFingerprint([]byte(signing.PublicKey)),
 		crypto.AccountKeyFingerprint([]byte(EncryptionPairOf(signing.PublicKey).PublicKey)),
-		proto.AccountEncryptionKeyAlg))
+		string(crypto.AccountEncryptionKey.Algorithm())))
 	if err != nil {
 		panic(err)
 	}
