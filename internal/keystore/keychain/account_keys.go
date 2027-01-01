@@ -305,10 +305,34 @@ func refuseMixedActiveKeys(store SecretStore, err error) error {
 	return ErrAccountKeyRotationPending
 }
 
+// refuseStoppedPromotion reports a promotion that began and did not finish, as
+// errAccountKeysMismatch. The items a reader looked at can still belong
+// together then: after the first write only the encryption private key is new,
+// and the public half names a key nobody here can open with any more.
+//
+// A reader calls it after its own reads. A promotion another process begins
+// later then counts as later than the whole read. Without a staged slot it
+// costs one read per slot.
+func refuseStoppedPromotion(store SecretStore) error {
+	for _, slot := range []accountKeySlot{pendingRecoveryAccountKeys, pendingAccountKeys} {
+		stopped, err := slot.promotionStopped(store)
+		if err != nil {
+			return err
+		}
+		if stopped {
+			return errAccountKeysMismatch
+		}
+	}
+	return nil
+}
+
 // GetActivePublicKeys returns the active public keys. While a promotion is
 // unfinished it refuses, as the two private key readers below do.
 func GetActivePublicKeys(store SecretStore) (AccountPublicKeys, error) {
 	keys, err := activeAccountKeys.publicKeys(store)
+	if err == nil {
+		err = refuseStoppedPromotion(store)
+	}
 	if err != nil {
 		return AccountPublicKeys{}, refuseMixedActiveKeys(store, err)
 	}
@@ -326,9 +350,9 @@ func GetPendingPublicKeys(store SecretStore) (AccountPublicKeys, error) {
 }
 
 // GetSigningPrivateKeyForUse returns the active signing private key PEM once
-// it is shown to be of the same generation as the encryption key record. The
-// caller moves it to protected memory. ErrSecretNotFound means the device
-// holds no account key.
+// it is shown to be of the same generation as the encryption key record and no
+// promotion is unfinished. The caller moves it to protected memory.
+// ErrSecretNotFound means the device holds no account key.
 func GetSigningPrivateKeyForUse(store SecretStore) (string, error) {
 	privateKey, err := GetPrivateKey(store)
 	if err != nil {
@@ -345,6 +369,9 @@ func GetSigningPrivateKeyForUse(store SecretStore) (string, error) {
 			err = errAccountKeysMismatch
 		}
 		private.Wipe()
+	}
+	if err == nil {
+		err = refuseStoppedPromotion(store)
 	}
 	if err != nil {
 		return "", refuseMixedActiveKeys(store, err)
@@ -364,6 +391,9 @@ func GetEncryptionPrivateKeyForUse(store SecretStore) (string, error) {
 		err = encryptionPrivateKeyMatches(privateKey, public.Encryption)
 	} else if errors.Is(err, ErrSecretNotFound) {
 		err = errAccountKeysMismatch
+	}
+	if err == nil {
+		err = refuseStoppedPromotion(store)
 	}
 	if err != nil {
 		return "", refuseMixedActiveKeys(store, err)
