@@ -73,7 +73,7 @@ func HandleRotateUserKeypairPrepare(d Deps, req proto.RotateUserKeypairPrepareRe
 
 	if err := keychain.StagePendingAccountKeys(d.Store, keys.stored()); err != nil {
 		dropPending()
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "save pending keys: "+err.Error())
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "save pending keys: "+err.Error()))
 	}
 
 	// sign the challenge with ACTIVE (OLD) signing key (proves OLD ownership)

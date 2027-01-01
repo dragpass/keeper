@@ -95,7 +95,7 @@ func HandleAuthSignupPrepare(d Deps, req proto.AuthSignupPrepareRequest) proto.B
 	// accepted the signup.
 	if err := keychain.StagePendingAccountKeys(d.Store, keys.stored()); err != nil {
 		d.Logger.Printf("signup prepare error: staging the account keys failed: %v", err)
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the account keys failed: "+err.Error())
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the account keys failed: "+err.Error()))
 	}
 	// Written last: a prepare that stops before this leaves a staged key no
 	// retry can match, which the App aborts or signs in with.

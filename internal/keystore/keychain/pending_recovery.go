@@ -17,10 +17,11 @@ import (
 var ErrSessionCodeUnopened = errors.New("session code does not open with any local key")
 
 // StagePendingRecoveryKeypair replaces the recovery pending slots. A retried
-// prepare overwrites only these.
+// prepare overwrites only these. It refuses with ErrAccountKeyStaged while the
+// promotion of the keys already there is unfinished.
 func StagePendingRecoveryKeypair(store SecretStore, keys AccountKeys) error {
 	return withPersonalKeyBundleLock(store, func() error {
-		return pendingRecoveryAccountKeys.write(store, keys, nil)
+		return pendingRecoveryAccountKeys.stageLocked(store, keys, ErrAccountKeyStaged)
 	})
 }
 

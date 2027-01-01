@@ -192,6 +192,21 @@ func (s accountKeySlot) promotionStopped(store SecretStore) (bool, error) {
 	return same > 0 && same < len(items), nil
 }
 
+// stageLocked replaces the slot's keys. It refuses with refusal while their
+// promotion is unfinished: the slot is then the only complete set here, and
+// the server holds those keys. Another slot's unfinished promotion does not
+// matter, since that slot is not touched.
+func (s accountKeySlot) stageLocked(store SecretStore, keys AccountKeys, refusal error) error {
+	stopped, err := s.promotionStopped(store)
+	if err != nil {
+		return err
+	}
+	if stopped {
+		return refusal
+	}
+	return s.write(store, keys, nil)
+}
+
 // promoteAccountKeys copies the staged keys over the active items. The caller removes
 // the staged slot afterwards.
 func promoteAccountKeys(store SecretStore, keys AccountKeys) error {

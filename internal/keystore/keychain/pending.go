@@ -35,10 +35,11 @@ func DeletePendingPublicKey(store SecretStore) error {
 }
 
 // StagePendingAccountKeys replaces the keys staged by a signup or a key
-// rotation.
+// rotation. It refuses with ErrAccountKeyRotationPending while the promotion
+// of those already there is unfinished.
 func StagePendingAccountKeys(store SecretStore, keys AccountKeys) error {
 	return withPersonalKeyBundleLock(store, func() error {
-		return pendingAccountKeys.write(store, keys, nil)
+		return pendingAccountKeys.stageLocked(store, keys, ErrAccountKeyRotationPending)
 	})
 }
 

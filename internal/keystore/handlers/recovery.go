@@ -131,7 +131,7 @@ func generateKeypairWithRecoveryWrapKey(
 			_ = keychain.DeletePendingKeyTransparencyEvent(d.Store, pendingEventID)
 		}
 		d.Logger.Printf("recovery wrap error: staging the new keypair failed: %v", err)
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the recovery keypair failed: "+err.Error())
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the recovery keypair failed: "+err.Error()))
 	}
 
 	d.Logger.Println("recovery keypair generated, wrapped, staged, and declared")
