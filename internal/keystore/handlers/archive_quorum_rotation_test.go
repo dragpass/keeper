@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"strings"
@@ -32,21 +33,21 @@ func TestRotationToStagedUsesSignedRowsAndLocalTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := beginOrgSession(t, f.deps, split.OrgID)
-	sessionPub, err := crypto.ParsePublicKey(session.SessionPublicKey)
+	sessionPub, err := cryptotest.ParsePublicKey(session.SessionPublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req := proto.ArchiveRotationRequest{OrgID: split.OrgID, OperationID: split.OperationID, SessionID: splitTestOther, ConfigDigest: split.ConfigDigest}
 	for i, s := range sh {
-		wk, ct, err := crypto.HybridWrap(sessionPub, crypto.SerializeShare(s))
+		wk, ct, err := crypto.HybridWrap(cryptotest.Public(sessionPub), crypto.SerializeShare(s))
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.Shares = append(req.Shares, proto.RotationShare{AccountID: splitTestRecipientAccounts[i], Index: i + 1, WrappedKey: wk, Ciphertext: ct})
 	}
 	group := sessionGrantContext(split.OrgID)
-	oldPub, _ := crypto.ParsePublicKey(f.archive)
-	cipher, err := wrapGrant(oldPub, sessionTestDEK(), group)
+	oldPub, _ := cryptotest.ParsePublicKey(f.archive)
+	cipher, err := wrapGrant(cryptotest.Public(oldPub), sessionTestDEK(), group)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,9 +101,9 @@ func TestRotationToStagedUsesSignedRowsAndLocalTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	targetPriv, _ := crypto.ParsePrivateKey(targetPEM)
+	targetPriv, _ := cryptotest.ParsePrivateKey(targetPEM)
 	enc, _ := base64.StdEncoding.DecodeString(outputs[0].Wrapped)
-	recovered, err := unwrapGrant(targetPriv, enc, group)
+	recovered, err := unwrapGrant(cryptotest.Private(targetPriv), enc, group)
 	if err != nil || !bytes.Equal(recovered, sessionTestDEK()) {
 		t.Fatal("re-wrapped grant did not open with original policy")
 	}

@@ -226,7 +226,7 @@ func verifyRotationStatement(statement proto.KeyRotationStatement) error {
 }
 
 func verifyStatementSignature(publicKeyPEM []byte, signatureB64, canonical string) error {
-	publicKey, err := crypto.ParsePublicKey(string(publicKeyPEM))
+	publicKey, err := crypto.AccountKey.ParsePublic(string(publicKeyPEM))
 	if err != nil {
 		return err
 	}

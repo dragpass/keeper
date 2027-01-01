@@ -11,7 +11,6 @@
 package handlers
 
 import (
-	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -36,7 +35,7 @@ func HandleGroupDEKGenerateAndOpen(d Deps, req proto.GroupDEKGenerateAndOpenRequ
 		return errs.Response(err)
 	}
 
-	myPubKey, err := crypto.ParsePublicKey(req.MyPublicKey)
+	myPubKey, err := crypto.AccountKey.ParsePublic(req.MyPublicKey)
 	if err != nil {
 		d.Logger.Printf("group dek generate error: failed to parse my public key: %v", err)
 		return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse my public key: "+err.Error())
@@ -196,7 +195,7 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 
 	// Parse every recipient public key up front so a bad key fails before we
 	// unwrap the raw Group DEK.
-	recipientKeys := make([]*rsa.PublicKey, len(recipients))
+	recipientKeys := make([]*crypto.PublicKey, len(recipients))
 	checks := make([]peerKeyPinCheck, len(recipients))
 	pinEnforced := false
 	for i, recipient := range recipients {

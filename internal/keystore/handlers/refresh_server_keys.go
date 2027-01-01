@@ -8,8 +8,6 @@ package handlers
 
 import (
 	"bytes"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
@@ -17,6 +15,7 @@ import (
 	"slices"
 
 	"github.com/dragpass/keeper/internal/keystore/anchor"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -82,7 +81,7 @@ func (s ServerKeySetInput) signedContent() (anchor.ServerKeySet, error) {
 }
 
 // checkServerPublicKeyPEM accepts exactly one PKIX `PUBLIC KEY` PEM block
-// holding an RSA key. ariadne's rootsig.ParsePublicKeyPEM also takes a
+// holding a key the server key role accepts. ariadne's rootsig.ParsePublicKeyPEM also takes a
 // PKCS#1 `RSA PUBLIC KEY` block, but the verifier here parses PKIX only, so
 // such a key would install and then never verify; Keeper refuses it up
 // front.
@@ -97,14 +96,16 @@ func checkServerPublicKeyPEM(text string) error {
 	if block.Type != "PUBLIC KEY" {
 		return fmt.Errorf("public_key_pem block type %q is not a PKIX public key", block.Type)
 	}
-	key, err := x509.ParsePKIXPublicKey(block.Bytes)
-	if err != nil {
+	switch _, err := crypto.ServerKey.ParsePublic(text); {
+	case err == nil:
+		return nil
+	case errors.Is(err, crypto.ErrKeyAlgorithm):
+		return errors.New("public_key_pem is not an RSA key")
+	case errors.Is(err, crypto.ErrKeyParameters):
+		return errors.New("public_key_pem key size is not accepted")
+	default:
 		return errors.New("public_key_pem is a malformed PKIX public key")
 	}
-	if _, ok := key.(*rsa.PublicKey); !ok {
-		return errors.New("public_key_pem is not an RSA key")
-	}
-	return nil
 }
 
 // RefreshServerKeysResponseData is the action response.

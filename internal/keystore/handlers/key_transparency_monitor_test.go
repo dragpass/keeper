@@ -9,6 +9,7 @@ import (
 	"time"
 
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/keytransparency"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -29,11 +30,11 @@ func TestKeyTransparencyMonitorVerifiesAndClassifiesAccountEvents(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldPrivate, err := keepercrypto.ParsePrivateKey(oldKey.PrivateKey)
+	oldPrivate, err := cryptotest.ParsePrivateKey(oldKey.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	newPrivate, err := keepercrypto.ParsePrivateKey(newKey.PrivateKey)
+	newPrivate, err := cryptotest.ParsePrivateKey(newKey.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,11 +45,11 @@ func TestKeyTransparencyMonitorVerifiesAndClassifiesAccountEvents(t *testing.T) 
 		OldPublicKey: base64.StdEncoding.EncodeToString([]byte(oldKey.PublicKey)),
 		NewPublicKey: base64.StdEncoding.EncodeToString([]byte(newKey.PublicKey)),
 	}
-	oldSignature, err := keepercrypto.SignData(oldPrivate, rotation.Canonical())
+	oldSignature, err := keepercrypto.SignData(cryptotest.Private(oldPrivate), rotation.Canonical())
 	if err != nil {
 		t.Fatal(err)
 	}
-	newSignature, err := keepercrypto.SignData(newPrivate, rotation.Canonical())
+	newSignature, err := keepercrypto.SignData(cryptotest.Private(newPrivate), rotation.Canonical())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,12 +107,12 @@ func TestKeyTransparencyMonitorVerifiesAccountEnrollment(t *testing.T) {
 	}
 	pem := []byte(pair.PublicKey)
 	fingerprint := keepercrypto.AccountKeyFingerprint(pem)
-	privateKey, err := keepercrypto.ParsePrivateKey(pair.PrivateKey)
+	privateKey, err := cryptotest.ParsePrivateKey(pair.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	canonical := proto.AccountKeyEnrollmentCanonical(accountID, fingerprint)
-	signature, err := keepercrypto.SignData(privateKey, canonical)
+	signature, err := keepercrypto.SignData(cryptotest.Private(privateKey), canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,11 +160,11 @@ func TestKeyTransparencyMonitorKnowsTheEnrollmentOfItsOwnKey(t *testing.T) {
 	}
 	pem := []byte(pair.PublicKey)
 	fingerprint := keepercrypto.AccountKeyFingerprint(pem)
-	privateKey, err := keepercrypto.ParsePrivateKey(pair.PrivateKey)
+	privateKey, err := cryptotest.ParsePrivateKey(pair.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature, err := keepercrypto.SignData(privateKey, proto.AccountKeyEnrollmentCanonical(accountID, fingerprint))
+	signature, err := keepercrypto.SignData(cryptotest.Private(privateKey), proto.AccountKeyEnrollmentCanonical(accountID, fingerprint))
 	if err != nil {
 		t.Fatal(err)
 	}

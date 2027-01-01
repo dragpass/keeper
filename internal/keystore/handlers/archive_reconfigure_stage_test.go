@@ -18,6 +18,7 @@ import (
 
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -93,11 +94,11 @@ func TestArchiveReconfigureStage_StagesWithoutTouchingActiveOrRotationSlots(t *t
 	slot := keychain.OrgArchiveReconfigurationSlot(testOrgA)
 	priv, _ := slot.GetPrivate(store)
 	pub, _ := slot.GetPublic(store)
-	parsed, err := crypto.ParsePrivateKey(priv)
+	parsed, err := cryptotest.ParsePrivateKey(priv)
 	if err != nil {
 		t.Fatalf("staged private key: %v", err)
 	}
-	derived, _ := crypto.PublicKeyToPEM(&parsed.PublicKey)
+	derived, _ := crypto.PublicKeyToPEM(cryptotest.Public(&parsed.PublicKey))
 	if derived != pub || pub != data.PublicKey || data.Fingerprint != fingerprintBase64Public(pub) {
 		t.Fatal("the answered key is not the staged pair")
 	}
@@ -481,11 +482,11 @@ func TestOrdinaryArchiveOperationsIgnoreReconfigurationPrivateKey(t *testing.T) 
 	target := stage.Data.(proto.ArchiveReconfigureStageResponseData)
 	probe := &sessionReadProbe{SecretStore: store, account: keychain.OrgArchiveReconfigurationSlot(testOrgA).PrivateAccount}
 	d.Store = probe
-	pub, err := crypto.ParsePublicKey(target.PublicKey)
+	pub, err := cryptotest.ParsePublicKey(target.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, ciphertext, err := crypto.HybridWrap(pub, []byte("test share"))
+	wrapped, ciphertext, err := crypto.HybridWrap(cryptotest.Public(pub), []byte("test share"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,6 +48,7 @@ import (
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
@@ -104,7 +105,7 @@ func TestMain(m *testing.M) {
 
 func sign(t *testing.T, token string) string {
 	t.Helper()
-	sig, err := crypto.SignData(serverKey, token)
+	sig, err := crypto.SignData(cryptotest.Private(serverKey), token)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/keytransparency"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -29,11 +30,11 @@ func TestArchiveShareRewrapRefusesMissingDecision(t *testing.T) {
 	if err := keychain.SaveAccountArchivePrivateKey(store, owner.PrivateKey); err != nil {
 		t.Fatal(err)
 	}
-	pub, err := crypto.ParsePublicKey(owner.PublicKey)
+	pub, err := cryptotest.ParsePublicKey(owner.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wk, ct, err := crypto.HybridWrap(pub, []byte("test share"))
+	wk, ct, err := crypto.HybridWrap(cryptotest.Public(pub), []byte("test share"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,11 +80,11 @@ func archiveShareFixture(t *testing.T, opt archiveShareFixtureOptions) (*auditFi
 	if err := keychain.SaveAccountArchivePrivateKey(f.store, owner.PrivateKey); err != nil {
 		t.Fatal(err)
 	}
-	pub, err := crypto.ParsePublicKey(owner.PublicKey)
+	pub, err := cryptotest.ParsePublicKey(owner.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wk, ct, err := crypto.HybridWrap(pub, []byte("test share"))
+	wk, ct, err := crypto.HybridWrap(cryptotest.Public(pub), []byte("test share"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,11 +125,11 @@ func TestArchiveShareAuthorizedRoundTripAndReplay(t *testing.T) {
 		t.Fatal("valid authorized execution refused")
 	}
 	out := response.Data.(proto.ArchiveShareRewrapResponseData)
-	priv, err := crypto.ParsePrivateKey(privateKey)
+	priv, err := cryptotest.ParsePrivateKey(privateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := crypto.HybridUnwrap(priv, out.WrappedKey, out.Ciphertext)
+	opened, err := crypto.HybridUnwrap(cryptotest.Private(priv), out.WrappedKey, out.Ciphertext)
 	if err != nil || string(opened) != "test share" {
 		t.Fatal("authorized share did not round trip")
 	}
@@ -257,7 +258,7 @@ func signedRequesterAttachment(t *testing.T, f *auditFixture, req proto.ArchiveS
 	if err != nil {
 		t.Fatal(err)
 	}
-	rsaSig, err := crypto.SignData(account.priv, canonical)
+	rsaSig, err := crypto.SignData(cryptotest.Private(account.priv), canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +313,7 @@ func signedRequesterAttachment(t *testing.T, f *auditFixture, req proto.ArchiveS
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, ciphertext, err := crypto.HybridWrap(approver, raw)
+	wrapped, ciphertext, err := crypto.HybridWrap(cryptotest.Public(approver), raw)
 	if err != nil {
 		t.Fatal(err)
 	}

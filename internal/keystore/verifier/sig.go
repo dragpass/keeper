@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/golang-jwt/jwt/v4"
-
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 )
@@ -37,7 +35,7 @@ func VerifyServerSig(store keychain.SecretStore, token string, sigB64 string, se
 	if err != nil {
 		return fmt.Errorf("failed to get server public key: %w", err)
 	}
-	pub, err := jwt.ParseRSAPublicKeyFromPEM([]byte(pem))
+	pub, err := crypto.ServerKey.ParsePublic(pem)
 	if err != nil {
 		return fmt.Errorf("failed to parse server public key: %w", err)
 	}

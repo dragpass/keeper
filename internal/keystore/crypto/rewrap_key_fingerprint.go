@@ -1,22 +1,13 @@
 package crypto
 
-import (
-	"crypto/sha256"
-	"crypto/x509"
-	"encoding/hex"
-)
-
-// RewrapKeyFingerprint identifies the RSA key Keeper actually parses for a
-// signed rewrap decision. Account pins still hash the exact PEM bytes.
+// RewrapKeyFingerprint identifies the key Keeper actually parses for a
+// signed rewrap decision: the hex SHA-256 of its DER SubjectPublicKeyInfo.
+// Account pins still hash the exact PEM bytes. It identifies a key of any
+// size; whether a use accepts the key is its role's decision.
 func RewrapKeyFingerprint(publicKeyPEM string) (string, error) {
-	key, err := ParsePublicKey(publicKeyPEM)
+	key, err := parseRSAPublic(publicKeyPEM)
 	if err != nil {
 		return "", err
 	}
-	der, err := x509.MarshalPKIXPublicKey(key)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(der)
-	return hex.EncodeToString(sum[:]), nil
+	return (&PublicKey{rsa: key}).SPKIFingerprint()
 }

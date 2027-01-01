@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -137,11 +138,11 @@ func (s *recoveryStage) prepare(t *testing.T) proto.AuthRecoveryPrepareResponseD
 // session code encrypted to the public key it accepted.
 func serverSessionCode(t *testing.T, publicKeyPEM, code string) string {
 	t.Helper()
-	publicKey, err := crypto.ParsePublicKey(publicKeyPEM)
+	publicKey, err := cryptotest.ParsePublicKey(publicKeyPEM)
 	if err != nil {
 		t.Fatalf("ParsePublicKey: %v", err)
 	}
-	encrypted, err := crypto.EncryptData(publicKey, []byte(code))
+	encrypted, err := crypto.EncryptData(cryptotest.Public(publicKey), []byte(code))
 	if err != nil {
 		t.Fatalf("EncryptData: %v", err)
 	}
@@ -376,7 +377,7 @@ func TestDEKRewrapWithOldKeyToSelf(t *testing.T) {
 	stage := newRecoveryStage(t, false)
 	prepared := stage.prepare(t)
 	groupDEK := bytes.Repeat([]byte{0x5a}, 32)
-	wrappedForOld, err := crypto.EncryptData(&stage.oldKey.priv.PublicKey, groupDEK)
+	wrappedForOld, err := crypto.EncryptData(cryptotest.Public(&stage.oldKey.priv.PublicKey), groupDEK)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,11 +405,11 @@ func TestDEKRewrapWithOldKeyToSelf(t *testing.T) {
 		t.Fatal(err)
 	}
 	activePrivate, _ := keychain.GetPrivateKey(stage.store)
-	newPrivate, err := crypto.ParsePrivateKey(activePrivate)
+	newPrivate, err := cryptotest.ParsePrivateKey(activePrivate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := crypto.DecryptData(newPrivate, rewrapped)
+	opened, err := crypto.DecryptData(cryptotest.Private(newPrivate), rewrapped)
 	if err != nil || !bytes.Equal(opened, groupDEK) {
 		t.Fatalf("the rewrap does not open with the promoted key: %v", err)
 	}
@@ -425,7 +426,7 @@ func TestDEKRewrapWithOldKeyToSelf(t *testing.T) {
 func TestDEKRewrapWithOldKeyToSelfRefusesTheUnrotatedKey(t *testing.T) {
 	stage := newRecoveryStage(t, true)
 	handle := openTestRecoverySession(t, stage.deps, stage.oldKey.pair.PrivateKey)
-	wrapped, err := crypto.EncryptData(&stage.oldKey.priv.PublicKey, bytes.Repeat([]byte{0x11}, 32))
+	wrapped, err := crypto.EncryptData(cryptotest.Public(&stage.oldKey.priv.PublicKey), bytes.Repeat([]byte{0x11}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}

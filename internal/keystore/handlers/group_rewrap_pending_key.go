@@ -26,7 +26,7 @@ func HandleDEKRewrapToPendingKey(d Deps, req proto.DEKRewrapForMemberRequest) pr
 	if err != nil || pendingPEM == "" {
 		return deny()
 	}
-	pending, err := crypto.ParsePublicKey(pendingPEM)
+	pending, err := crypto.AccountKey.ParsePublic(pendingPEM)
 	if err != nil {
 		return deny()
 	}

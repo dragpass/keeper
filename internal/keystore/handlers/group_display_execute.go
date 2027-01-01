@@ -1,11 +1,8 @@
 package handlers
 
 import (
-	"crypto/ecdh"
-	"crypto/ecdsa"
 	"crypto/hkdf"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -81,23 +78,7 @@ func HandleGroupDisplayExecute(d Deps, payload json.RawMessage) proto.BaseRespon
 	if err := verifyAndConsumeCurrentGroupDisplayDecision(d, req.Decision, req.Prepare.GroupHandle); err != nil {
 		return deny()
 	}
-	parsedFrameKey, err := x509.ParsePKIXPublicKey(frameSPKI)
-	if err != nil {
-		return deny()
-	}
-	frameECDSA, ok := parsedFrameKey.(*ecdsa.PublicKey)
-	if !ok {
-		return deny()
-	}
-	frameECDH, err := frameECDSA.ECDH()
-	if err != nil {
-		return deny()
-	}
-	keeperKey, err := ecdh.P256().GenerateKey(d.Random())
-	if err != nil {
-		return deny()
-	}
-	shared, err := keeperKey.ECDH(frameECDH)
+	keeperSPKI, shared, err := crypto.AgreeWithFrame(d.Random(), frameSPKI)
 	if err != nil {
 		return deny()
 	}
@@ -108,10 +89,6 @@ func HandleGroupDisplayExecute(d Deps, payload json.RawMessage) proto.BaseRespon
 		return deny()
 	}
 	defer secure.Zeroize(key)
-	keeperSPKI, err := x509.MarshalPKIXPublicKey(keeperKey.PublicKey())
-	if err != nil {
-		return deny()
-	}
 	var sealedIV, sealedCiphertext []byte
 	useErr := d.GroupSessions.UseLabeled(req.Prepare.GroupHandle, func(groupDEK []byte, label sessions.Label) error {
 		if d.Now().Unix() >= req.Decision.ExpiresAt ||

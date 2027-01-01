@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
@@ -24,7 +25,7 @@ func TestCommitMembers_TheAttestationIsBoundToItsCommit(t *testing.T) {
 		ServerKeyVersion: msgServerKeyVersion,
 	}
 	slices.Sort(a.MemberAccountIDs)
-	sig, err := crypto.SignData(f.key, proto.MLSCommitAttestationCanonical(chatConvID, 3, hex.EncodeToString(sum[:]), a))
+	sig, err := crypto.SignData(cryptotest.Private(f.key), proto.MLSCommitAttestationCanonical(chatConvID, 3, hex.EncodeToString(sum[:]), a))
 	if err != nil {
 		t.Fatal(err)
 	}

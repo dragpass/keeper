@@ -15,6 +15,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -36,7 +37,7 @@ func TestChatState_AV3PermitIsRefused(t *testing.T) {
 		strconv.FormatInt(p.IssuedAt, 10), strconv.FormatInt(p.ExpiresAt, 10),
 		strconv.FormatUint(uint64(p.ServerKeyVersion), 10),
 	}, "|")
-	sig, err := crypto.SignData(f.key, v3)
+	sig, err := crypto.SignData(cryptotest.Private(f.key), v3)
 	if err != nil {
 		t.Fatal(err)
 	}

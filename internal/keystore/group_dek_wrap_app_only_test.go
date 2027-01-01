@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
@@ -27,11 +28,11 @@ func groupDEKWrapFrames(t *testing.T, app *App) map[string][]byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ownKey, err := keepercrypto.ParsePublicKey(ownPEM)
+	ownKey, err := cryptotest.ParsePublicKey(ownPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, err := keepercrypto.EncryptData(ownKey, make([]byte, 32))
+	wrapped, err := keepercrypto.EncryptData(cryptotest.Public(ownKey), make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}

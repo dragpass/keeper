@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 )
 
 // withTempRootPublicKey temporarily sets the package var
@@ -32,7 +33,7 @@ func generateRootKeypairForTest(t *testing.T) (*rsa.PrivateKey, string) {
 	if err != nil {
 		t.Fatalf("generate keypair: %v", err)
 	}
-	priv, err := keepercrypto.ParsePrivateKey(kp.PrivateKey)
+	priv, err := cryptotest.ParsePrivateKey(kp.PrivateKey)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}

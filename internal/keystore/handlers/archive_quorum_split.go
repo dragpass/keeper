@@ -17,7 +17,6 @@
 package handlers
 
 import (
-	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -70,7 +69,7 @@ func prepareArchiveKeySplit(d Deps, req proto.ArchiveKeySplitRequest, binding ar
 	defer archiveSplitPreparationMu.Unlock()
 
 	// Parse all recipient keys before touching the archive key — fail early.
-	pubs := make([]*rsa.PublicKey, len(req.RecipientPublicKeys))
+	pubs := make([]*crypto.PublicKey, len(req.RecipientPublicKeys))
 	for i, pem := range req.RecipientPublicKeys {
 		pk, err := crypto.ParsePublicKey(pem)
 		if err != nil {
@@ -128,7 +127,7 @@ func prepareArchiveKeySplit(d Deps, req proto.ArchiveKeySplitRequest, binding ar
 	})
 }
 
-func splitArchiveSlot(d Deps, req proto.ArchiveKeySplitRequest, binding archiveSplitBinding, pubs []*rsa.PublicKey, slot keychain.ArchiveKeySlot, activePublic string) proto.BaseResponse {
+func splitArchiveSlot(d Deps, req proto.ArchiveKeySplitRequest, binding archiveSplitBinding, pubs []*crypto.PublicKey, slot keychain.ArchiveKeySlot, activePublic string) proto.BaseResponse {
 	// The decision changes on every retry; the journal names the request only.
 	req.Decision = nil
 	req.ReconfigurationDecision = nil
@@ -190,7 +189,7 @@ func splitArchiveSlot(d Deps, req proto.ArchiveKeySplitRequest, binding archiveS
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to parse archive private key: "+err.Error())
 	}
-	splitPubPEM, err := crypto.PublicKeyToPEM(&splitPriv.PublicKey)
+	splitPubPEM, err := crypto.PublicKeyToPEM(splitPriv.Public())
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to derive archive public key: "+err.Error())
 	}
@@ -251,7 +250,7 @@ func rewrapArchiveShare(d Deps, req proto.ArchiveShareRewrapRequest) proto.BaseR
 		return errs.Response(err)
 	}
 
-	sessionPub, err := crypto.ParsePublicKey(req.SessionPublicKey)
+	sessionPub, err := crypto.ArchiveSessionKey.ParsePublic(req.SessionPublicKey)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse session_public_key: "+err.Error())
 	}

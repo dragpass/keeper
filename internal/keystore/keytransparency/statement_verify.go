@@ -150,7 +150,7 @@ func verifyLeafBinding(declaration proto.MLSLeafDeclaration, accountPublicKey st
 }
 
 func verifyAccountSignature(publicKeyPEM, signatureB64, canonical string) error {
-	publicKey, err := crypto.ParsePublicKey(publicKeyPEM)
+	publicKey, err := crypto.AccountKey.ParsePublic(publicKeyPEM)
 	if err != nil {
 		return err
 	}
@@ -162,7 +162,7 @@ func verifyAccountSignature(publicKeyPEM, signatureB64, canonical string) error 
 }
 
 func verifyAccountSignatureBytes(publicKeyPEM string, signature []byte, canonical string) error {
-	publicKey, err := crypto.ParsePublicKey(publicKeyPEM)
+	publicKey, err := crypto.AccountKey.ParsePublic(publicKeyPEM)
 	if err != nil {
 		return err
 	}

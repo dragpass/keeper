@@ -11,6 +11,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore"
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -31,7 +32,7 @@ func (exactServerVerifier) Verify(token, sig string, _ uint) error {
 
 func verifySigned(t *testing.T, publicKeyPEM, data, signature string) bool {
 	t.Helper()
-	key, err := keepercrypto.ParsePublicKey(publicKeyPEM)
+	key, err := cryptotest.ParsePublicKey(publicKeyPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func verifySigned(t *testing.T, publicKeyPEM, data, signature string) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return keepercrypto.VerifySignature(key, data, raw) == nil
+	return keepercrypto.VerifySignature(cryptotest.Public(key), data, raw) == nil
 }
 
 // A signup the server accepted whose page was lost before save_session_code:

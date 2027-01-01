@@ -16,7 +16,6 @@
 package handlers
 
 import (
-	"crypto/rsa"
 	"encoding/base64"
 	"fmt"
 	"time"
@@ -91,7 +90,7 @@ func combineArchiveForAccount(d Deps, orgID, decisionAccount string, req proto.A
 	}
 
 	recipients := req.Recipients
-	pubs := make([]*rsa.PublicKey, len(recipients))
+	pubs := make([]*crypto.PublicKey, len(recipients))
 	checks := make([]peerKeyPinCheck, len(recipients))
 	for i, recipient := range recipients {
 		pk, err := crypto.ParsePublicKey(recipient.PublicKey)

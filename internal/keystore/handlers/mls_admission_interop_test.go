@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
@@ -41,7 +41,7 @@ func TestCommitAdmissionFromAPIRoute(t *testing.T) {
 	if a.Validate("commit_attestation") != nil {
 		t.Fatal("invalid receipt shape")
 	}
-	public, err := crypto.ParsePublicKey(fixture.PublicKey)
+	public, err := cryptotest.ParsePublicKey(fixture.PublicKey)
 	if err != nil {
 		t.Fatal("invalid fixture public key")
 	}

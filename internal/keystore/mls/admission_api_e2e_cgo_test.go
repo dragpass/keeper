@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/mls"
@@ -93,7 +94,7 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 			if wire.ConversationID != conv || wire.Row.Epoch != before+1 || wire.Row.Commit != base64.StdEncoding.EncodeToString(commit) || a == nil || a.Admission == nil || (!tc.posted && a.Admission.AdmittedAt != at) || (tc.posted && (a.Admission.AdmittedAt < h.IssuedAt || a.Admission.AdmittedAt >= h.ExpiresAt)) {
 				t.Fatal("API response binding mismatch")
 			}
-			key, err := crypto.ParsePublicKey(wire.PublicKey)
+			key, err := cryptotest.ParsePublicKey(wire.PublicKey)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -103,7 +104,7 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 				{proto.MLSCommitAdmissionCanonical(conv, before+1, hex.EncodeToString(digest[:]), *a.Admission), a.Admission.Signature},
 			} {
 				sig, e := base64.StdEncoding.DecodeString(signed.signature)
-				if e != nil || crypto.VerifySignature(key, signed.canonical, sig) != nil {
+				if e != nil || crypto.VerifySignature(cryptotest.Public(key), signed.canonical, sig) != nil {
 					t.Fatal("API signature invalid")
 				}
 			}
@@ -138,7 +139,7 @@ func TestSuccession_APISignedAdmission(t *testing.T) {
 			// A separate local permit key exercises the handler permit gate.
 			// The admission remains signed only by the API fixture's key.
 			permit := proto.ChatStatePermit{AccountID: accountC, OrgID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", ConversationID: conv, PendingRemovalAccountIDs: []string{}, PendingLeafReplacements: []proto.ChatStateLeafReplacement{}, PendingDeviceRevocations: []proto.MLSDeviceRef{}, IssuedAt: now, ExpiresAt: now + proto.ChatStatePermitTTLSeconds, ServerKeyVersion: 90001}
-			sig, e := crypto.SignData(s.carol.priv, proto.ChatStatePermitCanonical(permit))
+			sig, e := crypto.SignData(cryptotest.Private(s.carol.priv), proto.ChatStatePermitCanonical(permit))
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -243,5 +244,5 @@ func (keys admissionInteropKeys) Verify(data, signature string, version uint) er
 	if err != nil {
 		return err
 	}
-	return crypto.VerifySignature(key, data, sig)
+	return crypto.VerifySignature(cryptotest.Public(key), data, sig)
 }

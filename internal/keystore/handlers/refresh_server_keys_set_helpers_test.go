@@ -20,6 +20,7 @@ import (
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/anchor"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -64,7 +65,7 @@ func serverKeyForTest(t *testing.T, n int) testServerKey {
 // signToken signs token with the server key, as the server signs decisions.
 func (k testServerKey) signToken(t *testing.T, token string) string {
 	t.Helper()
-	sig, err := crypto.SignData(k.priv, token)
+	sig, err := crypto.SignData(cryptotest.Private(k.priv), token)
 	if err != nil {
 		t.Fatal(err)
 	}

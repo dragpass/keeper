@@ -1,13 +1,10 @@
 package handlers
 
 import (
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"github.com/awnumar/memguard"
-	"math/big"
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
@@ -150,7 +147,7 @@ func HandleArchiveQuorumCombineToStaged(d Deps, r proto.ArchiveRotationExecute) 
 		return rotationRefused()
 	}
 	defer clearRotationPrivate(source)
-	pub, err := crypto.ParsePublicKey(target.public)
+	pub, err := crypto.ArchiveKey.ParsePublic(target.public)
 	if err != nil {
 		return rotationRefused()
 	}
@@ -178,47 +175,26 @@ func HandleArchiveQuorumCombineToStaged(d Deps, r proto.ArchiveRotationExecute) 
 	})
 }
 
-func parseRotationPrivate(raw []byte) (*rsa.PrivateKey, error) {
+func parseRotationPrivate(raw []byte) (*crypto.PrivateKey, error) {
 	block, _ := pem.Decode(raw)
 	if block == nil {
 		return nil, errRotationUnavailable
 	}
 	defer secure.Zeroize(block.Bytes)
-	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	key, err := crypto.ParsePrivateKeyDER(block.Bytes)
 	if err != nil {
 		return nil, errRotationUnavailable
 	}
-	rsaKey, ok := key.(*rsa.PrivateKey)
-	if !ok {
-		return nil, errRotationUnavailable
-	}
-	return rsaKey, nil
+	return key, nil
 }
 
-// Clear the private integer storage Go exposes. The RSA implementation may
-// keep internal precomputations outside these fields until garbage collection.
-func clearRotationPrivate(key *rsa.PrivateKey) {
-	clearInt := func(x *big.Int) {
-		if x != nil {
-			clear(x.Bits())
-		}
-	}
-	clearInt(key.D)
-	for _, p := range key.Primes {
-		clearInt(p)
-	}
-	clearInt(key.Precomputed.Dp)
-	clearInt(key.Precomputed.Dq)
-	clearInt(key.Precomputed.Qinv)
-	for _, v := range key.Precomputed.CRTValues {
-		clearInt(v.Exp)
-		clearInt(v.Coeff)
-		clearInt(v.R)
-	}
-	*key = rsa.PrivateKey{}
+// clearRotationPrivate clears what Go exposes of the reconstructed key
+// (crypto.PrivateKey.Wipe).
+func clearRotationPrivate(key *crypto.PrivateKey) {
+	key.Wipe()
 }
 
-func reconstructRotationSource(sessionPEM []byte, rows []proto.RotationShare, sourceSPKI string) (*rsa.PrivateKey, error) {
+func reconstructRotationSource(sessionPEM []byte, rows []proto.RotationShare, sourceSPKI string) (*crypto.PrivateKey, error) {
 	key, err := parseRotationPrivate(sessionPEM)
 	if err != nil {
 		return nil, err
@@ -254,7 +230,7 @@ func reconstructRotationSource(sessionPEM []byte, rows []proto.RotationShare, so
 	if err != nil {
 		return nil, err
 	}
-	pub, err := crypto.PublicKeyToPEM(&source.PublicKey)
+	pub, err := crypto.PublicKeyToPEM(source.Public())
 	if err != nil {
 		clearRotationPrivate(source)
 		return nil, err
@@ -266,7 +242,7 @@ func reconstructRotationSource(sessionPEM []byte, rows []proto.RotationShare, so
 	}
 	return source, nil
 }
-func rotateOneGrant(source *rsa.PrivateKey, target *rsa.PublicKey, org string, g proto.RotationGrant) (string, error) {
+func rotateOneGrant(source *crypto.PrivateKey, target *crypto.PublicKey, org string, g proto.RotationGrant) (string, error) {
 	ciphertext, err := base64.StdEncoding.DecodeString(g.Wrapped)
 	if err != nil {
 		return "", err
@@ -364,7 +340,7 @@ func provenSessionKeyLocked(d Deps, orgID, account, want string) (archiveSession
 		return refuse(rotationRefused())
 	}
 	defer clearRotationPrivate(key)
-	pub, err := crypto.PublicKeyToPEM(&key.PublicKey)
+	pub, err := crypto.PublicKeyToPEM(key.Public())
 	if err != nil || pub != session.publicKey {
 		return refuse(rotationRefused())
 	}

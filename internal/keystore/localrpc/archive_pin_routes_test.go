@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -41,21 +42,21 @@ func TestArchiveQuorumCombineRouteTakesOnlyPinnedRecipients(t *testing.T) {
 	if err := remarshal(begun.Data, &sessionData); err != nil {
 		t.Fatal(err)
 	}
-	sessionPub, _ := crypto.ParsePublicKey(sessionData.SessionPublicKey)
+	sessionPub, _ := cryptotest.ParsePublicKey(sessionData.SessionPublicKey)
 	split, err := crypto.SplitSecret([]byte(archive.PrivateKey), 2, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	shares := make([]map[string]string, 2)
 	for i, share := range split {
-		wrappedKey, ciphertext, err := crypto.HybridWrap(sessionPub, crypto.SerializeShare(share))
+		wrappedKey, ciphertext, err := crypto.HybridWrap(cryptotest.Public(sessionPub), crypto.SerializeShare(share))
 		if err != nil {
 			t.Fatal(err)
 		}
 		shares[i] = map[string]string{"wrapped_key": wrappedKey, "ciphertext": ciphertext}
 	}
-	archivePub, _ := crypto.ParsePublicKey(archive.PublicKey)
-	wrappedOld, _ := crypto.EncryptData(archivePub, make([]byte, 32))
+	archivePub, _ := cryptotest.ParsePublicKey(archive.PublicKey)
+	wrappedOld, _ := crypto.EncryptData(cryptotest.Public(archivePub), make([]byte, 32))
 	member, stranger := routeKeypair(t), routeKeypair(t)
 	combine := func(extra map[string]any) (int, routeResult, string) {
 		payload := map[string]any{

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -26,11 +27,11 @@ const (
 
 func wrapToArchive(t *testing.T, publicPEM string, dek []byte) string {
 	t.Helper()
-	pub, err := crypto.ParsePublicKey(publicPEM)
+	pub, err := cryptotest.ParsePublicKey(publicPEM)
 	if err != nil {
 		t.Fatalf("ParsePublicKey: %v", err)
 	}
-	wrapped, err := crypto.EncryptData(pub, dek)
+	wrapped, err := crypto.EncryptData(cryptotest.Public(pub), dek)
 	if err != nil {
 		t.Fatalf("EncryptData: %v", err)
 	}
@@ -50,11 +51,11 @@ func rewrapAndOpen(t *testing.T, deps Deps, orgID, wrapped string, recipient *cr
 		t.Fatalf("rewrap (org %q): %s", orgID, resp.Error)
 	}
 	raw, _ := base64.StdEncoding.DecodeString(resp.Data.(proto.ArchiveUnwrapAndRewrapResponseData).EncryptedForOtherB64)
-	priv, err := crypto.ParsePrivateKey(recipient.PrivateKey)
+	priv, err := cryptotest.ParsePrivateKey(recipient.PrivateKey)
 	if err != nil {
 		t.Fatalf("ParsePrivateKey: %v", err)
 	}
-	dek, err := crypto.DecryptData(priv, raw)
+	dek, err := crypto.DecryptData(cryptotest.Private(priv), raw)
 	if err != nil {
 		t.Fatalf("open re-grant: %v", err)
 	}

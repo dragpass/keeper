@@ -109,7 +109,7 @@ func privateMatchesPublic(privatePEM []byte, public string) bool {
 		return false
 	}
 	defer clearRotationPrivate(key)
-	derived, err := crypto.PublicKeyToPEM(&key.PublicKey)
+	derived, err := crypto.PublicKeyToPEM(key.Public())
 	return err == nil && derived == public
 }
 func supplementContext(d Deps, r proto.SupplementPrevious) (archiveReconfigurationJournal, rotationTarget, error) {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/keytransparency"
@@ -49,8 +50,8 @@ func newArchiveSelfFixture(t *testing.T) archiveSelfFixture {
 	shares := split.Data.(proto.ArchiveKeySplitResponseData).Shares
 	session := HandleArchiveSessionBegin(deps, proto.ArchiveSessionBeginRequest{OrgID: testOrgA})
 	sessionPub := session.Data.(proto.ArchiveSessionBeginResponseData).SessionPublicKey
-	archivePub, _ := crypto.ParsePublicKey(archiveKP.PublicKey)
-	wrapped, _ := crypto.EncryptData(archivePub, make([]byte, 32))
+	archivePub, _ := cryptotest.ParsePublicKey(archiveKP.PublicKey)
+	wrapped, _ := crypto.EncryptData(cryptotest.Public(archivePub), make([]byte, 32))
 	return archiveSelfFixture{
 		deps: deps, store: store, own: own, staged: staged, foreign: foreign,
 		wrappedB64: base64.StdEncoding.EncodeToString(wrapped),
