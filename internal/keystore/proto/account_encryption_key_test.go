@@ -61,6 +61,12 @@ func TestVerifyAccountEncryptionKey(t *testing.T) {
 	} else {
 		tampered[10] = 'A'
 	}
+	respelled := strings.ReplaceAll(signing.PublicKey, "\n", "\r\n")
+	if respelledKey, err := crypto.AccountSigningKey.ParsePublic(respelled); err != nil {
+		t.Fatalf("the respelled PEM does not parse: %v", err)
+	} else if signingKey, err := crypto.AccountSigningKey.ParsePublic(signing.PublicKey); err != nil || !respelledKey.Equal(signingKey) {
+		t.Fatalf("the respelled PEM is another key (%v)", err)
+	}
 	cases := map[string]struct{ account, signing, encryption, alg, signature string }{
 		"signed by another key": {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg,
 			sign(otherSigning, account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg)},
@@ -84,7 +90,11 @@ func TestVerifyAccountEncryptionKey(t *testing.T) {
 		"no signature":                       {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, ""},
 		"a signature that is not Base64":     {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, "!"},
 		"no encryption key":                  {account, signing.PublicKey, "", AccountEncryptionKeyAlg, good},
-		"no account":                         {"", signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, good},
+		"the signing key itself": {account, signing.PublicKey, signing.PublicKey, AccountEncryptionKeyAlg,
+			sign(signing, account, signing.PublicKey, signing.PublicKey, AccountEncryptionKeyAlg)},
+		"the signing key in another PEM spelling": {account, signing.PublicKey, respelled, AccountEncryptionKeyAlg,
+			sign(signing, account, signing.PublicKey, respelled, AccountEncryptionKeyAlg)},
+		"no account": {"", signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, good},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

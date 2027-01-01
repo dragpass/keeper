@@ -309,6 +309,19 @@ func TestActiveKeysOfTwoGenerationsAreRefused(t *testing.T) {
 // Only a set that belongs together is staged, and half a staged slot is none.
 func TestStagingTakesOnlyAWholeSet(t *testing.T) {
 	good, other := newTestAccountKeys(t), newTestAccountKeys(t)
+	oneKey := good
+	oneKey.EncryptionPrivateKey, oneKey.EncryptionPublicKey = good.SigningPrivateKey, good.SigningPublicKey
+	signer, err := crypto.AccountSigningKey.ParsePrivate(good.SigningPrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := crypto.AccountKeyFingerprint([]byte(good.SigningPublicKey))
+	signature, err := crypto.SignData(signer, proto.AccountEncryptionKeyCanonical(
+		good.AccountID, fingerprint, fingerprint, proto.AccountEncryptionKeyAlg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oneKey.EncryptionKeySignature = base64.StdEncoding.EncodeToString(signature)
 	for name, edit := range map[string]func(*AccountKeys){
 		"another encryption private key": func(k *AccountKeys) { k.EncryptionPrivateKey = other.EncryptionPrivateKey },
 		"another encryption public key":  func(k *AccountKeys) { k.EncryptionPublicKey = other.EncryptionPublicKey },
@@ -317,6 +330,7 @@ func TestStagingTakesOnlyAWholeSet(t *testing.T) {
 		"another account":                func(k *AccountKeys) { k.AccountID = "22222222-2222-4222-8222-222222222222" },
 		"another statement":              func(k *AccountKeys) { k.EncryptionKeySignature = other.EncryptionKeySignature },
 		"no statement":                   func(k *AccountKeys) { k.EncryptionKeySignature = "" },
+		"one key for both uses":          func(k *AccountKeys) { *k = oneKey },
 	} {
 		bad := good
 		edit(&bad)

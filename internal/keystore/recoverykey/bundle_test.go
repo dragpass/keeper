@@ -6,12 +6,19 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 )
 
-const (
-	bundleTestSigning    = "-----BEGIN PRIVATE KEY-----\nc2lnbmlu/+==\nAAAA\n-----END PRIVATE KEY-----\n"
-	bundleTestEncryption = "-----BEGIN PRIVATE KEY-----\nZW5jcnlwdA==\n-----END PRIVATE KEY-----\n"
-)
+var bundleTestSigning, bundleTestEncryption = bundleTestKey(), bundleTestKey()
+
+func bundleTestKey() string {
+	pair, err := crypto.GenerateRSAKeyPair()
+	if err != nil {
+		panic(err)
+	}
+	return pair.PrivateKey
+}
 
 func TestBundleRoundTripIsTheContractJSON(t *testing.T) {
 	plaintext, err := BuildBundle([]byte(bundleTestSigning), []byte(bundleTestEncryption))
@@ -55,6 +62,41 @@ func TestBuildBundleRefusesWhatIsNotAPrivateKeyPEM(t *testing.T) {
 		}
 		if out, err := BuildBundle([]byte(bundleTestSigning), []byte(bad)); !errors.Is(err, ErrBundleMalformed) || out != nil {
 			t.Errorf("encryption key, %s: %v", name, err)
+		}
+	}
+}
+
+// Neither account key does the other's job, whatever PEM text a bundle spells
+// the two in.
+func TestParseBundleRefusesOneKeyInBothPlaces(t *testing.T) {
+	header, footer := "-----BEGIN PRIVATE KEY-----\n", "-----END PRIVATE KEY-----\n"
+	body := strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(bundleTestSigning, header), footer), "\n", "")
+	for name, encryption := range map[string]string{
+		"the same text": bundleTestSigning,
+		"on one line":   header + body + "\n" + footer,
+	} {
+		plaintext, err := BuildBundle([]byte(bundleTestSigning), []byte(encryption))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		signingPEM, encryptionPEM, err := ParseBundle(plaintext)
+		if !errors.Is(err, ErrBundleMalformed) || signingPEM != nil || encryptionPEM != nil {
+			t.Errorf("%s: accepted or returned a key (err %v)", name, err)
+		}
+	}
+}
+
+func TestParseBundleRefusesAPEMThatHoldsNoKey(t *testing.T) {
+	const noKey = "-----BEGIN PRIVATE KEY-----\nc2lnbmluZw==\n-----END PRIVATE KEY-----\n"
+	for name, keys := range map[string][2]string{
+		"signing": {noKey, bundleTestEncryption}, "encryption": {bundleTestSigning, noKey},
+	} {
+		plaintext, err := BuildBundle([]byte(keys[0]), []byte(keys[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ParseBundle(plaintext); !errors.Is(err, ErrBundleMalformed) {
+			t.Errorf("%s: %v, want ErrBundleMalformed", name, err)
 		}
 	}
 }
