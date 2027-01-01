@@ -3,11 +3,13 @@
 package localrpc
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -221,26 +223,19 @@ func keyPromptOf(t *testing.T, p *operatorProcess, lifetime time.Duration) *ptyC
 	return c
 }
 
-// commandPID finds the command by its exact command line: this test's own
-// temporary binary, started by this test's own shell.
+// commandPID finds the command as the one child of this test's own shell, which
+// waits for it and runs nothing beside it.
 func (p *ptyCommand) commandPID(t *testing.T) int {
 	t.Helper()
-	output, err := exec.Command("ps", "-axo", "pid=,ppid=,args=").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
 	found := 0
-	for line := range strings.Lines(string(output)) {
-		fields := strings.Fields(line)
-		if len(fields) != 5 || fields[1] != strconv.Itoa(p.shell) || fields[2] != builtKeeper(t) || fields[3] != "operator" || fields[4] != "recovery-key" {
+	for pid, process := range processTable(t) {
+		if process.parent != p.shell || process.zombie {
 			continue
 		}
 		if found != 0 {
-			t.Fatal("two commands run under this test's shell")
+			t.Fatal("two processes run under this test's shell")
 		}
-		if found, err = strconv.Atoi(fields[0]); err != nil {
-			t.Fatal(err)
-		}
+		found = pid
 	}
 	if found == 0 {
 		t.Fatal("the command does not run")
@@ -345,5 +340,47 @@ func TestOperatorCommandNeedsItsTextOnTheTerminalToo(t *testing.T) {
 	output, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(output), "must run in a terminal window") {
 		t.Fatalf("redirected output: %v\n%s", err, output)
+	}
+}
+
+// The code on the screen is that of the request the App opened, and it is
+// there before the command asks for anything.
+func TestOperatorCommandShowsTheCodeOfTheOpenRequestOnARealTerminal(t *testing.T) {
+	p := startOperatorProcess(t)
+	token := p.open(t, "3f9a0c21-7777-4777-8777-777777777777", "start", 10*time.Minute)
+	c := startOnPTY(t, p.command(t))
+	c.waitFor(t, `Type "yes" to continue: `, 1)
+	id := strings.Split(token, "|")[2]
+	before, _, _ := strings.Cut(c.screen.String(), `Type "yes" to continue: `)
+	if !strings.Contains(before, "\r\nRequest code: "+id[:4]+"-"+id[4:8]+"\r\n") {
+		t.Fatalf("the screen before the prompt:\n%s", before)
+	}
+}
+
+// The fingerprint on the screen is that of the public key the App gets, in the
+// form the server gives it.
+func TestOperatorCommandShowsTheRecordedFingerprintOnARealTerminal(t *testing.T) {
+	for _, step := range []string{"record", "start"} {
+		t.Run(step, func(t *testing.T) {
+			p := startOperatorProcess(t)
+			p.open(t, operatorTestChallenge, step, 10*time.Minute)
+			c := startOnPTY(t, p.command(t))
+			c.waitFor(t, `Type "yes" to continue: `, 1)
+			c.typeText(t, "yes\n")
+			c.waitFor(t, keyPrompt, 1)
+			c.typeText(t, operatorTestKey+"\n")
+			if code := c.wait(t); code != "0" {
+				t.Fatalf("exit %s:\n%s", code, c.screen.String())
+			}
+			public, err := base64.StdEncoding.DecodeString(p.result(t, operatorTestChallenge)["verifier_public_key"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, after, _ := strings.Cut(c.screen.String(), keyPrompt)
+			line := fmt.Sprintf("\r\nRecovery key fingerprint:\r\n  %x\r\n", sha256.Sum256(public))
+			if strings.Contains(after, line) != (step == "record") || strings.Contains(after, "fingerprint") != (step == "record") {
+				t.Fatalf("the screen after the key prompt:\n%s", after)
+			}
+		})
 	}
 }

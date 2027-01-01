@@ -1077,8 +1077,8 @@ refuses (before it reads anything) when its input or its output is not a
 terminal. It reads the open request from the running Keeper, shows the purpose,
 the console origin, the deployment, the ceremony, the operator, the account and
 the expiry, and for a generation step also the generation, both accounts and
-the replaced operator, and asks for `yes`. Only then does it ask for the key,
-with the echo off. It checks the typed key itself: for `record` the key must open
+the replaced operator, then the request code, and asks for `yes`. Only then does
+it ask for the key, with the echo off. It checks the typed key itself: for `record` the key must open
 `wrapped_keeper_b64` (salted with the alias of this device's signed-in account)
 and the signing key in that recovery bundle must have the account key fingerprint; for every other step
 the derived public key must have the verifier fingerprint. A key that does not
@@ -1091,6 +1091,35 @@ what was typed but not read. What is typed after that goes to the shell: the
 rest of a key when the person types on after Ctrl+C, after another signal or
 after those 30 seconds. An end that it cannot catch (SIGKILL) leaves the echo
 off and the request open until it expires.
+
+**What the person compares.** The command prints two values that the operator
+console shows too:
+
+```text
+Request code: 3f9a-0c21
+Continue only if the operator console shows the same request code.
+```
+
+```text
+Recovery key fingerprint:
+  <64 lowercase hex>
+The operator console shows this fingerprint when the second security key
+confirms the recording; use that key only if the two are the same.
+```
+
+- The request code is the first eight characters of the challenge id, in two
+  groups of four. It stands right above the first prompt, at every step. Two
+  console sessions of one account can ask for requests that are the same in
+  everything else the command shows, and the code tells them apart. A challenge
+  id is always a lowercase UUID, so the code is always eight lowercase hex
+  digits; a request with any other id is refused and nothing of it is printed.
+- The recovery key fingerprint is the verifier fingerprint of the public key
+  just made: SHA-256 of the raw 32 bytes, in lowercase hex. It is printed only
+  at `record` and only after the running Keeper took the proof. It is the hash of
+  a public key; nothing else derived from the recovery key is printed.
+
+The limit: both values help only a person who compares them. Keeper does not
+know what the console shows and does not ask whether the values are the same.
 
 On macOS and Linux the command ignores Ctrl+Z from the first key prompt on,
 because a shell turns the echo on when it brings a stopped command back. After a
