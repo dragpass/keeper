@@ -76,8 +76,7 @@ func HandleAuthLoginPendingSignChallenge(d Deps, req proto.AuthLoginPendingSignC
 		return resp
 	}
 
-	if active, err := keychain.GetPublicKey(d.Store); err == nil &&
-		crypto.AccountKeyFingerprint([]byte(active)) == req.AccountKeyFingerprint {
+	if activeKeySignsAs(d, req.AccountKeyFingerprint) {
 		return errs.CodeResponse(errs.ErrCodeValidation, "the active key is the account key; sign in with it")
 	}
 	staged, err := keychain.StagedAccountKeypairs(d.Store)
@@ -109,6 +108,24 @@ func HandleAuthLoginPendingSignChallenge(d Deps, req proto.AuthLoginPendingSignC
 		return response
 	}
 	return proto.BaseResponse{Success: true, Data: proto.SignChallengeTokenResponseData{Signature: signature}}
+}
+
+// activeKeySignsAs reports whether the active signing key has the fingerprint
+// and can sign. A promotion that stopped before its last write left the
+// account's public key active without its private key; the staged keys are
+// then the only ones to sign in with. The key is read only to learn that and
+// is destroyed at once.
+func activeKeySignsAs(d Deps, fingerprint string) bool {
+	public, err := keychain.GetPublicKey(d.Store)
+	if err != nil || crypto.AccountKeyFingerprint([]byte(public)) != fingerprint {
+		return false
+	}
+	private, err := getSigningPrivateKeySecure(d.Store)
+	if err != nil {
+		return false
+	}
+	private.Destroy()
+	return true
 }
 
 func signWithStagedKey(pair keychain.StagedAccountKeypair, sign func(*memguard.LockedBuffer) (string, error)) (string, proto.BaseResponse) {

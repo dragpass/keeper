@@ -739,13 +739,16 @@ private key. The staged slot is deleted only after all four are written, so a
 promotion that stopped anywhere is repeated from it with the same result.
 Every read of an active private key checks that the stored statement verifies
 under the active signing key and that the private key is the other half of its
-public key. While a promotion is unfinished:
+public key. Every read of an active key for use, as a wrap target too, also
+checks that no staged slot is partly copied. While a promotion is unfinished:
 
 - uses of the active keys answer `account_key_staged` when a recovery is
   staged and `account_key_rotation_pending` otherwise (the login alias answers
   `not_found`, see `signaliaswithtimestamp`);
 - an abort and a new rotation prepare are refused with the same codes, because
   the staged slot is then the only complete set;
+- the pending sign-in (`auth_login_pending_sign_alias`,
+  `auth_login_pending_sign_challenge`) works with the staged keys;
 - a repeated `rotate_user_keypair_promote` or `savesessioncode` finishes it.
 
 **Recovery bundle.** The plaintext of `recovery_wrapped_keeper`, encrypted
@@ -976,7 +979,7 @@ pool with the rest of the chat state; so does `chat_state_purge` (below).
 |`org_emergency_seed_derive`|`org_id` (lowercase UUID), `code`|`{ seed }`|App only (a Native Messaging frame is refused). Derives the organization emergency recovery code seed `HKDF-SHA256(Normalize(code), salt="org:"+org_id, info="dragpass-org-emergency-auth-v1", L=32)`, Base64. The code is normalized like an RK24 and zeroized after use. Writes no Keychain slot and opens no handle: the code is not something the device holds. Golden vector: `internal/keystore/testdata/org-emergency-code-v1.json` (shared with ariadne and dragpass).|
 |`auth_recovery_abort`|`new_public_key`|`{ discarded }`|App only (a Native Messaging frame is refused). After the server refused a recovery, drops the staged keys if their signing public key is `new_public_key`, returning the keyring to its pre-prepare bytes. Keys staged by a later prepare are left alone. Idempotent. Refused with `account_key_staged` while their promotion is unfinished.|
 |`auth_login_pending_sign_alias`|`alias`|`{ timestamp, candidates: [{ public_key_fingerprint, signature }] }`|App only (a Native Messaging frame is refused). Sign-in for a device whose signup or recovery the server accepted but whose page was lost before `savesessioncode` promoted the staged key. Signs `alias:timestamp` (the `signaliaswithtimestamp` payload, Keeper clock) with each staged signing key: the recovery one first, then the one in the pending slot. `public_key_fingerprint` is the account key formula. No staged key → `not_found`. Writes nothing.|
-|`auth_login_pending_sign_challenge`|`challenge_token`, `signature`, `server_key_version?`, `account_key_fingerprint`, `account_key_signature`, `account_key_server_key_version?`, `password`, `encrypted_dek_b64`|`{ signature }`|App only (a Native Messaging frame is refused). Signs the login challenge, an opaque token (the form in "Challenges" under "An account's two keys"), with the staged key the server says the account holds. Both server signatures must verify: `signature` over `challenge_token`, and `account_key_signature` over `"dragpass-login-account-key-v1\n" + challenge_token + "\n" + account_key_fingerprint` (ariadne's App-mode `/auth/login/request`), so the caller cannot choose the key. A fingerprint that is the active key's is `validation_error` (sign in normally); one that is no staged key's is `not_found`. Then `password` must open `encrypted_dek_b64` (the server's password-wrapped DEK), else `password_invalid`; nothing is stored. Only then is the challenge signed. Every refusal leaves the keyring byte-identical. Promotion stays in `savesessioncode`, which the App calls with the session code from `POST /account/session-code`: the staged keys become active only if that session code opens with the staged encryption key.|
+|`auth_login_pending_sign_challenge`|`challenge_token`, `signature`, `server_key_version?`, `account_key_fingerprint`, `account_key_signature`, `account_key_server_key_version?`, `password`, `encrypted_dek_b64`|`{ signature }`|App only (a Native Messaging frame is refused). Signs the login challenge, an opaque token (the form in "Challenges" under "An account's two keys"), with the staged key the server says the account holds. Both server signatures must verify: `signature` over `challenge_token`, and `account_key_signature` over `"dragpass-login-account-key-v1\n" + challenge_token + "\n" + account_key_fingerprint` (ariadne's App-mode `/auth/login/request`), so the caller cannot choose the key. A fingerprint that is the active key's is `validation_error` (sign in normally), unless a stopped promotion left that key unusable, which this sign-in resumes; one that is no staged key's is `not_found`. Then `password` must open `encrypted_dek_b64` (the server's password-wrapped DEK), else `password_invalid`; nothing is stored. Only then is the challenge signed. Every refusal leaves the keyring byte-identical. Promotion stays in `savesessioncode`, which the App calls with the session code from `POST /account/session-code`: the staged keys become active only if that session code opens with the staged encryption key.|
 
 ### Operator recovery proof (unreleased, lv280)
 
