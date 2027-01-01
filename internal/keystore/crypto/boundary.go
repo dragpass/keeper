@@ -52,6 +52,9 @@
 //     `PrivateKey.Wipe()` clears what Go exposes of the parsed key.
 //   - `SignData(priv, data) ([]byte, error)` — RSA-PSS-SHA256 (SaltLen=Hash).
 //   - `VerifySignature(pub, data, sig) error` — verify with the same algorithm.
+//   - `PublicKey.VerifyLabeled(label, ...)` — for a signature that came with
+//     an algorithm label: the label must be the key's own scheme, and never
+//     selects one.
 //   - `EncryptData(pub, plaintext) ([]byte, error)` — RSA-OAEP-SHA256.
 //   - `DecryptData(priv, ciphertext) ([]byte, error)` — RSA-OAEP-SHA256.
 //   - usage: Group DEK wrap/unwrap, challenge signing, Recovery signing.
