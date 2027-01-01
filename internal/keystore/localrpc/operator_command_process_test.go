@@ -19,6 +19,7 @@ import (
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/localsecret"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/recoverykey"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -227,4 +228,39 @@ func TestE2EOperatorCommandReadsTheKeyFromTheNamedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.checkNoTrace(t, before, string(output))
+}
+
+// A process that read local-rpc.key reaches the command's channel. It can read
+// the open request, but it cannot record a key of its own: the running Keeper
+// makes no account key signature for it.
+func TestOperatorCommandChannelRecordsNoForeignKey(t *testing.T) {
+	p := startOperatorProcess(t)
+	p.open(t, operatorTestChallenge, "record", 10*time.Minute)
+	secret, err := localsecret.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := DialOperatorCommand(p.address, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := channel.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = channel.send(proto.OperatorCommandRequest{
+		Op: proto.OperatorCommandComplete, ChallengeID: operatorTestChallenge,
+		Proof:             base64.StdEncoding.EncodeToString(ed25519.Sign(private, []byte(data.ChallengeToken))),
+		VerifierPublicKey: base64.StdEncoding.EncodeToString(public),
+	})
+	if err == nil {
+		t.Error("the running Keeper accepted a key that the account's recovery key does not give")
+	}
+	if got := p.result(t, operatorTestChallenge); got["state"] != "waiting" || got["verifier_signature"] != nil {
+		t.Errorf("state = %v, signed = %v", got["state"], got["verifier_signature"] != nil)
+	}
 }

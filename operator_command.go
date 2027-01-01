@@ -16,7 +16,6 @@ import (
 
 	"github.com/awnumar/memguard"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
-	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/localrpc"
 	"github.com/dragpass/keeper/internal/keystore/localsecret"
 	"github.com/dragpass/keeper/internal/keystore/proc"
@@ -29,7 +28,7 @@ import (
 // proves their recovery key (RK24) for an operator ceremony. The key goes from
 // the terminal into this process and nowhere else: this process signs the
 // server's request with a key derived from it and hands the running Keeper
-// the signature and the public key (docs/protocol.md, "Operator recovery
+// the signatures and the public key (docs/protocol.md, "Operator recovery
 // proof").
 
 const operatorRecoveryKeyTries = 5
@@ -74,7 +73,7 @@ type operatorTerminal interface {
 
 type operatorKeeper interface {
 	Read() (proto.OperatorCommandReadData, error)
-	Complete(challengeID, proofB64, publicKeyB64 string) error
+	Complete(challengeID, proofB64, publicKeyB64, verifierSignatureB64 string) error
 	Cancel(challengeID string) error
 }
 
@@ -185,13 +184,13 @@ func (c *operatorCommand) answer(data proto.OperatorCommandReadData, request pro
 		if err != nil {
 			return err
 		}
-		proof, publicKey, err := proveRecoveryKey(data, request, line.bytes())
+		answer, err := proveRecoveryKey(data, request, line.bytes())
 		line.destroy()
 		if stop := c.stopped(time.Unix(request.ExpiresAt, 0)); stop != nil {
 			return stop
 		}
 		if err == nil {
-			if err := c.keeper.Complete(request.ChallengeID, proof, publicKey); err != nil {
+			if err := c.keeper.Complete(request.ChallengeID, answer.proof, answer.publicKey, answer.verifierSignature); err != nil {
 				return fmt.Errorf("Keeper did not accept the proof: %w", err)
 			}
 			return nil
@@ -236,45 +235,71 @@ func (c *operatorCommand) stopped(expires time.Time) error {
 	}
 }
 
+// operatorAnswer is what leaves the command. verifierSignature is set only for
+// the record step.
+type operatorAnswer struct{ proof, publicKey, verifierSignature string }
+
 // proveRecoveryKey signs the request with the key pair of the typed RK24,
 // after checking that it is the right RK24: against the recorded public key,
 // or, when it is being recorded, by opening the account's wrapped key with
 // it. Every failure is errRecoveryKeyMismatch, whatever was wrong with the
 // typed key.
-func proveRecoveryKey(data proto.OperatorCommandReadData, request proto.OperatorRecoveryRequest, typed []byte) (proofB64, publicKeyB64 string, err error) {
-	if request.Step == proto.OperatorRecoveryStepRecord && !opensAccountKey(data, request, typed) {
-		return "", "", errRecoveryKeyMismatch
-	}
+func proveRecoveryKey(data proto.OperatorCommandReadData, request proto.OperatorRecoveryRequest, typed []byte) (operatorAnswer, error) {
+	var answer operatorAnswer
 	if recoverykey.WithOperatorProofKey(typed, request.DerivationAccountID, func(key ed25519.PrivateKey) error {
-		publicKey := base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+		answer.publicKey = base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
 		if request.Step != proto.OperatorRecoveryStepRecord {
-			fingerprint, err := proto.OperatorRecoveryVerifierFingerprint(publicKey)
+			fingerprint, err := proto.OperatorRecoveryVerifierFingerprint(answer.publicKey)
 			if err != nil || fingerprint != request.VerifierFingerprint {
 				return errRecoveryKeyMismatch
 			}
 		}
-		publicKeyB64 = publicKey
-		proofB64 = base64.StdEncoding.EncodeToString(ed25519.Sign(key, []byte(data.ChallengeToken)))
+		answer.proof = base64.StdEncoding.EncodeToString(ed25519.Sign(key, []byte(data.ChallengeToken)))
 		return nil
 	}) != nil {
-		return "", "", errRecoveryKeyMismatch
+		return operatorAnswer{}, errRecoveryKeyMismatch
 	}
-	return proofB64, publicKeyB64, nil
+	if request.Step == proto.OperatorRecoveryStepRecord {
+		signature, err := signVerifierWithAccountKey(data, request, typed, answer.publicKey)
+		if err != nil {
+			return operatorAnswer{}, errRecoveryKeyMismatch
+		}
+		answer.verifierSignature = signature
+	}
+	return answer, nil
 }
 
-func opensAccountKey(data proto.OperatorCommandReadData, request proto.OperatorRecoveryRequest, typed []byte) bool {
+// signVerifierWithAccountKey opens the account key with the typed RK24 and
+// signs the new public key with it. It happens here and not in the running
+// Keeper, which cannot tell this command from another program that holds the
+// local secret: only the RK24 gives this signature.
+func signVerifierWithAccountKey(data proto.OperatorCommandReadData, request proto.OperatorRecoveryRequest, typed []byte, publicKeyB64 string) (string, error) {
 	wrapKey, err := recoverykey.DeriveWrapKey(typed, data.Alias, recoverykey.Version)
 	if err != nil {
-		return false
+		return "", err
 	}
 	defer secure.Zeroize(wrapKey)
-	accountKey, err := crypto.AESGCMDecryptBase64(wrapKey, data.WrappedKeeperB64)
+	opened, err := crypto.AESGCMDecryptBase64(wrapKey, data.WrappedKeeperB64)
 	if err != nil {
-		return false
+		return "", err
 	}
-	defer secure.Zeroize(accountKey)
-	fingerprint, err := handlers.AccountKeyFingerprintOfPrivatePEM(accountKey)
-	return err == nil && fingerprint == request.AccountKeyFingerprint
+	defer secure.Zeroize(opened)
+	accountKey, err := crypto.ParsePrivateKey(string(opened))
+	if err != nil {
+		return "", err
+	}
+	public, err := crypto.PublicKeyToPEM(&accountKey.PublicKey)
+	if err != nil {
+		return "", err
+	}
+	if crypto.AccountKeyFingerprint([]byte(public)) != request.AccountKeyFingerprint {
+		return "", errRecoveryKeyMismatch
+	}
+	signature, err := crypto.SignData(accountKey, proto.OperatorRecoveryVerifierCanonical(request.ChallengeID, publicKeyB64))
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(signature), nil
 }
 
 // operatorRequestText is what the person decides on. Every value in it comes

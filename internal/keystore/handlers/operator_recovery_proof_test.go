@@ -151,7 +151,25 @@ func (s *operatorStage) command(request proto.OperatorCommandRequest) proto.Base
 func (s *operatorStage) complete(t *testing.T, f operatorFields) proto.BaseResponse {
 	t.Helper()
 	public, proof := operatorSign(t, opRecovery, f.derivation, f.token())
-	return s.command(proto.OperatorCommandRequest{Op: proto.OperatorCommandComplete, ChallengeID: f.challenge, Proof: proof, VerifierPublicKey: public})
+	request := proto.OperatorCommandRequest{Op: proto.OperatorCommandComplete, ChallengeID: f.challenge, Proof: proof, VerifierPublicKey: public}
+	if f.step == "record" {
+		request.VerifierSignature = accountSign(t, s.pair.PrivateKey, "dragpass.operatorrecoveryverifier|1|"+f.challenge+"|"+public)
+	}
+	return s.command(request)
+}
+
+// accountSign does what the command does with the account key it opened.
+func accountSign(t *testing.T, privateKeyPEM, statement string) string {
+	t.Helper()
+	private, err := crypto.ParsePrivateKey(privateKeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature, err := crypto.SignData(private, statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(signature)
 }
 
 func (s *operatorStage) result(challenge string) proto.BaseResponse {
@@ -325,20 +343,17 @@ func TestOperatorRecoveryProofNeedsTheSignedInAccountAtEveryPoint(t *testing.T) 
 		})
 	}
 
-	// A private key slot that is not the public key's: the signature would be
-	// by a key the request does not name.
+	// The running Keeper does not read the account's private key for this: a
+	// completion passes with an empty slot.
 	s := newOperatorStage(t)
 	f := s.fields(t, "record")
 	s.open(t, f)
-	other, err := crypto.GenerateRSAKeyPair()
-	if err != nil {
+	if err := keychain.DeletePrivateKey(s.store); err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePrivateKey(s.store, other.PrivateKey); err != nil {
-		t.Fatal(err)
+	if response := s.complete(t, f); !response.Success {
+		t.Fatalf("complete: %+v", response)
 	}
-	wantOperatorCode(t, "another private key", s.complete(t, f), errs.ErrCodeValidation)
-	s.wantState(t, f.challenge, proto.OperatorRecoveryStateWaiting)
 }
 
 func TestOperatorRecoveryProofStoreReadFailureIsAnError(t *testing.T) {
@@ -382,6 +397,44 @@ func TestOperatorCommandCompleteRefusesAnyProofButTheOneOfTheOpenRequest(t *test
 	}
 	wantOperatorCode(t, "a second completion", complete(f.challenge, proof, public), errs.ErrCodeNotFound)
 	s.wantState(t, f.challenge, proto.OperatorRecoveryStateDone)
+}
+
+// A process that holds the local secret can send a completion. In the record
+// step that must not get it the account key's signature over a key it chose.
+func TestOperatorCommandRecordRefusesAKeyTheAccountKeyDidNotSign(t *testing.T) {
+	s := newOperatorStage(t)
+	f := s.fields(t, "record")
+	s.open(t, f)
+	public, proof := operatorSign(t, "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ", f.derivation, f.token())
+	other, err := crypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const statement = "dragpass.operatorrecoveryverifier|1|"
+	rightPublic, _ := operatorSign(t, opRecovery, f.derivation, f.token())
+	for name, signature := range map[string]string{
+		"no signature":                             "",
+		"not Base64":                               "!",
+		"by another RSA key":                       accountSign(t, other.PrivateKey, statement+f.challenge+"|"+public),
+		"by the account key for another key":       accountSign(t, s.pair.PrivateKey, statement+f.challenge+"|"+rightPublic),
+		"by the account key for another challenge": accountSign(t, s.pair.PrivateKey, statement+opChallenge2+"|"+public),
+	} {
+		wantOperatorCode(t, name, s.command(proto.OperatorCommandRequest{
+			Op: proto.OperatorCommandComplete, ChallengeID: f.challenge, Proof: proof, VerifierPublicKey: public, VerifierSignature: signature,
+		}), errs.ErrCodeCryptoFailure)
+		s.wantState(t, f.challenge, proto.OperatorRecoveryStateWaiting)
+	}
+
+	// The other steps have no such statement.
+	s = newOperatorStage(t)
+	f = s.fields(t, "start")
+	s.open(t, f)
+	public, proof = operatorSign(t, opRecovery, f.derivation, f.token())
+	wantOperatorCode(t, "a signature in another step", s.command(proto.OperatorCommandRequest{
+		Op: proto.OperatorCommandComplete, ChallengeID: f.challenge, Proof: proof, VerifierPublicKey: public,
+		VerifierSignature: accountSign(t, s.pair.PrivateKey, statement+f.challenge+"|"+public),
+	}), errs.ErrCodeValidation)
+	s.wantState(t, f.challenge, proto.OperatorRecoveryStateWaiting)
 }
 
 func TestOperatorRecoveryProofCancelledAndExpired(t *testing.T) {

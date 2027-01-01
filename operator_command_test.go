@@ -66,8 +66,8 @@ type fakeKeeper struct {
 }
 
 func (k *fakeKeeper) Read() (proto.OperatorCommandReadData, error) { return k.data, k.readErr }
-func (k *fakeKeeper) Complete(challenge, proof, public string) error {
-	k.completed = append(k.completed, challenge, proof, public)
+func (k *fakeKeeper) Complete(challenge, proof, public, verifierSignature string) error {
+	k.completed = append(k.completed, challenge, proof, public, verifierSignature)
 	return k.doneErr
 }
 func (k *fakeKeeper) Cancel(challenge string) error {
@@ -173,7 +173,7 @@ func TestOperatorCommandProvesTheKeyOfEachStep(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(r.keeper.completed) != 3 || r.keeper.completed[0] != parsed.ChallengeID || r.keeper.completed[1] != proof || r.keeper.completed[2] != public {
+			if len(r.keeper.completed) != 4 || r.keeper.completed[0] != parsed.ChallengeID || r.keeper.completed[1] != proof || r.keeper.completed[2] != public || r.keeper.completed[3] != "" {
 				t.Fatal("the command did not hand back the golden proof")
 			}
 			if len(r.keeper.cancelled) != 0 {
@@ -301,13 +301,14 @@ func TestOperatorCommandKeepsAWrongKeyLocalAndEndsAfterFive(t *testing.T) {
 	}
 
 	r = newCommandRun(t, "start", "yes", commandWrongKey, commandWrongKey, commandWrongKey, commandWrongKey, commandTestKey)
-	if err := r.command.run(); err != nil || len(r.keeper.completed) != 3 {
+	if err := r.command.run(); err != nil || len(r.keeper.completed) != 4 {
 		t.Fatalf("the right key at the fifth try: %v", err)
 	}
 	r.checkClean(t, nil)
 }
 
-func recordRun(t *testing.T, wrappedWith, alias string, lines ...string) *commandRun {
+// recordRun also returns the public half of the account key in the wrapped key.
+func recordRun(t *testing.T, wrappedWith, alias string, lines ...string) (*commandRun, string) {
 	t.Helper()
 	pair, err := crypto.GenerateRSAKeyPair()
 	if err != nil {
@@ -326,11 +327,11 @@ func recordRun(t *testing.T, wrappedWith, alias string, lines ...string) *comman
 	fields[12] = crypto.AccountKeyFingerprint([]byte(pair.PublicKey))
 	fields[14] = proto.OperatorRecoveryWrappedKeyHash(wrapped)
 	r.keeper.data = proto.OperatorCommandReadData{ChallengeToken: strings.Join(fields, "|"), Alias: alias, WrappedKeeperB64: wrapped}
-	return r
+	return r, pair.PublicKey
 }
 
 func TestOperatorCommandRecordsOnlyTheAccountsOwnRecoveryKey(t *testing.T) {
-	r := recordRun(t, commandTestKey, commandTestAlias, "yes", commandWrongKey, commandTestKey)
+	r, accountKeyPEM := recordRun(t, commandTestKey, commandTestAlias, "yes", commandWrongKey, commandTestKey)
 	if err := r.command.run(); err != nil {
 		t.Fatal(err)
 	}
@@ -342,13 +343,22 @@ func TestOperatorCommandRecordsOnlyTheAccountsOwnRecoveryKey(t *testing.T) {
 	if !ed25519.Verify(public, []byte(r.keeper.data.ChallengeToken), proof) {
 		t.Fatal("the proof is not over the request")
 	}
+	// The account key inside the wrapped key signs the new public key, here.
+	accountKey, err := crypto.ParsePublicKey(accountKeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature, _ := base64.StdEncoding.DecodeString(r.keeper.completed[3])
+	if err := crypto.VerifySignature(accountKey, "dragpass.operatorrecoveryverifier|1|"+r.keeper.completed[0]+"|"+r.keeper.completed[2], signature); err != nil {
+		t.Fatalf("verifier signature: %v", err)
+	}
 	if strings.Count(r.out.String(), "That does not match this account's recovery key.") != 1 {
 		t.Fatalf("output:\n%s", r.out.String())
 	}
 	r.checkClean(t, nil)
 
 	// The typed key opens the wrapped key, but another account key is inside.
-	r = recordRun(t, commandTestKey, commandTestAlias, "yes", commandTestKey, "<eof>")
+	r, _ = recordRun(t, commandTestKey, commandTestAlias, "yes", commandTestKey, "<eof>")
 	fields := strings.Split(r.keeper.data.ChallengeToken, "|")
 	fields[12] = strings.Repeat("ab", 32)
 	r.keeper.data.ChallengeToken = strings.Join(fields, "|")
@@ -358,7 +368,7 @@ func TestOperatorCommandRecordsOnlyTheAccountsOwnRecoveryKey(t *testing.T) {
 	}
 
 	// A wrapped key that is not the one the request names is not tried at all.
-	r = recordRun(t, commandTestKey, commandTestAlias, "yes", commandTestKey, "<eof>")
+	r, _ = recordRun(t, commandTestKey, commandTestAlias, "yes", commandTestKey, "<eof>")
 	r.keeper.data.WrappedKeeperB64 = "AAAA" + r.keeper.data.WrappedKeeperB64
 	if err := r.command.run(); err == nil || len(r.terminal.prompts) != 0 {
 		t.Fatalf("another wrapped key: %v", err)

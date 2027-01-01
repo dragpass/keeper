@@ -40,13 +40,13 @@ func HandleOperatorRecoveryProofOpen(d Deps, req proto.OperatorRecoveryProofOpen
 	if now.Unix() >= request.ExpiresAt {
 		return errs.CodeResponse(errs.ErrCodeValidation, "the request has expired")
 	}
-	alias, response, ok := operatorProofAccount(d, request)
+	account, response, ok := operatorProofAccount(d, request)
 	if !ok {
 		return response
 	}
 	entry := operatorProofEntry{token: req.ChallengeToken, request: request}
 	if request.Step == proto.OperatorRecoveryStepRecord {
-		entry.alias, entry.wrapped = alias, req.WrappedKeeperB64
+		entry.alias, entry.wrapped = account.alias, req.WrappedKeeperB64
 	}
 	if err := d.OperatorRecoveryProofs.open(entry, now); err != nil {
 		return errs.CodeResponse(errs.ErrCodeValidation, err.Error())
@@ -106,8 +106,8 @@ func HandleOperatorCommand(d Deps, req proto.OperatorCommandRequest) proto.BaseR
 }
 
 // completeOperatorProof takes what the command made from the typed key. It
-// verifies the proof itself, so a result the server would refuse never
-// reaches the App, and signs the public key in the record step.
+// verifies all of it itself, so a result the server would refuse never
+// reaches the App.
 func completeOperatorProof(d Deps, req proto.OperatorCommandRequest) proto.BaseResponse {
 	entry, found := d.OperatorRecoveryProofs.waiting(d.Now())
 	if !found || entry.request.ChallengeID != req.ChallengeID {
@@ -124,18 +124,19 @@ func completeOperatorProof(d Deps, req proto.OperatorCommandRequest) proto.BaseR
 	if !ed25519.Verify(publicKey, []byte(entry.token), proof) {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "the proof is not a signature over this request")
 	}
-	if _, response, ok := operatorProofAccount(d, entry.request); !ok {
+	account, response, ok := operatorProofAccount(d, entry.request)
+	if !ok {
 		return response
 	}
 	result := proto.OperatorRecoveryProofResultResponseData{
 		State: proto.OperatorRecoveryStateDone, Proof: base64.StdEncoding.EncodeToString(proof), VerifierPublicKey: req.VerifierPublicKey,
 	}
 	if entry.request.Step == proto.OperatorRecoveryStepRecord {
-		signature, response, ok := signOperatorVerifier(d, entry.request, req.VerifierPublicKey)
-		if !ok {
-			return response
+		if result.VerifierSignature, err = checkOperatorVerifierSignature(account, req); err != nil {
+			return errs.CodeResponse(errs.ErrCodeCryptoFailure, "the public key is not signed by the account key")
 		}
-		result.VerifierSignature = signature
+	} else if req.VerifierSignature != "" {
+		return errs.CodeResponse(errs.ErrCodeValidation, "verifier_signature: must be absent in this step")
 	} else if fingerprint, err := proto.OperatorRecoveryVerifierFingerprint(req.VerifierPublicKey); err != nil || fingerprint != entry.request.VerifierFingerprint {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "the proof is by another key than the recorded one")
 	}
@@ -146,60 +147,50 @@ func completeOperatorProof(d Deps, req proto.OperatorCommandRequest) proto.BaseR
 	return proto.BaseResponse{Success: true}
 }
 
-// signOperatorVerifier signs the public key with the account key, after
-// checking that the key it signs with is the one the request names.
-func signOperatorVerifier(d Deps, request proto.OperatorRecoveryRequest, publicKeyB64 string) (string, proto.BaseResponse, bool) {
-	private, err := getPrivateKeySecure(d.Store)
-	if err != nil {
-		return "", errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the account key"), false
-	}
-	defer private.Destroy()
-	fingerprint, err := AccountKeyFingerprintOfPrivatePEM(private.Bytes())
-	if err != nil || fingerprint != request.AccountKeyFingerprint {
-		return "", operatorProofOtherKey(), false
-	}
-	signature, err := signDataSecure(private, proto.OperatorRecoveryVerifierCanonical(request.ChallengeID, publicKeyB64))
-	if err != nil {
-		return "", errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to sign the public key"), false
-	}
-	return signature, proto.BaseResponse{}, true
-}
-
-// AccountKeyFingerprintOfPrivatePEM is the account key fingerprint of the
-// public half of privateKeyPEM.
-func AccountKeyFingerprintOfPrivatePEM(privateKeyPEM []byte) (string, error) {
-	private, err := crypto.ParsePrivateKey(string(privateKeyPEM))
-	if err != nil {
-		return "", errors.New("not an account private key")
-	}
-	public, err := crypto.PublicKeyToPEM(&private.PublicKey)
+// checkOperatorVerifierSignature takes the signature the command made with the
+// account key it opened with the typed RK24. This process signs nothing here:
+// whoever holds the local secret can send a completion, and would otherwise
+// get the account key's signature over a public key of their own.
+func checkOperatorVerifierSignature(account operatorAccount, req proto.OperatorCommandRequest) (string, error) {
+	signature, err := base64.StdEncoding.DecodeString(req.VerifierSignature)
 	if err != nil {
 		return "", err
 	}
-	return crypto.AccountKeyFingerprint([]byte(public)), nil
+	publicKey, err := crypto.ParsePublicKey(account.publicKey)
+	if err != nil {
+		return "", err
+	}
+	if err := crypto.VerifySignature(publicKey, proto.OperatorRecoveryVerifierCanonical(req.ChallengeID, req.VerifierPublicKey), signature); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(signature), nil
 }
 
+// operatorAccount is the account this device is signed in to. publicKey is
+// its account key, which has the fingerprint the request names.
+type operatorAccount struct{ alias, publicKey string }
+
 // operatorProofAccount checks that the request is for the account this device
-// is signed in to, with the account key it holds, and returns its alias.
-func operatorProofAccount(d Deps, request proto.OperatorRecoveryRequest) (string, proto.BaseResponse, bool) {
+// is signed in to, with the account key it holds, and returns that account.
+func operatorProofAccount(d Deps, request proto.OperatorRecoveryRequest) (operatorAccount, proto.BaseResponse, bool) {
 	binding, found, err := keychain.GetAccountBinding(d.Store)
 	if err != nil {
-		return "", errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the signed-in account"), false
+		return operatorAccount{}, errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the signed-in account"), false
 	}
 	if !found || binding.SignedOut || binding.AccountID != request.AccountID {
-		return "", errs.CodeResponse(errs.ErrCodeValidation, "the request is not for the account signed in on this device"), false
+		return operatorAccount{}, errs.CodeResponse(errs.ErrCodeValidation, "the request is not for the account signed in on this device"), false
 	}
 	publicKey, err := keychain.GetPublicKey(d.Store)
 	if errors.Is(err, keychain.ErrSecretNotFound) {
-		return "", operatorProofOtherKey(), false
+		return operatorAccount{}, operatorProofOtherKey(), false
 	}
 	if err != nil {
-		return "", errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the account key"), false
+		return operatorAccount{}, errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the account key"), false
 	}
 	if crypto.AccountKeyFingerprint([]byte(publicKey)) != request.AccountKeyFingerprint {
-		return "", operatorProofOtherKey(), false
+		return operatorAccount{}, operatorProofOtherKey(), false
 	}
-	return binding.Alias, proto.BaseResponse{}, true
+	return operatorAccount{alias: binding.Alias, publicKey: publicKey}, proto.BaseResponse{}, true
 }
 
 func operatorProofOtherKey() proto.BaseResponse {

@@ -298,12 +298,15 @@ const (
 )
 
 // OperatorCommandRequest has no field for the RK24: it stays in the command's
-// own process.
+// own process. VerifierSignature goes with a completion of the record step
+// only: the account key's signature over OperatorRecoveryVerifierCanonical,
+// made by the command, which opened that key with the RK24.
 type OperatorCommandRequest struct {
 	Op                string `json:"op"`
 	ChallengeID       string `json:"challenge_id,omitempty"`
 	Proof             string `json:"proof,omitempty"`
 	VerifierPublicKey string `json:"verifier_public_key,omitempty"`
+	VerifierSignature string `json:"verifier_signature,omitempty"`
 }
 
 // OperatorCommandReadData is the open request. Alias and WrappedKeeperB64 are

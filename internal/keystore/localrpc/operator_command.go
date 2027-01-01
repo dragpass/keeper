@@ -55,9 +55,12 @@ func (c *OperatorCommand) Read() (proto.OperatorCommandReadData, error) {
 	return data, json.Unmarshal(raw, &data)
 }
 
-func (c *OperatorCommand) Complete(challengeID, proofB64, publicKeyB64 string) error {
+// Complete hands the answer over. verifierSignatureB64 is empty except in the
+// record step.
+func (c *OperatorCommand) Complete(challengeID, proofB64, publicKeyB64, verifierSignatureB64 string) error {
 	_, err := c.send(proto.OperatorCommandRequest{
 		Op: proto.OperatorCommandComplete, ChallengeID: challengeID, Proof: proofB64, VerifierPublicKey: publicKeyB64,
+		VerifierSignature: verifierSignatureB64,
 	})
 	return err
 }

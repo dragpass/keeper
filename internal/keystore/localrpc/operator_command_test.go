@@ -120,7 +120,7 @@ func TestOperatorRecoveryProofTravelsFromTheAppToTheCommandAndBack(t *testing.T)
 	if err != nil || data.ChallengeToken != f.token {
 		t.Fatalf("read: %+v %v", data, err)
 	}
-	if err := command.Complete(operatorTestChallenge, f.proof, f.public); err != nil {
+	if err := command.Complete(operatorTestChallenge, f.proof, f.public, ""); err != nil {
 		t.Fatal(err)
 	}
 	result, err := app.call("/v1/operator/recovery-proof/result", map[string]string{"challenge_id": operatorTestChallenge})
