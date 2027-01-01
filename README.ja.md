@@ -455,38 +455,6 @@ App がこのデバイスでサインインしたアカウントを記録しま�
 
 ### 鍵ペアの管理
 
-#### `generatekeypair` - RSA 鍵ペアの生成
-
-ヘルパー用に新しい RSA-2048 鍵ペアを生成します。サーバー署名の検証が必要です。
-
-**リクエスト:**
-```json
-{
-  "action": "generatekeypair",
-  "payload": {
-    "challenge_token": "server_provided_challenge_token",
-    "signature": "base64_server_signature"
-  }
-}
-```
-
-**レスポンス:**
-```json
-{
-  "success": true,
-  "data": {
-    "publickey": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
-  }
-}
-```
-
-**補足:**
-- サーバーの公開鍵を使って署名を検証します
-- 新しい鍵ペアを生成する前に、既存のセッションコードと鍵ペアを削除します
-- 秘密鍵と公開鍵の両方を OS のキーストアに保存します
-
----
-
 #### `getpublickey` - ヘルパー公開鍵の取得
 
 ヘルパーの公開鍵を取得します。
@@ -582,42 +550,9 @@ OS のキーストアに保存されているサーバーの公開鍵を取得�
 
 ### サインアップフロー
 
-#### `signalias` - ユーザーエイリアスの署名
+#### `auth_signup_prepare`
 
-鍵ペアを生成し、ユーザーエイリアスに署名します。サインアップ時に使用されます。サインアップが失敗した場合に孤立した鍵が残らないよう、**保留ストレージ** を使用します。
-
-**リクエスト:**
-```json
-{
-  "action": "signalias",
-  "payload": {
-    "alias": "user_alias"
-  }
-}
-```
-
-**レスポンス:**
-```json
-{
-  "success": true,
-  "data": {
-    "signature": "base64_signature",
-    "publickey": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
-  }
-}
-```
-
-**処理内容:**
-1. デバイスがすでに登録済みか（鍵ペアとセッションコードが存在するか）を確認します
-2. 新しい RSA-2048 鍵ペアを生成します
-3. 鍵ペアを **保留ストレージ** に保存します（まだ永続化しません）
-4. 保留中の秘密鍵を使ってエイリアスに署名します（RSA PKCS#1 v1.5 with SHA-256）
-5. 署名と保留中の公開鍵を返します
-
-**補足:**
-- 鍵ペアは保留ストレージに保存され、`savesessioncode` によって永続ストレージへ昇格されます
-- サインアップが失敗した場合（例: 409 Conflict）、リトライ時に保留中の鍵ペアを安全に上書きできます
-- これにより、サインアップ失敗時に OS のキーストアへ孤立した鍵ペアが残るのを防ぎます
+アカウントの署名鍵と暗号化鍵を Keeper の中で生成し、サーバーが登録を受け入れるまで保留ストレージに置きます。2 つの鍵は `savesessioncode` がまとめて有効にします。App 専用です。フィールドは [docs/protocol.md](docs/protocol.md) の "Identity / signup / login" と "An account's two keys" を参照してください。
 
 ---
 
@@ -709,8 +644,12 @@ Items:
 - server_public_key_active_version (DragPassServerPublicKeyActiveVersion) - Legacy, neither read nor written
 - keeper_private_key (DragPassKeeperPrivateKey)
 - keeper_public_key (DragPassKeeperPublicKey)
+- keeper_encryption_private_key (DragPassKeeperEncryptionPrivateKey)
+- keeper_encryption_public_key (DragPassKeeperEncryptionPublicKey)
 - pending_keeper_private_key (PendingDragPassKeeperPrivateKey) - Temporary during signup
 - pending_keeper_public_key (PendingDragPassKeeperPublicKey) - Temporary during signup
+- pending_keeper_encryption_private_key (PendingDragPassKeeperEncryptionPrivateKey)
+- pending_keeper_encryption_public_key (PendingDragPassKeeperEncryptionPublicKey)
 - device_key (DeviceKey)
 - session_code (SessionCode)
 ```
@@ -725,8 +664,12 @@ Items:
 - server_public_key_active_version (DragPassServerPublicKeyActiveVersion) - Legacy, neither read nor written
 - keeper_private_key (DragPassKeeperPrivateKey)
 - keeper_public_key (DragPassKeeperPublicKey)
+- keeper_encryption_private_key (DragPassKeeperEncryptionPrivateKey)
+- keeper_encryption_public_key (DragPassKeeperEncryptionPublicKey)
 - pending_keeper_private_key (PendingDragPassKeeperPrivateKey) - Temporary during signup
 - pending_keeper_public_key (PendingDragPassKeeperPublicKey) - Temporary during signup
+- pending_keeper_encryption_private_key (PendingDragPassKeeperEncryptionPrivateKey)
+- pending_keeper_encryption_public_key (PendingDragPassKeeperEncryptionPublicKey)
 - device_key (DeviceKey)
 - session_code (SessionCode)
 ```
@@ -740,8 +683,12 @@ Credentials:
 - server_public_key_active_version (DragPassServerPublicKeyActiveVersion) - Legacy, neither read nor written
 - keeper_private_key (DragPassKeeperPrivateKey)
 - keeper_public_key (DragPassKeeperPublicKey)
+- keeper_encryption_private_key (DragPassKeeperEncryptionPrivateKey)
+- keeper_encryption_public_key (DragPassKeeperEncryptionPublicKey)
 - pending_keeper_private_key (PendingDragPassKeeperPrivateKey) - Temporary during signup
 - pending_keeper_public_key (PendingDragPassKeeperPublicKey) - Temporary during signup
+- pending_keeper_encryption_private_key (PendingDragPassKeeperEncryptionPrivateKey)
+- pending_keeper_encryption_public_key (PendingDragPassKeeperEncryptionPublicKey)
 - device_key (DeviceKey)
 - session_code (SessionCode)
 ```
