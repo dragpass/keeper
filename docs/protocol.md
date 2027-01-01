@@ -947,8 +947,10 @@ no such request is open.
 `verifier_signature` is set only for `record`: the account key signs
 `dragpass.operatorrecoveryverifier|1|<challenge id>|<verifier_public_key>`
 (RSA-PSS, SHA-256, Base64), so a page cannot put another public key in its
-place. Keeper signs only when its private key has the fingerprint in the
-request.
+place. The command makes this signature with the account key it opened with the
+typed RK24, and only when that key has the fingerprint in the request. The
+running Keeper verifies it with the public key of the signed-in account and
+signs nothing itself.
 
 **Every other action refuses such a request.** The shared check of a
 server-signed token (`verifyServerSig`) answers `validation_error` for any
@@ -958,24 +960,42 @@ token that begins with `dragpass.operatorrecoveryproof|`, in any version, and
 **The command.** `dragpass-keeper operator recovery-key` takes no arguments. It
 refuses (before it reads anything) when its input or its output is not a
 terminal. It reads the open request from the running Keeper, shows the purpose,
-the console origin, the operator, the account and the expiry, and for a
-generation step also the generation, the deployment, both accounts and the
-replaced operator, and asks for `yes`. Only then does it ask for the key, with
-the echo off. It checks the typed key itself: for `record` the key must open
+the console origin, the deployment, the ceremony, the operator, the account and
+the expiry, and for a generation step also the generation, both accounts and
+the replaced operator, and asks for `yes`. Only then does it ask for the key,
+with the echo off. It checks the typed key itself: for `record` the key must open
 `wrapped_keeper_b64` (salted with the alias of this device's signed-in account)
 and the key inside must have the account key fingerprint; for every other step
 the derived public key must have the verifier fingerprint. A key that does not
 match stays in the command. After five the command cancels the request, as it
 does for any answer but `yes`, Ctrl+C, the end of the input, SIGTERM, SIGHUP
-and SIGQUIT. It ends by itself when the request expires. However it ends, it
-turns the echo on again and discards what was typed but not read. An end that
-it cannot catch (SIGKILL) leaves the request open until it expires.
+and SIGQUIT. When the request expires at the key prompt, the command says so,
+keeps the echo off and discards what is typed until Enter, Ctrl+C or 30 seconds,
+and then ends. However it ends, it puts the terminal back as it was and discards
+what was typed but not read. What is typed after that goes to the shell: the
+rest of a key when the person types on after Ctrl+C, after another signal or
+after those 30 seconds. An end that it cannot catch (SIGKILL) leaves the echo
+off and the request open until it expires.
 
-The command holds the typed line in protected memory and wipes it, the
-normalized key, the wrap key, the opened account key, the seed and the private
-key after each try; core dumps are off. This does not protect against another
-process of the same OS user that reads its memory, replaces the program or
-records the terminal.
+On macOS and Linux the command ignores Ctrl+Z from the first key prompt on,
+because a shell turns the echo on when it brings a stopped command back. After a
+SIGSTOP, which cannot be ignored, it turns the echo off again as soon as it
+continues; what is typed before that can show. SIGTTIN and SIGTTOU stop it as
+they stop any program, so in the background it neither reads the terminal nor
+changes its mode. Windows has no such stop: there Ctrl+Z is a typed character or
+the end of the input, which cancels.
+
+**Memory of the command.** After each try it wipes the typed line (held in
+protected memory), the normalized key, the wrap key, the bytes of the opened
+account key PEM, the seed and the Ed25519 private key. Not wiped, and in its
+memory until the process exits: the copies of the PEM and the parsed RSA key
+that reading and using the account key makes (`record` only), the copy of the
+Ed25519 key that Go's `crypto/ed25519` caches, and the internal state of HMAC,
+HKDF and PBKDF2. The process exits right after the last try. Core dumps are
+turned off on macOS and Linux, with a warning if that fails; on Windows Keeper
+does not change how the system handles a crash. None of this protects against
+another process of the same OS user that reads its memory, replaces the program
+or records the terminal.
 
 ### Group DEK
 
@@ -4277,11 +4297,18 @@ same protocol as the proxy under `/v1/operator-command/health` and
 the proxy key, so neither the App's pairing key nor a proxying host opens it.
 The sealed messages are `{ op: "read" }`, answered `{ challenge_token, alias?,
 wrapped_keeper_b64? }` (the last two only for `record`), `{ op: "complete",
-challenge_id, proof, verifier_public_key }` and `{ op: "cancel", challenge_id }`.
-None has a field for the recovery key. Keeper verifies the proof, the public
-key against the request and the signed-in account again before it accepts a
-completion. These are not actions: no Native Messaging frame or App route
-reaches them.
+challenge_id, proof, verifier_public_key, verifier_signature? }` (the last one
+only for `record`; any other step refuses it) and `{ op: "cancel", challenge_id
+}`. None has a field for the recovery key. Before it accepts a completion,
+Keeper checks the signed-in account again and verifies the proof over the
+request with the given public key. For every step but `record` that key must
+have the verifier fingerprint in the request. For `record` the request names no
+public key; there Keeper verifies `verifier_signature` with the account's public
+key, so the key comes from a holder of the account key. Keeper does not see
+whether the RK24 was typed. A process that holds the local secret can read or
+cancel the open request, and deliver only what Keeper verifies; it gets no
+signature of the account key on this channel. These are not actions: no Native
+Messaging frame or App route reaches them.
 In a `keeper_e2e` build in E2E mode, `KEEPER_E2E_OPERATOR_RECOVERY_KEY_FILE`
 names a file that stands in for the terminal; a release build does not contain
 it.

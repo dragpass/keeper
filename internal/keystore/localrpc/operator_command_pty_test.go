@@ -255,6 +255,10 @@ func TestOperatorCommandCtrlZKeepsTheKeyHidden(t *testing.T) {
 			if c.echoes(t) {
 				t.Error("the echo is on at the key prompt")
 			}
+			// What the three shells say when a command stops.
+			if screen := strings.ToLower(c.screen.String()); strings.Contains(screen, "stopped") || strings.Contains(screen, "suspended") {
+				t.Error("Ctrl+Z stopped the command")
+			}
 			c.typeText(t, operatorTestKey+"\n")
 			c.waitFor(t, "Confirmed.", 1)
 			if strings.Contains(c.screen.String(), operatorTestKey) {
