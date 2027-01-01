@@ -991,8 +991,10 @@ account key PEM, the private integers Go exposes of the parsed account key, the
 seed and the Ed25519 private key. Not wiped, and possibly in its memory until
 the process exits: the copies of the account key that decoding and parsing its
 PEM make, and the one Go's RSA implementation keeps for its own use (all three
-for `record` only); the copy of the Ed25519 key that Go's `crypto/ed25519`
-caches; and the internal state of HMAC, HKDF and PBKDF2. The process exits right after the last try. Core dumps are
+for `record` only); the expanded form of the Ed25519 key that Go's
+`crypto/ed25519` caches; and the internal state of HMAC, HKDF and PBKDF2. The
+Ed25519 key is an ordinary slice and not in protected memory, because that cache
+fails on such memory. The process exits right after the last try. Core dumps are
 turned off on macOS and Linux, with a warning if that fails; on Windows Keeper
 does not change how the system handles a crash. None of this protects against
 another process of the same OS user that reads its memory, replaces the program
