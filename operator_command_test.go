@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -621,6 +623,100 @@ func TestOperatorCommandTakesNoArguments(t *testing.T) {
 		}
 		if strings.Contains(err.Error()+out.String(), commandTestKey) {
 			t.Fatal("the refusal repeats the argument")
+		}
+	}
+}
+
+// Two console sessions of one account get requests that differ, among what the
+// command shows, only in this code. It stands right above the first prompt.
+func TestOperatorCommandShowsTheRequestCodeBeforeItAsks(t *testing.T) {
+	for _, step := range []string{"record", "start", "complete", "generation_claim", "generation_complete"} {
+		r, _ := recordRun(t, commandTestKey, commandTestAlias, "no")
+		if step != "record" {
+			r = newCommandRun(t, step, "no")
+		}
+		fields := strings.Split(r.keeper.data.ChallengeToken, "|")
+		fields[2] = "3f9a0c21-7777-4777-8777-777777777777"
+		r.keeper.data.ChallengeToken = strings.Join(fields, "|")
+		shown := ""
+		r.terminal.onPrompt = func(n int) {
+			if n == 1 {
+				shown = r.out.String()
+			}
+		}
+		_ = r.command.run()
+		if want := "\n\nRequest code: 3f9a-0c21\n" +
+			"Continue only if the operator console shows the same request code.\n\n"; !strings.HasSuffix(shown, want) {
+			t.Errorf("%s: before the first prompt:\n%s", step, shown)
+		}
+	}
+}
+
+// The code is cut from a checked id only: a request with an id of another form
+// shows nothing at all.
+func TestOperatorCommandShowsNoCodeOfAnotherForm(t *testing.T) {
+	for _, id := range []string{"", "3f9a", "3F9A0C21-7777-4777-8777-777777777777", "\x1b[2J0c21-7777-4777-8777-777777777777", "00000000-0000-0000-0000-000000000000"} {
+		r := newCommandRun(t, "start", "yes", commandTestKey)
+		fields := strings.Split(r.keeper.data.ChallengeToken, "|")
+		fields[2] = id
+		r.keeper.data.ChallengeToken = strings.Join(fields, "|")
+		if err := r.command.run(); err == nil || len(r.terminal.prompts) != 0 || r.out.Len() != 0 {
+			t.Errorf("challenge id %q: err = %v, output %q", id, err, r.out.String())
+		}
+	}
+}
+
+// The console shows lowercase hex(sha256(raw public key)) at the second
+// security key of a recording. The command shows the same once Keeper took the
+// proof, and only then.
+func TestOperatorCommandShowsTheFingerprintOfTheRecordedKey(t *testing.T) {
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
+	const label = "Recovery key fingerprint"
+
+	r, _ := recordRun(t, commandTestKey, commandTestAlias, "yes", commandWrongKey, commandTestKey)
+	beforeTheProof := ""
+	r.terminal.onPrompt = func(int) { beforeTheProof = r.out.String() }
+	if err := r.command.run(); err != nil {
+		t.Fatal(err)
+	}
+	public, err := base64.StdEncoding.DecodeString(r.keeper.completed[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("\nRecovery key fingerprint:\n  %x\n", sha256.Sum256(public)) +
+		"The operator console shows this fingerprint when the second security key\n" +
+		"confirms the recording; use that key only if the two are the same.\n\n" +
+		"Confirmed. Keeper has the proof, and the DragPass app must fetch it before 08:10.\n" +
+		"Go back to the app now.\n"
+	if !strings.HasSuffix(r.out.String(), want) {
+		t.Errorf("output:\n%s\nwant at the end:\n%s", r.out.String(), want)
+	}
+	if strings.Contains(beforeTheProof, label) {
+		t.Error("a fingerprint was shown before there was a proof")
+	}
+	for _, private := range []string{r.keeper.completed[1], r.keeper.completed[3], r.keeper.data.ChallengeToken} {
+		if strings.Contains(r.out.String(), private) {
+			t.Error("the output carries the proof, a signature or the request")
+		}
+	}
+	r.checkClean(t, nil)
+
+	// A proof that Keeper refused records nothing, so there is nothing to compare.
+	r, _ = recordRun(t, commandTestKey, commandTestAlias, "yes", commandTestKey)
+	r.keeper.doneErr = &localrpc.OperatorCommandError{Code: "not_found", Message: "x"}
+	if err := r.command.run(); err == nil || strings.Contains(r.out.String(), label) {
+		t.Errorf("a refused completion: %v\n%s", err, r.out.String())
+	}
+
+	for _, step := range []string{"start", "complete", "generation_claim", "generation_complete"} {
+		r := newCommandRun(t, step, "yes", commandTestKey)
+		if err := r.command.run(); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(r.out.String()), "fingerprint") {
+			t.Errorf("%s shows a fingerprint:\n%s", step, r.out.String())
 		}
 	}
 }

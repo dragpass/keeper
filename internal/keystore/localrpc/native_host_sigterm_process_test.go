@@ -3,8 +3,6 @@
 package localrpc
 
 import (
-	"os/exec"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -25,20 +23,20 @@ func waitForExit(t *testing.T, h *nativeHost, within time.Duration) bool {
 	t.Helper()
 	deadline := time.Now().Add(within)
 	for time.Now().Before(deadline) {
-		if hostHasExited(h) {
+		if hostHasExited(t, h) {
 			return true
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return hostHasExited(h)
+	return hostHasExited(t, h)
 }
 
 // hostHasExited is true once the process is gone or is a zombie waiting to
-// be reaped (its state letter in ps is Z).
-func hostHasExited(h *nativeHost) bool {
-	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(h.cmd.Process.Pid)).Output()
-	state := strings.TrimSpace(string(out))
-	return err != nil || state == "" || strings.HasPrefix(state, "Z")
+// be reaped.
+func hostHasExited(t *testing.T, h *nativeHost) bool {
+	t.Helper()
+	process, found := processTable(t)[h.cmd.Process.Pid]
+	return !found || process.zombie
 }
 
 func TestOwnerNativeHostEndsOnSIGTERM(t *testing.T) {
