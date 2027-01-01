@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"strconv"
+
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 )
 
 type RotationShare struct {
@@ -113,7 +115,7 @@ func (r ArchiveRotationRequest) Commitment(account, targetSPKI string) (Rotation
 			return d, err
 		}
 		raw, err := base64.StdEncoding.DecodeString(g.Wrapped)
-		if err != nil || len(raw) != 256 || base64.StdEncoding.EncodeToString(raw) != g.Wrapped {
+		if err != nil || len(raw) != crypto.ArchiveKey.SealedSize() || base64.StdEncoding.EncodeToString(raw) != g.Wrapped {
 			return d, newValidationError("grant", "invalid RSA-2048 ciphertext")
 		}
 		grants = append(grants, g.ID, g.GroupID, strconv.Itoa(g.Version), rotationHash(raw))
