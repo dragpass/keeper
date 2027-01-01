@@ -3,7 +3,9 @@
 package main
 
 import (
+	"io"
 	"os"
+	"strings"
 
 	"github.com/dragpass/keeper/internal/keystore"
 	"github.com/dragpass/keeper/internal/keystore/clipboard"
@@ -75,3 +77,37 @@ func configureE2E(deps *keystore.Deps) func(*keystore.App) {
 		}
 	}
 }
+
+// e2eOperatorKeyFileEnvVar names a file whose first line the browser E2E
+// gives as the recovery key, because it has no terminal to type into. The
+// confirmation is answered too. Without it an E2E build uses the terminal.
+const e2eOperatorKeyFileEnvVar = "KEEPER_E2E_OPERATOR_RECOVERY_KEY_FILE"
+
+func openOperatorTerminal() (operatorTerminal, error) {
+	if path := os.Getenv(e2eOperatorKeyFileEnvVar); e2eModeEnabled(os.Getenv) && path != "" {
+		return &fileTerminal{path: path}, nil
+	}
+	return openTTY(os.Stdin, os.Stdout)
+}
+
+type fileTerminal struct {
+	path  string
+	asked int
+}
+
+func (f *fileTerminal) ReadLine(_ string, hidden bool) <-chan terminalLine {
+	result := make(chan terminalLine, 1)
+	source := strings.NewReader("yes\n")
+	if f.asked++; hidden {
+		content, err := os.ReadFile(f.path)
+		if err != nil || f.asked > 2 {
+			result <- terminalLine{err: io.EOF}
+			return result
+		}
+		source = strings.NewReader(strings.TrimRight(string(content), "\r\n") + "\n")
+	}
+	result <- readTerminalLine(source.Read)
+	return result
+}
+
+func (f *fileTerminal) Restore() {}

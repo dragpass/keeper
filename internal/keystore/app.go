@@ -95,7 +95,10 @@ type Deps struct {
 	// CredentialNonces holds the credential execution nonces this process
 	// minted. Lives and dies with the process; never persisted.
 	CredentialNonces *handlers.CredentialNonceStore
-	KeyTransparency  keytransparency.Gate
+	// OperatorRecoveryProofs holds the one open request for a recovery key
+	// proof. Lives and dies with the process; never persisted.
+	OperatorRecoveryProofs *handlers.OperatorRecoveryProofStore
+	KeyTransparency        keytransparency.Gate
 }
 
 // App is the single wiring container for the Keeper process. Handlers
@@ -119,6 +122,7 @@ type App struct {
 	ArchiveProofChallenges    *handlers.ArchiveShareChallengeStore
 	AuditAuthorizations       *handlers.AuditAuthorizationStore
 	CredentialNonces          *handlers.CredentialNonceStore
+	OperatorRecoveryProofs    *handlers.OperatorRecoveryProofStore
 	KeyTransparency           keytransparency.Gate
 	// ChangeBaselineChallenges holds one-use change-baseline challenges (lv83).
 	ChangeBaselineChallenges *handlers.GroupDisplayChallengeStore
@@ -182,6 +186,7 @@ func NewApp(deps Deps) *App {
 		ArchiveProofChallenges:    deps.ArchiveProofChallenges,
 		AuditAuthorizations:       deps.AuditAuthorizations,
 		CredentialNonces:          deps.CredentialNonces,
+		OperatorRecoveryProofs:    deps.OperatorRecoveryProofs,
 		KeyTransparency:           deps.KeyTransparency,
 	}
 	if app.Store == nil {
@@ -242,6 +247,9 @@ func NewApp(deps Deps) *App {
 	}
 	if app.CredentialNonces == nil {
 		app.CredentialNonces = handlers.NewCredentialNonceStore()
+	}
+	if app.OperatorRecoveryProofs == nil {
+		app.OperatorRecoveryProofs = handlers.NewOperatorRecoveryProofStore()
 	}
 	if app.Clipboard == nil {
 		if testing.Testing() {

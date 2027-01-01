@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/dragpass/keeper/internal/keystore"
@@ -40,3 +41,6 @@ func refuseE2EEnvironment(environ []string) error {
 }
 
 func configureE2E(*keystore.Deps) func(*keystore.App) { return nil }
+
+// openOperatorTerminal has one source in a release build: the terminal.
+func openOperatorTerminal() (operatorTerminal, error) { return openTTY(os.Stdin, os.Stdout) }

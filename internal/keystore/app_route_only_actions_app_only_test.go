@@ -28,6 +28,8 @@ var appRouteOnlyActions = []string{
 	proto.ActionSaveSessionCode,
 	proto.ActionRecoverySessionClose,
 	proto.ActionDEKRewrapWithOldKeyToSelf,
+	proto.ActionOperatorRecoveryProofOpen,
+	proto.ActionOperatorRecoveryProofResult,
 	// archive keys, break-glass and quorum
 	proto.ActionAccountArchiveKeyGenerate,
 	proto.ActionArchiveKeyStatus,

@@ -1,0 +1,152 @@
+{
+  "description": "Recovery key proof for operator ceremonies, v1. seed = HKDF-SHA256(ikm = Normalize(RK24), salt = \"operator:\" + derivation_account_id, info, L = 32); key pair = Ed25519 from seed; verifier fingerprint = hex SHA-256 of the raw public key; proof = Ed25519 over the exact request bytes. Every value is a made-up test value. ariadne carries the same file. Keeper: docs/protocol.md, \"Operator recovery proof\".",
+  "derivation": {
+    "salt_prefix": "operator:",
+    "info": "dragpass-operator-replacement-proof-v1",
+    "vectors": [
+      {
+        "recovery_key": "TEST-KEYT-ESTK-EYTE-STKE-Y234",
+        "normalized": "TESTKEYTESTKEYTESTKEY234",
+        "derivation_account_id": "11111111-1111-4111-8111-111111111111",
+        "seed_hex": "10353279457afab0a4d5108b5862cecf175d24abb899cc55e62ccf3b29bb520f",
+        "public_key_hex": "636cf496779fc3febc72e28be2c44d8c59e992c343362cee1daf388c1ea0bbaa",
+        "public_key_b64": "Y2z0lnefw/68cuKL4sRNjFnpksNDNizuHa84jB6gu6o=",
+        "verifier_fingerprint": "c36fc138952233816129256072cfe020e431d30f679ce1445e5e9001b5d536e0"
+      },
+      {
+        "recovery_key": " test keyt\testk-eyte-stke-y234\n",
+        "normalized": "TESTKEYTESTKEYTESTKEY234",
+        "derivation_account_id": "11111111-1111-4111-8111-111111111111",
+        "seed_hex": "10353279457afab0a4d5108b5862cecf175d24abb899cc55e62ccf3b29bb520f",
+        "public_key_hex": "636cf496779fc3febc72e28be2c44d8c59e992c343362cee1daf388c1ea0bbaa",
+        "public_key_b64": "Y2z0lnefw/68cuKL4sRNjFnpksNDNizuHa84jB6gu6o=",
+        "verifier_fingerprint": "c36fc138952233816129256072cfe020e431d30f679ce1445e5e9001b5d536e0"
+      },
+      {
+        "recovery_key": "TEST-KEYT-ESTK-EYTE-STKE-Y234",
+        "normalized": "TESTKEYTESTKEYTESTKEY234",
+        "derivation_account_id": "22222222-2222-4222-8222-222222222222",
+        "seed_hex": "a6c668a905f8459e2a6b86d041f1c1fea7d28bfb828747939daabf615682d02f",
+        "public_key_hex": "1b0a573c0a006cc8b46f5258cc0a0c9d1811c58a0554f46364548e49d883feb8",
+        "public_key_b64": "GwpXPAoAbMi0b1JYzAoMnRgRxYoFVPRjZFSOSdiD/rg=",
+        "verifier_fingerprint": "855817ad6d5c6831907e01f96d942c2aa6c9e4a6fc567806644ec51ba54fcaba"
+      }
+    ],
+    "domain_separation": {
+      "note": "The same 24 characters under the same salt with the infos of account recovery, and under the org salt with the info of the organization emergency code. None may equal the operator seed.",
+      "salt": "operator:11111111-1111-4111-8111-111111111111",
+      "recovery_auth_seed_hex": "8a64466bc0ab21c21f834de7413be3424a202db19d5865c1e559d8224127fe0f",
+      "recovery_wrap_seed_hex": "81cf42dd85282e61ed1d9c460395d6300c0ed3ed5dc208aae8aa05e27954e7c7",
+      "org_emergency_seed_hex": "4070152d49a268f5dbd3c89bddce385dec6f9900d149a91cc8b017269e3fd0e8"
+    }
+  },
+  "wrapped_keeper_b64": "ZXhhbXBsZSByZWNvdmVyeV93cmFwcGVkX2tlZXBlciwgbm90IGEgcmVhbCBjaXBoZXJ0ZXh0",
+  "requests": [
+    {
+      "fields": {
+        "challenge_id": "77777777-7777-4777-8777-777777777770",
+        "step": "record",
+        "deployment_id": "55555555-5555-4555-8555-555555555555",
+        "account_id": "11111111-1111-4111-8111-111111111111",
+        "derivation_account_id": "11111111-1111-4111-8111-111111111111",
+        "operator_id": "33333333-3333-4333-8333-333333333333",
+        "replaced_operator_id": "-",
+        "generation": "-",
+        "ceremony_id": "66666666-6666-4666-8666-666666666666",
+        "console_origin": "https://operator.example",
+        "account_key_fingerprint": "bebdc685dc80b8d4800e7c4a038e48d0f12f1b98bce3340ad81841ef8336400e",
+        "verifier_fingerprint": "-",
+        "wrapped_key_hash": "f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb",
+        "issued": "1800000000",
+        "expires": "1800000600"
+      },
+      "request": "dragpass.operatorrecoveryproof|1|77777777-7777-4777-8777-777777777770|record|55555555-5555-4555-8555-555555555555|11111111-1111-4111-8111-111111111111|11111111-1111-4111-8111-111111111111|33333333-3333-4333-8333-333333333333|-|-|66666666-6666-4666-8666-666666666666|https://operator.example|bebdc685dc80b8d4800e7c4a038e48d0f12f1b98bce3340ad81841ef8336400e|-|f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb|1800000000|1800000600",
+      "proof_b64": "8fggrSm6oaYNUJJY489juVSpXGLITBjX6mx9DS2lJcbLwhKvBJu+pGmKGoMDNP+2ruOg3ojdeLXvP5HgN9IEAQ==",
+      "verifier_statement": "dragpass.operatorrecoveryverifier|1|77777777-7777-4777-8777-777777777770|Y2z0lnefw/68cuKL4sRNjFnpksNDNizuHa84jB6gu6o="
+    },
+    {
+      "fields": {
+        "challenge_id": "77777777-7777-4777-8777-777777777771",
+        "step": "start",
+        "deployment_id": "55555555-5555-4555-8555-555555555555",
+        "account_id": "11111111-1111-4111-8111-111111111111",
+        "derivation_account_id": "11111111-1111-4111-8111-111111111111",
+        "operator_id": "33333333-3333-4333-8333-333333333333",
+        "replaced_operator_id": "-",
+        "generation": "-",
+        "ceremony_id": "66666666-6666-4666-8666-666666666666",
+        "console_origin": "https://operator.example",
+        "account_key_fingerprint": "bebdc685dc80b8d4800e7c4a038e48d0f12f1b98bce3340ad81841ef8336400e",
+        "verifier_fingerprint": "c36fc138952233816129256072cfe020e431d30f679ce1445e5e9001b5d536e0",
+        "wrapped_key_hash": "-",
+        "issued": "1800000000",
+        "expires": "1800000600"
+      },
+      "request": "dragpass.operatorrecoveryproof|1|77777777-7777-4777-8777-777777777771|start|55555555-5555-4555-8555-555555555555|11111111-1111-4111-8111-111111111111|11111111-1111-4111-8111-111111111111|33333333-3333-4333-8333-333333333333|-|-|66666666-6666-4666-8666-666666666666|https://operator.example|bebdc685dc80b8d4800e7c4a038e48d0f12f1b98bce3340ad81841ef8336400e|c36fc138952233816129256072cfe020e431d30f679ce1445e5e9001b5d536e0|-|1800000000|1800000600",
+      "proof_b64": "2SGi1DablV12/ORiCiGow6VJ7j7bfUpntiIA7tlCHBVR8ftWpP12j8HthAWQnAJ/9nKgNFAV+CScOpQzrJJ/CQ=="
+    },
+    {
+      "fields": {
+        "challenge_id": "77777777-7777-4777-8777-777777777772",
+        "step": "complete",
+        "deployment_id": "55555555-5555-4555-8555-555555555555",
+        "account_id": "11111111-1111-4111-8111-111111111111",
+        "derivation_account_id": "11111111-1111-4111-8111-111111111111",
+        "operator_id": "33333333-3333-4333-8333-333333333333",
+        "replaced_operator_id": "-",
+        "generation": "-",
+        "ceremony_id": "66666666-6666-4666-8666-666666666666",
+        "console_origin": "https://operator.example",
+        "account_key_fingerprint": "bebdc685dc80b8d4800e7c4a038e48d0f12f1b98bce3340ad81841ef8336400e",
+        "verifier_fingerprint": "c36fc138952233816129256072cfe020e431d30f679ce1445e5e9001b5d536e0",
+        "wrapped_key_hash": "-",
+        "issued": "1800000000",
+        "expires": "1800000600"
+      },
+      "request": "dragpass.operatorrecoveryproof|1|77777777-7777-4777-8777-777777777772|complete|55555555-5555-4555-8555-555555555555|11111111-1111-4111-8111-111111111111|11111111-1111-4111-8111-111111111111|33333333-3333-4333-8333-333333333333|-|-|66666666-6666-4666-8666-666666666666|https://operator.example|bebdc685dc80b8d4800e7c4a038e48d0f12f1b98bce3340ad81841ef8336400e|c36fc138952233816129256072cfe020e431d30f679ce1445e5e9001b5d536e0|-|1800000000|1800000600",
+      "proof_b64": "yRigeZIeEWVbfFFerPuRneVmSMUF9wMw8w5YzbaceKyPZOBoP7v4zVuyySDexPnuLyfWmtSZZCqK5fiypvYfCw=="
+    },
+    {
+      "fields": {
+        "challenge_id": "77777777-7777-4777-8777-777777777773",
+        "step": "generation_claim",
+        "deployment_id": "55555555-5555-4555-8555-555555555555",
+        "account_id": "22222222-2222-4222-8222-222222222222",
+        "derivation_account_id": "11111111-1111-4111-8111-111111111111",
+        "operator_id": "33333333-3333-4333-8333-333333333333",
+        "replaced_operator_id": "44444444-4444-4444-8444-444444444444",
+        "generation": "1",
+        "ceremony_id": "66666666-6666-4666-8666-666666666666",
+        "console_origin": "https://operator.example",
+        "account_key_fingerprint": "8689a51b6d5b86cbdffdd617d3f7253f22a9da77adb5da00ac794de4d5d0b4b1",
+        "verifier_fingerprint": "c36fc138952233816129256072cfe020e431d30f679ce1445e5e9001b5d536e0",
+        "wrapped_key_hash": "-",
+        "issued": "1800000000",
+        "expires": "1800000600"
+      },
+      "request": "dragpass.operatorrecoveryproof|1|77777777-7777-4777-8777-777777777773|generation_claim|55555555-5555-4555-8555-555555555555|22222222-2222-4222-8222-222222222222|11111111-1111-4111-8111-111111111111|33333333-3333-4333-8333-333333333333|44444444-4444-4444-8444-444444444444|1|66666666-6666-4666-8666-666666666666|https://operator.example|8689a51b6d5b86cbdffdd617d3f7253f22a9da77adb5da00ac794de4d5d0b4b1|c36fc138952233816129256072cfe020e431d30f679ce1445e5e9001b5d536e0|-|1800000000|1800000600",
+      "proof_b64": "IyAb6Kepoo/FYTwdI6etQZSyTa7g30Ec30RqH7QDw7SuThzDqwlzVm4qTwTjg+dW2W+9U8CUMKFGd0q7dS8bAQ=="
+    },
+    {
+      "fields": {
+        "challenge_id": "77777777-7777-4777-8777-777777777774",
+        "step": "generation_complete",
+        "deployment_id": "55555555-5555-4555-8555-555555555555",
+        "account_id": "22222222-2222-4222-8222-222222222222",
+        "derivation_account_id": "11111111-1111-4111-8111-111111111111",
+        "operator_id": "33333333-3333-4333-8333-333333333333",
+        "replaced_operator_id": "44444444-4444-4444-8444-444444444444",
+        "generation": "1",
+        "ceremony_id": "66666666-6666-4666-8666-666666666666",
+        "console_origin": "https://operator.example",
+        "account_key_fingerprint": "8689a51b6d5b86cbdffdd617d3f7253f22a9da77adb5da00ac794de4d5d0b4b1",
+        "verifier_fingerprint": "c36fc138952233816129256072cfe020e431d30f679ce1445e5e9001b5d536e0",
+        "wrapped_key_hash": "-",
+        "issued": "1800000000",
+        "expires": "1800000600"
+      },
+      "request": "dragpass.operatorrecoveryproof|1|77777777-7777-4777-8777-777777777774|generation_complete|55555555-5555-4555-8555-555555555555|22222222-2222-4222-8222-222222222222|11111111-1111-4111-8111-111111111111|33333333-3333-4333-8333-333333333333|44444444-4444-4444-8444-444444444444|1|66666666-6666-4666-8666-666666666666|https://operator.example|8689a51b6d5b86cbdffdd617d3f7253f22a9da77adb5da00ac794de4d5d0b4b1|c36fc138952233816129256072cfe020e431d30f679ce1445e5e9001b5d536e0|-|1800000000|1800000600",
+      "proof_b64": "hCIjSHSDzNEjrK0vkSWkNmaochmReTI1/te6rjIyQurl2/aVgETk49/8YlfslMwQnIWZwUk220myO8aBAMoGBQ=="
+    }
+  ]
+}

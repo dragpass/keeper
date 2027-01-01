@@ -33,6 +33,8 @@ var nativeProxyActionWaits = map[string]time.Duration{
 	proto.ActionCredentialExecRequest: 65 * time.Second,
 }
 
+const nativeProxyChannel = "/v1/native-proxy"
+
 const nativeOwnerWait = 5 * time.Second
 
 // NativeRole is what a Chrome-launched Keeper does after looking at the
@@ -129,13 +131,22 @@ func acquireNativeOwnerAt(address string, proxyKey []byte, wait time.Duration) (
 // NativeProxy forwards Native Messaging requests to one proven owner
 // instance over the sealed channel.
 type NativeProxy struct {
-	address  string
+	address string
+	// channel is the path of the sealed channel; "" is the native proxy's.
+	channel  string
 	key      []byte
 	instance string
 	now      func() time.Time
 	// reload reads the proxy key again after the owner refused a request,
 	// which is what a rotated secret looks like from here. Nil in tests.
 	reload func() ([]byte, error)
+}
+
+func (p *NativeProxy) path(endpoint string) string {
+	if p.channel == "" {
+		return nativeProxyChannel + endpoint
+	}
+	return p.channel + endpoint
 }
 
 // prove runs the health challenge and records the owner instance the sealed
@@ -148,7 +159,7 @@ func (p *NativeProxy) prove() error {
 	challenge := base64.RawURLEncoding.EncodeToString(challengeBytes)
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	request, err := nativeProxyRequest(ctx, p.address, http.MethodGet, "/v1/native-proxy/health?challenge="+challenge, nil)
+	request, err := nativeProxyRequest(ctx, p.address, http.MethodGet, p.path("/health?challenge="+challenge), nil)
 	if err != nil {
 		return err
 	}
@@ -216,7 +227,7 @@ func (p *NativeProxy) forwardOnce(message []byte) (proto.BaseResponse, error) {
 	wait := nativeProxyWait(message)
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	request, err := nativeProxyRequest(ctx, p.address, http.MethodPost, "/v1/native-proxy/message", bytes.NewReader(sealed))
+	request, err := nativeProxyRequest(ctx, p.address, http.MethodPost, p.path("/message"), bytes.NewReader(sealed))
 	if err != nil {
 		return proto.BaseResponse{}, errors.New("native message could not be prepared")
 	}

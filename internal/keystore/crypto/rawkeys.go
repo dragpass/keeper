@@ -34,6 +34,9 @@ var (
 	// ShareProofKey: the key derived from an archive share that proves the
 	// share was opened.
 	ShareProofKey = RawRole{name: "share proof key", algorithm: Ed25519}
+	// RecoveryProofKey: the key derived from a recovery key that proves it in
+	// an operator ceremony.
+	RecoveryProofKey = RawRole{name: "recovery proof key", algorithm: Ed25519}
 )
 
 // Algorithm is the label stored with a key of this role.
