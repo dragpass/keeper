@@ -62,7 +62,7 @@ func recoveredKeeper(t *testing.T, of *keeper, device string) (*keeper, proto.Ke
 		if err != nil {
 			t.Fatal(err)
 		}
-		sig, err := crypto.SignData(priv, st.Canonical())
+		sig, err := crypto.SignData(cryptotest.Private(priv), st.Canonical())
 		if err != nil {
 			t.Fatal(err)
 		}

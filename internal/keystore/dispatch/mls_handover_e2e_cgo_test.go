@@ -222,7 +222,7 @@ func (k *keeper) signAsAccount(canonical string) string {
 	if err != nil {
 		k.t.Fatal(err)
 	}
-	sig, err := crypto.SignData(priv, canonical)
+	sig, err := crypto.SignData(cryptotest.Private(priv), canonical)
 	if err != nil {
 		k.t.Fatal(err)
 	}

@@ -107,7 +107,7 @@ func TestMLSRejoin_AnUnsignedOrForeignRequestBuildsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	forged := good
-	sig, err := crypto.SignData(carolKey, proto.MLSRejoinStatementCanonical(forged))
+	sig, err := crypto.SignData(cryptotest.Private(carolKey), proto.MLSRejoinStatementCanonical(forged))
 	if err != nil {
 		t.Fatal(err)
 	}

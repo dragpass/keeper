@@ -137,7 +137,7 @@ func (a *account) verifier() *handlers.MLSLeafVerifier {
 
 func (a *account) sign(t testing.TB, d proto.MLSLeafDeclaration) proto.MLSLeafDeclaration {
 	t.Helper()
-	sig, err := crypto.SignData(a.priv, d.Canonical())
+	sig, err := crypto.SignData(cryptotest.Private(a.priv), d.Canonical())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -101,7 +101,7 @@ func encryptTo(t *testing.T, publicKeyPEM, code string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encrypted, err := crypto.EncryptData(key, []byte(code))
+	encrypted, err := crypto.EncryptData(cryptotest.Public(key), []byte(code))
 	if err != nil {
 		t.Fatal(err)
 	}

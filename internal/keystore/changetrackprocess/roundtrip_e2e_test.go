@@ -96,7 +96,7 @@ func start(t *testing.T) *keeper {
 			t.Fatal(err)
 		}
 	}
-	serverPEM, err := crypto.PublicKeyToPEM(&serverKey.PublicKey)
+	serverPEM, err := crypto.PublicKeyToPEM(cryptotest.Public(&serverKey.PublicKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func (k *keeper) openGroupWith(grantContext *proto.GrantContext) string {
 	if _, err := rand.Read(dek); err != nil {
 		k.t.Fatal(err)
 	}
-	wrapped, err := crypto.EncryptData(pub, dek)
+	wrapped, err := crypto.EncryptData(cryptotest.Public(pub), dek)
 	if err != nil {
 		k.t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func (k *keeper) decide(handle string, dekVersion int, prev proto.ChangeRecord) 
 		GrantDigest: prepared.GrantDigest, EntryID: entryID, RecordDigest: prepared.RecordDigest,
 		OperationDigest: prepared.OperationDigest, IssuedAt: now - 1, ExpiresAt: now + 9, ServerKeyVersion: 1,
 	}
-	sig, err := crypto.SignData(serverKey, proto.ChangeCompareDecisionCanonical(d))
+	sig, err := crypto.SignData(cryptotest.Private(serverKey), proto.ChangeCompareDecisionCanonical(d))
 	if err != nil {
 		k.t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestRealKeeper_ChangeBaselineFromAToken(t *testing.T) {
 		}
 		d.Signature = base64.StdEncoding.EncodeToString([]byte("unsigned"))
 		if sign {
-			sig, err := crypto.SignData(serverKey, proto.ChangeBaselineDecisionCanonical(d))
+			sig, err := crypto.SignData(cryptotest.Private(serverKey), proto.ChangeBaselineDecisionCanonical(d))
 			if err != nil {
 				t.Fatal(err)
 			}
