@@ -169,6 +169,62 @@ func TestAStoppedPromotionIsRefusedThenFinished(t *testing.T) {
 	}
 }
 
+// While a promotion is unfinished, every reader that hands out an active key
+// for use refuses it, also after the first write, when each active half still
+// looks whole by itself.
+func TestEveryReaderForUseRefusesDuringAStoppedPromotion(t *testing.T) {
+	readers := map[string]func(SecretStore) error{
+		"public keys":            func(store SecretStore) error { _, err := GetActivePublicKeys(store); return err },
+		"signing private key":    func(store SecretStore) error { _, err := GetSigningPrivateKeyForUse(store); return err },
+		"encryption private key": func(store SecretStore) error { _, err := GetEncryptionPrivateKeyForUse(store); return err },
+	}
+	for _, slot := range []struct {
+		name    string
+		stage   func(SecretStore, AccountKeys) error
+		refusal error
+	}{
+		{"rotation", StagePendingAccountKeys, ErrAccountKeyRotationPending},
+		{"recovery", StagePendingRecoveryKeypair, ErrAccountKeyStaged},
+	} {
+		for written := 0; written <= AccountKeyPromotionWrites; written++ {
+			old, staged := newTestAccountKeys(t), newTestAccountKeys(t)
+			store := NewMemorySecretStore()
+			if err := activeAccountKeys.write(store, old, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := slot.stage(store, staged); err != nil {
+				t.Fatal(err)
+			}
+			limited := &writeLimitStore{MemorySecretStore: store, allowed: written}
+			if err := promoteAccountKeys(limited, staged); (err == nil) != (written == AccountKeyPromotionWrites) {
+				t.Fatalf("%s after %d writes: %v", slot.name, written, err)
+			}
+			stopped := written > 0 && written < AccountKeyPromotionWrites
+			for name, read := range readers {
+				if err := read(store); stopped != errors.Is(err, slot.refusal) || (!stopped && err != nil) {
+					t.Errorf("%s after %d writes, %s: %v", slot.name, written, name, err)
+				}
+			}
+			if !stopped {
+				continue
+			}
+			if err := promoteAccountKeys(store, staged); err != nil {
+				t.Fatal(err)
+			}
+			public, err := GetActivePublicKeys(store)
+			if err != nil {
+				t.Fatalf("%s after %d writes, finished: %v", slot.name, written, err)
+			}
+			if err := encryptionPrivateKeyMatches(staged.EncryptionPrivateKey, public.Encryption); err != nil {
+				t.Errorf("%s after %d writes, finished: the active encryption key is not the staged one", slot.name, written)
+			}
+			if signs, opens := activeUse(t, store, nil); signs != staged.SigningPrivateKey || opens != staged.EncryptionPrivateKey {
+				t.Errorf("%s after %d writes, finished: the staged keys are not the active ones", slot.name, written)
+			}
+		}
+	}
+}
+
 // Every combination of one generation's item in the other's place is refused.
 func TestActiveKeysOfTwoGenerationsAreRefused(t *testing.T) {
 	a, b := newTestAccountKeys(t), newTestAccountKeys(t)

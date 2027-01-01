@@ -1,0 +1,77 @@
+package handlers
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/dragpass/keeper/config"
+	"github.com/dragpass/keeper/internal/keystore/errs"
+	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
+)
+
+// stopPromotionAfter leaves store as a promotion that stopped after that many
+// of its writes does: the first active items are the staged ones, and the
+// staged slot is complete. stage is a pendingDevice's: "signup" is the slot a
+// rotation uses too.
+func stopPromotionAfter(t *testing.T, store *testdouble.MemorySecretStore, stage string, written int) {
+	t.Helper()
+	staged := [keychain.AccountKeyPromotionWrites]string{
+		config.PendingDragPassKeeperEncryptionPrivateKey, config.PendingDragPassKeeperEncryptionPublicKey,
+		config.PendingDragPassKeeperPublicKey, config.PendingDragPassKeeperPrivateKey,
+	}
+	if stage == "recovery" {
+		staged = [keychain.AccountKeyPromotionWrites]string{
+			config.PendingRecoveryKeeperEncryptionPrivateKey, config.PendingRecoveryKeeperEncryptionPublicKey,
+			config.PendingRecoveryKeeperPublicKey, config.PendingRecoveryKeeperPrivateKey,
+		}
+	}
+	active := [keychain.AccountKeyPromotionWrites]string{
+		config.DragPassKeeperEncryptionPrivateKey, config.DragPassKeeperEncryptionPublicKey,
+		config.DragPassKeeperPublicKey, config.DragPassKeeperPrivateKey,
+	}
+	for i := 0; i < written; i++ {
+		value, err := store.Get(config.Service, staged[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Set(config.Service, active[i], value); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// During a stopped promotion no active key is used, from the first write on:
+// then the active public half still matches itself, and only the encryption
+// private key behind it is gone. A self-grant wrapped to the old encryption
+// key would never open again.
+func TestNoActiveKeyIsUsedDuringAStoppedPromotion(t *testing.T) {
+	for stage, refusal := range map[string]errs.ErrorCode{
+		"recovery": errs.ErrCodeAccountKeyStaged,
+		"signup":   errs.ErrCodeAccountKeyRotationPending,
+	} {
+		for written := 1; written < keychain.AccountKeyPromotionWrites; written++ {
+			what := fmt.Sprintf("%s after %d writes", stage, written)
+			device := newPendingDevice(t, stage, true)
+			oldPublic, err := keychain.GetPublicKey(device.store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stopPromotionAfter(t, device.store, stage, written)
+			before := device.store.Snapshot()
+			for _, public := range []string{oldPublic, device.staged.PublicKey} {
+				assertRefused(t, HandleGroupDEKGenerateAndOpen(device.deps, proto.GroupDEKGenerateAndOpenRequest{MyPublicKey: public}),
+					refusal, what+": generating a Group DEK")
+				assertRefused(t, HandleGroupSessionOpen(device.deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: wrapForStoredKey(t, public)}),
+					refusal, what+": opening a grant")
+			}
+			assertRefused(t, HandleSignChallengeToken(device.deps, proto.SignChallengeTokenRequest{
+				ChallengeToken: pendingChallenge, Signature: serverSigned(pendingChallenge),
+			}), refusal, what+": signing a challenge")
+			assertRefused(t, HandleSignAliasWithTimestamp(device.deps, proto.SignAliasWithTimestampRequest{Alias: pendingAlias}),
+				errs.ErrCodeNotFound, what+": signing the login alias")
+			assertSnapshot(t, device.store, before, what)
+		}
+	}
+}
