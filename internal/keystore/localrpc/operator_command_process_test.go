@@ -1,0 +1,225 @@
+package localrpc
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dragpass/keeper/config"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/recoverykey"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
+)
+
+// operatorProcess is a running Keeper (the App service) signed in to the test
+// account, whose keyring trusts a server key the test holds: the signature
+// check, both channels, the command and its terminal are the real ones.
+type operatorProcess struct {
+	dir, address, keyringFile string
+	env                       []string
+	serverKey, accountKey     *crypto.KeyPair
+	wrapped                   string
+	owner                     *keeperProcess
+	app                       *testAppClient
+}
+
+func startOperatorProcess(t *testing.T) *operatorProcess {
+	t.Helper()
+	dir, address := t.TempDir(), freeLoopbackAddress(t)
+	p := &operatorProcess{dir: dir, address: address, keyringFile: filepath.Join(dir, "keyring.json")}
+	var err error
+	if p.serverKey, err = crypto.GenerateRSAKeyPair(); err != nil {
+		t.Fatal(err)
+	}
+	if p.accountKey, err = crypto.GenerateRSAKeyPair(); err != nil {
+		t.Fatal(err)
+	}
+	store := testdouble.NewMemorySecretStore()
+	_, _, bindErr := keychain.SetAccountBinding(store, operatorTestAccount, "operator-alice", true)
+	if err := errors.Join(bindErr, keychain.SavePrivateKey(store, p.accountKey.PrivateKey), keychain.SavePublicKey(store, p.accountKey.PublicKey),
+		keychain.SaveServerPublicKeyForVersion(store, 1, p.serverKey.PublicKey)); err != nil {
+		t.Fatal(err)
+	}
+	// The keyring file has the "service|account" keys of a snapshot.
+	raw, err := json.Marshal(store.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.keyringFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrapKey, err := recoverykey.DeriveWrapKey([]byte(operatorTestKey), "operator-alice", recoverykey.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.wrapped, err = crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, []byte(p.accountKey.PrivateKey)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KEEPER_E2E_KEYRING_FILE", p.keyringFile)
+	p.owner = startAppService(t, dir, address, "KEEPER_E2E_KEYRING_FILE="+p.keyringFile)
+	p.env = p.owner.cmd.Env
+	p.app = &testAppClient{address: address, origin: testOrigin, pairingKey: pairingKeyOf(t, dir)}
+	if err := p.app.open(); err != nil {
+		t.Fatalf("%v\n%s", err, p.owner.stderr.String())
+	}
+	return p
+}
+
+// open hands Keeper a request of step, signed by the server key, as the App does.
+func (p *operatorProcess) open(t *testing.T, challenge, step string, lifetime time.Duration) string {
+	t.Helper()
+	verifier, wrappedHash, body := "-", "-", map[string]any{"server_key_version": 1}
+	if step == "record" {
+		wrappedHash = proto.OperatorRecoveryWrappedKeyHash(p.wrapped)
+		body["wrapped_keeper_b64"] = p.wrapped
+	} else if err := recoverykey.WithOperatorProofKey([]byte(operatorTestKey), operatorTestAccount, func(key ed25519.PrivateKey) error {
+		var err error
+		verifier, err = proto.OperatorRecoveryVerifierFingerprint(base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	token := "dragpass.operatorrecoveryproof|1|" + strings.Join([]string{
+		challenge, step, "55555555-5555-4555-8555-555555555555", operatorTestAccount, operatorTestAccount,
+		"33333333-3333-4333-8333-333333333333", "-", "-", "66666666-6666-4666-8666-666666666666", "https://operator.example",
+		crypto.AccountKeyFingerprint([]byte(p.accountKey.PublicKey)), verifier, wrappedHash,
+		strconv.FormatInt(now.Unix(), 10), strconv.FormatInt(now.Add(lifetime).Unix(), 10),
+	}, "|")
+	serverKey, err := crypto.ParsePrivateKey(p.serverKey.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature, err := crypto.SignData(serverKey, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body["challenge_token"], body["signature"] = token, base64.StdEncoding.EncodeToString(signature)
+	response, err := p.app.call("/v1/operator/recovery-proof/open", body)
+	if err != nil || !response.Success {
+		t.Fatalf("open: %+v %v\n%s", response, err, p.owner.stderr.String())
+	}
+	return token
+}
+
+func (p *operatorProcess) result(t *testing.T, challenge string) map[string]any {
+	t.Helper()
+	response, err := p.app.call("/v1/operator/recovery-proof/result", map[string]string{"challenge_id": challenge})
+	if err != nil || !response.Success {
+		t.Fatalf("result: %+v %v", response, err)
+	}
+	return response.Data.(map[string]any)
+}
+
+func (p *operatorProcess) command(t *testing.T, extraEnv ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(builtKeeper(t), "operator", "recovery-key")
+	cmd.Env = append(append([]string{}, p.env...), extraEnv...)
+	return cmd
+}
+
+func verifyOperatorResult(t *testing.T, token string, data map[string]any) {
+	t.Helper()
+	public, err := proto.DecodeOperatorRecoveryPublicKey(data["verifier_public_key"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, _ := base64.StdEncoding.DecodeString(data["proof"].(string))
+	if data["state"] != "done" || !ed25519.Verify(public, []byte(token), proof) {
+		t.Fatal("the App did not get a proof over the request")
+	}
+}
+
+// checkNoTrace looks for the key in everything the processes left behind.
+func (p *operatorProcess) checkNoTrace(t *testing.T, before []byte, output string) {
+	t.Helper()
+	plain := strings.ReplaceAll(operatorTestKey, "-", "")
+	for name, text := range map[string]string{"the command's output": output, "the Keeper's log": p.owner.stderr.String()} {
+		if strings.Contains(text, operatorTestKey) || strings.Contains(text, plain) {
+			t.Errorf("%s carries the recovery key", name)
+		}
+	}
+	after, err := os.ReadFile(p.keyringFile)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the keyring changed: %v", err)
+	}
+	if err := filepath.WalkDir(p.dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err == nil && (bytes.Contains(content, []byte(operatorTestKey)) || bytes.Contains(content, []byte(plain))) {
+			t.Errorf("%s carries the recovery key", path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (p *operatorProcess) keyring(t *testing.T) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(p.keyringFile)
+	if err != nil || !bytes.Contains(raw, []byte(config.Service)) {
+		t.Fatalf("keyring file: %v", err)
+	}
+	return raw
+}
+
+// A key that arrives through a pipe is refused unread, on every platform, and
+// the request stays open for the terminal.
+func TestOperatorCommandRefusesInputThatIsNotATerminal(t *testing.T) {
+	p := startOperatorProcess(t)
+	before := p.keyring(t)
+	p.open(t, operatorTestChallenge, "start", 10*time.Minute)
+	cmd := p.command(t)
+	cmd.Stdin = strings.NewReader("yes\n" + operatorTestKey + "\n")
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "must run in a terminal window") {
+		t.Fatalf("piped input: %v\n%s", err, output)
+	}
+	if data := p.result(t, operatorTestChallenge); data["state"] != "waiting" {
+		t.Fatalf("state = %v", data)
+	}
+	p.checkNoTrace(t, before, string(output))
+}
+
+// The browser E2E has no terminal: only a keeper_e2e build reads the key from
+// a file it names (e2e_release_test.go shows that a release build refuses the
+// variable).
+func TestE2EOperatorCommandReadsTheKeyFromTheNamedFile(t *testing.T) {
+	p := startOperatorProcess(t)
+	token := p.open(t, operatorTestChallenge, "record", 10*time.Minute)
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte(operatorTestKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := p.keyring(t)
+	output, err := p.command(t, "KEEPER_E2E_OPERATOR_RECOVERY_KEY_FILE="+keyFile).CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "Confirmed.") {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	data := p.result(t, operatorTestChallenge)
+	verifyOperatorResult(t, token, data)
+	accountKey, err := crypto.ParsePublicKey(p.accountKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature, _ := base64.StdEncoding.DecodeString(data["verifier_signature"].(string))
+	if err := crypto.VerifySignature(accountKey, proto.OperatorRecoveryVerifierCanonical(operatorTestChallenge, data["verifier_public_key"].(string)), signature); err != nil {
+		t.Fatal(err)
+	}
+	p.checkNoTrace(t, before, string(output))
+}

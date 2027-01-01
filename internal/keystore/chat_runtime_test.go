@@ -191,6 +191,7 @@ func TestChatRuntimeAppOnlyActionListIsPinned(t *testing.T) {
 		"mls_leaf_status", "mls_leave_request_sign",
 		"mls_mark_sent", "mls_process", "mls_rejoin_request_sign",
 		"mls_room_name_open", "mls_room_name_seal",
+		"operator_recovery_proof_open", "operator_recovery_proof_result",
 		"org_emergency_seed_derive", "org_member_removal_sign",
 		"peer_key_chain_evaluate", "peer_key_pin_forget", "peer_key_pin_list", "peer_key_pin_verify", "peer_key_safety_number", "personal_dek_bind",
 		"recovery_session_close", "request_key_binding",
