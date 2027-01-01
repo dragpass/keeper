@@ -1,12 +1,15 @@
 // operator_recovery_proof.go — the server-signed request an operator answers
-// by proving the account's RK24. The RK24 is typed only into
+// by proving the account's RK24, the two App actions around it and the
+// messages of the terminal command. The RK24 is typed only into
 // `dragpass-keeper operator recovery-key`; no payload here has a field for it.
 // docs/protocol.md, "Operator recovery proof".
 
 package proto
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"regexp"
 	"strconv"
@@ -203,4 +206,110 @@ func OperatorRecoveryWrappedKeyHash(wrappedKeeperB64 string) string {
 // one Keeper derived. publicKeyB64 is the standard Base64 of the raw key.
 func OperatorRecoveryVerifierCanonical(challengeID, publicKeyB64 string) string {
 	return operatorRecoveryVerifierPrefix + challengeID + "|" + publicKeyB64
+}
+
+// DecodeOperatorRecoveryPublicKey accepts only the one Base64 form of a raw
+// 32-byte Ed25519 key, since the text itself is what the account key signs.
+func DecodeOperatorRecoveryPublicKey(publicKeyB64 string) (ed25519.PublicKey, error) {
+	raw, err := base64.StdEncoding.DecodeString(publicKeyB64)
+	if err != nil || len(raw) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(raw) != publicKeyB64 {
+		return nil, newValidationError("verifier_public_key", "must be the standard Base64 of a 32-byte key")
+	}
+	return raw, nil
+}
+
+// OperatorRecoveryVerifierFingerprint is lowercase hex(sha256(raw public key)).
+func OperatorRecoveryVerifierFingerprint(publicKeyB64 string) (string, error) {
+	raw, err := DecodeOperatorRecoveryPublicKey(publicKeyB64)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// OperatorRecoveryProofOpenRequest hands Keeper one server-signed request.
+type OperatorRecoveryProofOpenRequest struct {
+	ChallengeToken   string `json:"challenge_token"`
+	Signature        string `json:"signature"`                    // server signature over challenge_token
+	ServerKeyVersion uint   `json:"server_key_version,omitempty"` // falls back to active when 0
+	// WrappedKeeperB64 is the account's recovery_wrapped_keeper, exactly as
+	// the server stores it. Only the record step has one, and its hash is in
+	// the signed token.
+	WrappedKeeperB64 string `json:"wrapped_keeper_b64,omitempty"`
+}
+
+func (r OperatorRecoveryProofOpenRequest) Validate() error {
+	request, err := ParseOperatorRecoveryRequest(r.ChallengeToken)
+	if err != nil {
+		return err
+	}
+	if err := requireString(r.Signature, "signature"); err != nil {
+		return err
+	}
+	if request.Step != OperatorRecoveryStepRecord {
+		if r.WrappedKeeperB64 != "" {
+			return newValidationError("wrapped_keeper_b64", "must be absent in this step")
+		}
+		return nil
+	}
+	if OperatorRecoveryWrappedKeyHash(r.WrappedKeeperB64) != request.WrappedKeyHash {
+		return newValidationError("wrapped_keeper_b64", "is not the wrapped key the request names")
+	}
+	return nil
+}
+
+type OperatorRecoveryProofOpenResponseData struct {
+	ExpiresAtMs int64 `json:"expires_at_ms"`
+}
+
+type OperatorRecoveryProofResultRequest struct {
+	ChallengeID string `json:"challenge_id"`
+}
+
+func (r OperatorRecoveryProofResultRequest) Validate() error {
+	return requireMessageUUID(r.ChallengeID, "challenge_id")
+}
+
+// The states operator_recovery_proof_result reports.
+const (
+	OperatorRecoveryStateWaiting   = "waiting"
+	OperatorRecoveryStateDone      = "done"
+	OperatorRecoveryStateCancelled = "cancelled"
+	OperatorRecoveryStateExpired   = "expired"
+)
+
+// OperatorRecoveryProofResultResponseData carries the proof once, with state
+// done. VerifierSignature is set only for the record step.
+type OperatorRecoveryProofResultResponseData struct {
+	State             string `json:"state"`
+	Proof             string `json:"proof,omitempty"`
+	VerifierPublicKey string `json:"verifier_public_key,omitempty"`
+	VerifierSignature string `json:"verifier_signature,omitempty"`
+}
+
+// The operations of `dragpass-keeper operator recovery-key` on the running
+// Keeper. They are not actions: they travel only on the command's own sealed
+// channel (localrpc), which neither the App nor the Extension has a key for.
+const (
+	OperatorCommandRead     = "read"
+	OperatorCommandComplete = "complete"
+	OperatorCommandCancel   = "cancel"
+)
+
+// OperatorCommandRequest has no field for the RK24: it stays in the command's
+// own process.
+type OperatorCommandRequest struct {
+	Op                string `json:"op"`
+	ChallengeID       string `json:"challenge_id,omitempty"`
+	Proof             string `json:"proof,omitempty"`
+	VerifierPublicKey string `json:"verifier_public_key,omitempty"`
+}
+
+// OperatorCommandReadData is the open request. Alias and WrappedKeeperB64 are
+// set only for the record step, whose check unwraps the account key.
+type OperatorCommandReadData struct {
+	ChallengeToken   string `json:"challenge_token"`
+	Alias            string `json:"alias,omitempty"`
+	WrappedKeeperB64 string `json:"wrapped_keeper_b64,omitempty"`
 }
