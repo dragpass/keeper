@@ -139,11 +139,11 @@ as a contract:
 
 |Class|Examples|Logging|
 |---|---|---|
-|`secret`|`password`, `passphrase`, raw DEK Base64 (`group_dek_b64`, `item_dek_raw_b64`), `plaintext_b64`, `room_name_plaintext_b64`, `wrap_key_b64`|Never log|
+|`secret`|`password`, `passphrase`, a recovery key (RK24), raw DEK Base64 (`group_dek_b64`, `item_dek_raw_b64`), `plaintext_b64`, `room_name_plaintext_b64`, `wrap_key_b64`|Never log|
 |`wrapped`|`wrapped_item_dek`, `encrypted_dek_b64`, `wrapped_keeper`, `wrapped_keeper_b64`, `encrypted_group_dek`, `wrapped_for_me_b64`, `wrapped_for_archive_b64`, `encrypted_for_other_b64`, `device_wrapped_dek_b64`, `password_wrapped_dek_b64`|Never log|
 |`handle`|`group_handle`, `recovery_handle`, `entered_recovery_key_handle`, `src_group_handle`, `dst_group_handle` (32B random ID)|OK to log|
 |`metadata`|`server_key_version`, `request_id`, `expires_at_ms`, `remaining_ms`, `version`, `payload_kind`|OK to log|
-|`public material`|`publickey`, `recipient_public_key`, `my_public_key`, `other_public_key`, `new_public_key`, every `*encryption_public_key` and `*encryption_key_signature`, `iv_b64`, `ciphertext_b64` (already enc), `name_iv_b64` / `name_ciphertext_b64` (a sealed room name), `challenge_token`, `signature` (Base64 over public token), `fingerprint` / `old_fingerprint` / `new_fingerprint` (hash of a public key), `old_signature` / `new_signature` (statement signatures), `rotation_statements` (public keys + signatures over them), `signature_key` (raw Ed25519 leaf public key), `signature_key_fingerprint` (hash of it)|OK to log|
+|`public material`|`publickey`, `recipient_public_key`, `my_public_key`, `other_public_key`, `new_public_key`, every `*encryption_public_key` and `*encryption_key_signature`, `iv_b64`, `ciphertext_b64` (already enc), `name_iv_b64` / `name_ciphertext_b64` (a sealed room name), `challenge_token`, `signature` (Base64 over public token), `fingerprint` / `old_fingerprint` / `new_fingerprint` (hash of a public key), `old_signature` / `new_signature` (statement signatures), `verifier_public_key` and `verifier_signature` of an operator recovery proof, `rotation_statements` (public keys + signatures over them), `signature_key` (raw Ed25519 leaf public key), `signature_key_fingerprint` (hash of it)|OK to log|
 |`metadata`|`device_id`, `not_before`, `reason`, `not_after`, `count`|OK to log|
 |`metadata`|`state`, `first_seen_at`, `last_seen_at`, `verified_at`, `pin_enforced`, `pin_state`, `pin_states`, `advanced`, `reset`, `owner_account_id`, `account_id`|OK to log, but never the whole pin list — the set of peers an account has observed is a social graph even though each fingerprint is harmless. `owner_account_id` is metadata by class, but the owner check logs neither the recorded id nor the rejected one: the recorded one is what a caller probing for the namespace would want back|
 |`metadata`|`epoch`, `chain_index`, `generation`, `sender_leaf_index`, `content_type`, `client_message_id`, `removed_conversations`, `watermark_epoch`, `watermark_leaf_index`, `watermark_next_handshake`, `watermark_next_application`, `pending_removal_account_ids`|OK to log, but the conversation-state path deliberately logs none of them: it emits a stage name and an error code and nothing else. Chain counters carry no key material and have real diagnostic value, which is exactly why the line between diagnostics and state is drawn in code rather than left to judgement (ADR §4.3).|
@@ -161,7 +161,7 @@ types are in `internal/keystore/proto/`.
 
 |Action|Request fields|Response fields|Description|
 |---|---|---|---|
-|`ping`|_empty_|`{ version, hash, path, chat_contract, chat_capabilities, group_capabilities, binary_replaced? }`|Liveness + version. `version`, `hash` and `path` describe the running process, read once at its start. `binary_replaced` (0.0.62) is sent, as `true`, only when the file the process was started from is no longer the one at `path`: it is missing, it is another file, or its size or modification time differ (nothing is hashed per ping; a process that could not read its own file at start never sends it). A host lives as long as its browser connection, so this is how a client learns that a newer Keeper was installed under a running one; the Extension then drops its port to start a new host. Every Chrome-launched host takes this record when it starts, before its role is chosen, so a proxy that later takes the address answers for the binary it runs. A proxying host forwards `ping`, so behind a proxy the answer is the owner's, and a client that drops its own port does not replace that owner: the per-user service and another browser's host stay until they are restarted. `group_capabilities` (0.0.58) lists `audit_only_v1` when this build opens audit-only Group DEK grants and serves the audit actions, and `decrypt_only_v1` when it opens decrypt-only grants and narrows legacy grants to them (see "Audit-only Group DEK versions"); the Extension reads it to ask a member to update Keeper before it tries an audit-only grant. Used by Extension health check. `chat_contract` (integer, 5 for the wave 5 chat contract) and `chat_capabilities` (strings: `permit.v5`, `roles.v1`, `statements.v1`, `handover.v1`, `recovery.v1`, `sync_block.v1`, `safety_number.v1`, `removed_accounts.v1`, `app_session_fence.v1` (session-bound App chat admission), `app_runtime.v1` (chat runtime lease and the App's `/v1/chat/*` routes)) name the chat request contract this build speaks. Two builds can report the same version string, and the MLS actions drop unknown request fields, so a caller states the contract range it supports and the capabilities it requires, and refuses a build outside that range (older or newer) or missing one. They are a compatibility signal only: they prove nothing, and every request is validated and every signature verified on its own.|
+|`ping`|_empty_|`{ version, hash, path, chat_contract, chat_capabilities, group_capabilities, operator_capabilities, binary_replaced? }`|Liveness + version. `version`, `hash` and `path` describe the running process, read once at its start. `binary_replaced` (0.0.62) is sent, as `true`, only when the file the process was started from is no longer the one at `path`: it is missing, it is another file, or its size or modification time differ (nothing is hashed per ping; a process that could not read its own file at start never sends it). A host lives as long as its browser connection, so this is how a client learns that a newer Keeper was installed under a running one; the Extension then drops its port to start a new host. Every Chrome-launched host takes this record when it starts, before its role is chosen, so a proxy that later takes the address answers for the binary it runs. A proxying host forwards `ping`, so behind a proxy the answer is the owner's, and a client that drops its own port does not replace that owner: the per-user service and another browser's host stay until they are restarted. `group_capabilities` (0.0.58) lists `audit_only_v1` when this build opens audit-only Group DEK grants and serves the audit actions, and `decrypt_only_v1` when it opens decrypt-only grants and narrows legacy grants to them (see "Audit-only Group DEK versions"); the Extension reads it to ask a member to update Keeper before it tries an audit-only grant. `operator_capabilities` (unreleased) lists `recovery_proof_v1` when this build has the actions, all five steps and the command of "Operator recovery proof"; the App asks for an update only in the block that needs it. Used by Extension health check. `chat_contract` (integer, 5 for the wave 5 chat contract) and `chat_capabilities` (strings: `permit.v5`, `roles.v1`, `statements.v1`, `handover.v1`, `recovery.v1`, `sync_block.v1`, `safety_number.v1`, `removed_accounts.v1`, `app_session_fence.v1` (session-bound App chat admission), `app_runtime.v1` (chat runtime lease and the App's `/v1/chat/*` routes)) name the chat request contract this build speaks. Two builds can report the same version string, and the MLS actions drop unknown request fields, so a caller states the contract range it supports and the capabilities it requires, and refuses a build outside that range (older or newer) or missing one. They are a compatibility signal only: they prove nothing, and every request is validated and every signature verified on its own.|
 
 The current production backend is macOS Cocoa. Keeper exposes no approval or
 confirmation action and has no recovery-key UI. The App generates, displays and
@@ -968,6 +968,122 @@ pool with the rest of the chat state; so does `chat_state_purge` (below).
 |`auth_recovery_abort`|`new_public_key`|`{ discarded }`|App only (a Native Messaging frame is refused). After the server refused a recovery, drops the staged keys if their signing public key is `new_public_key`, returning the keyring to its pre-prepare bytes. Keys staged by a later prepare are left alone. Idempotent. Refused with `account_key_staged` while their promotion is unfinished.|
 |`auth_login_pending_sign_alias`|`alias`|`{ timestamp, candidates: [{ public_key_fingerprint, signature }] }`|App only (a Native Messaging frame is refused). Sign-in for a device whose signup or recovery the server accepted but whose page was lost before `savesessioncode` promoted the staged key. Signs `alias:timestamp` (the `signaliaswithtimestamp` payload, Keeper clock) with each staged signing key: the recovery one first, then the one in the pending slot. `public_key_fingerprint` is the account key formula. No staged key → `not_found`. Writes nothing.|
 |`auth_login_pending_sign_challenge`|`challenge_token`, `signature`, `server_key_version?`, `account_key_fingerprint`, `account_key_signature`, `account_key_server_key_version?`, `password`, `encrypted_dek_b64`|`{ signature }`|App only (a Native Messaging frame is refused). Signs the login challenge with the staged key the server says the account holds. Both server signatures must verify: `signature` over `challenge_token`, and `account_key_signature` over `"dragpass-login-account-key-v1\n" + challenge_token + "\n" + account_key_fingerprint` (ariadne's App-mode `/auth/login/request`), so the caller cannot choose the key. A fingerprint that is the active key's is `validation_error` (sign in normally); one that is no staged key's is `not_found`. Then `password` must open `encrypted_dek_b64` (the server's password-wrapped DEK), else `password_invalid`; nothing is stored. Only then is the challenge signed. Every refusal leaves the keyring byte-identical. Promotion stays in `savesessioncode`, which the App calls with the session code from `POST /account/session-code`: the staged keys become active only if that session code opens with the staged encryption key.|
+
+### Operator recovery proof (unreleased, lv280)
+
+A DragPass operator who is alone proves the recovery key (RK24) of an account
+for an operator ceremony. The RK24 is typed only into `dragpass-keeper operator
+recovery-key`, in a terminal. No request, answer, message or log line of Keeper
+has a field for it. This is not an account recovery: nothing here writes a
+keyring slot, and the values of the two cannot stand in for each other.
+
+**Key pair.** `seed = HKDF-SHA256(Normalize(RK24), salt = "operator:" +
+derivation_account_id, info = "dragpass-operator-replacement-proof-v1", 32
+bytes)`; the key pair is Ed25519 from `seed`. The server holds the public key,
+recorded beforehand (the verifier). The derivation needs no account on this
+machine.
+
+**Request.** One line, signed by the server key:
+
+```text
+dragpass.operatorrecoveryproof|1|<challenge id>|<step>|<deployment id>|<account id>|<derivation account id>|<operator id>|<replaced operator id>|<generation>|<ceremony id>|<console origin>|<account key fingerprint>|<verifier fingerprint>|<wrapped key hash>|<issued>|<expires>
+```
+
+Exactly 15 fields after the prefix, each in its one form:
+
+|Field|Form|
+|---|---|
+|every id|lowercase hyphenated UUID, not nil|
+|`step`|`record`, `start`, `complete`, `generation_claim` or `generation_complete`|
+|`generation`|decimal from 1 to 4294967295, no leading zero or sign|
+|console origin|`https://<lowercase DNS name with a dot>[:port]`, nothing after it|
+|account key fingerprint|SHA-256 of the account's public key PEM, 64 lowercase hex|
+|verifier fingerprint|SHA-256 of the raw 32-byte Ed25519 public key, 64 lowercase hex|
+|wrapped key hash|SHA-256 of `recovery_wrapped_keeper` over its stored Base64 text, 64 lowercase hex|
+|`issued`, `expires`|Unix seconds, decimal; `expires` is after `issued` by at most 600|
+
+|Step|Account, operator|Derivation account|Replaced operator, generation|Verifier fingerprint|Wrapped key hash|
+|---|---|---|---|---|---|
+|`record`|the signed-in operator's|the same account|`-`|`-`|set|
+|`start`, `complete`|the signed-in operator's|the same account|`-`|set|`-`|
+|`generation_claim`, `generation_complete`|the candidate's, who is signed in|another account, the replaced operator's|both set; the replaced operator is not the new one|set|`-`|
+
+The proof is the Ed25519 signature over the exact request bytes.
+`testdata/operator-recovery-proof-v1.json` holds the vectors of the derivation
+and of each step; ariadne carries the same file.
+
+|Action|Request fields|Response fields|Description|
+|---|---|---|---|
+|`operator_recovery_proof_open`|`challenge_token`, `signature`, `server_key_version?`, `wrapped_keeper_b64` (only for `record`)|`{ expires_at_ms }`|App only. Checks the form and the step's rules, the server signature, the times (`issued` at most 5 s ahead of this computer's clock; otherwise the refusal says to check the clock), that `wrapped_keeper_b64` hashes to the signed hash, and that the account id and the account key fingerprint are those of the account this device is signed in to. Then it keeps the request, in memory only. One request is open at a time and the latest wins; opening the open one again is accepted. A request that was answered or cancelled does not open again in this process.|
+|`operator_recovery_proof_result`|`challenge_id`|`{ state, proof?, verifier_public_key?, verifier_signature? }`|App only. `state` is `waiting`, `done`, `cancelled` or `expired`. `done` is given once, with `proof` (Base64 of the 64-byte signature, not logged) and `verifier_public_key` (Base64 of the raw 32 bytes); asking again is `not_found`. A proof not fetched before the request expires is dropped.|
+
+Both refuse when the device is no longer signed in to the request's account or
+holds another account key. Refusals: `validation_error` for the form, the
+times, the account and a used request; `crypto_failure` for the server
+signature; `storage_failure` when the keyring cannot be read; `not_found` when
+no such request is open.
+
+`verifier_signature` is set only for `record`: the account key signs
+`dragpass.operatorrecoveryverifier|1|<challenge id>|<verifier_public_key>`
+(RSA-PSS, SHA-256, Base64). The signature binds the verifier to a holder of the
+account key. It does not prove that the account's recorded RK24 was typed,
+because `auth_recovery_reissue_prepare` gives a paired App the account key
+wrapped under a recovery key of the App's choosing (see the limit under
+"Operator command channel"). The command makes this signature with the account key it opened with the
+typed RK24, and only when that key has the fingerprint in the request. The
+running Keeper verifies it with the public key of the signed-in account and
+signs nothing itself.
+
+**Every other action refuses such a request.** The shared check of a
+server-signed token (`verifyServerSig`) answers `validation_error` for any
+token that begins with `dragpass.operatorrecoveryproof|`, in any version, and
+`operator_recovery_proof_open` takes no other token.
+
+**The command.** `dragpass-keeper operator recovery-key` takes no arguments. It
+refuses (before it reads anything) when its input or its output is not a
+terminal. It reads the open request from the running Keeper, shows the purpose,
+the console origin, the deployment, the ceremony, the operator, the account and
+the expiry, and for a generation step also the generation, both accounts and
+the replaced operator, and asks for `yes`. Only then does it ask for the key,
+with the echo off. It checks the typed key itself: for `record` the key must open
+`wrapped_keeper_b64` (salted with the alias of this device's signed-in account)
+and the signing key in that recovery bundle must have the account key fingerprint; for every other step
+the derived public key must have the verifier fingerprint. A key that does not
+match stays in the command. After five the command cancels the request, as it
+does for any answer but `yes`, Ctrl+C, the end of the input, SIGTERM, SIGHUP
+and SIGQUIT. When the request expires at the key prompt, the command says so,
+keeps the echo off and discards what is typed until Enter, Ctrl+C or 30 seconds,
+and then ends. However it ends, it puts the terminal back as it was and discards
+what was typed but not read. What is typed after that goes to the shell: the
+rest of a key when the person types on after Ctrl+C, after another signal or
+after those 30 seconds. An end that it cannot catch (SIGKILL) leaves the echo
+off and the request open until it expires.
+
+On macOS and Linux the command ignores Ctrl+Z from the first key prompt on,
+because a shell turns the echo on when it brings a stopped command back. After a
+SIGSTOP, which cannot be ignored, it turns the echo off again as soon as it
+continues. Until then the terminal is the shell's: the part of a key typed
+before the stop can be taken by the shell as input, shown, and run as a command
+at the next Enter, and what is typed while the command is stopped can show. SIGTTIN and SIGTTOU stop it as
+they stop any program, so in the background it neither reads the terminal nor
+changes its mode. Windows has no such stop: there Ctrl+Z is a typed character or
+the end of the input, which cancels.
+
+**Memory of the command.** After each try it wipes the typed line (held in
+protected memory), the normalized key, the wrap key, the opened recovery bundle
+and the PEMs of both keys in it (it uses only the signing key), the private integers Go exposes of the parsed account key, the
+seed and the Ed25519 private key. Not wiped, and possibly in its memory until
+the process exits: the copies of the account key that decoding and parsing its
+PEM make, and the one Go's RSA implementation keeps for its own use (all three
+for `record` only); the expanded form of the Ed25519 key that Go's
+`crypto/ed25519` caches; the AES key schedule expanded from the wrap key; and
+the internal state of HMAC, HKDF and PBKDF2. The
+Ed25519 key is an ordinary slice and not in protected memory, because that cache
+fails on such memory. The process exits right after the last try. Core dumps are
+turned off on macOS and Linux, with a warning if that fails; on Windows Keeper
+does not change how the system handles a crash. None of this protects against
+another process of the same OS user that reads its memory, replaces the program
+or records the terminal.
 
 ### Group DEK
 
@@ -3790,8 +3906,9 @@ keyring calls are unchanged.
 
 **Local secret.** `<UserConfigDir>/dragpass-keeper/local-rpc/local-rpc.key`
 (directory `0700`, file `0600`, owner-checked on POSIX;
-`DRAGPASS_KEEPER_LOCAL_DIR` overrides the directory). Two keys are derived with
-HMAC-SHA256: the app pairing key and the native proxy key. The loopback port is
+`DRAGPASS_KEEPER_LOCAL_DIR` overrides the directory). Three keys are derived with
+HMAC-SHA256: the app pairing key, the native proxy key and the operator command
+key. The loopback port is
 shared by every OS user, so only a caller holding one of these keys can drive
 the owner.
 
@@ -3804,6 +3921,7 @@ fragment, which the browser does not send to a server.
 |`dragpass-keeper service install`|Installs the per-user service, then opens the pairing link in the default browser.|
 |`dragpass-keeper app pair [--no-open] [--origin URL]`|Opens the pairing link again (re-pairing, another browser). `--no-open` prints it instead.|
 |`dragpass-keeper app rotate-secret [--no-open] [--origin URL]`|Replaces the local secret and opens the new pairing link. Every browser paired before is unpaired. A running owner reloads the secret on its next request, drops every App session and pending challenge, and answers only the new keys; a native proxy host the owner refuses reads the key again and re-proves.|
+|`dragpass-keeper operator recovery-key`|Proves a recovery key for an operator ceremony; see "Operator recovery proof". For DragPass operators only.|
 
 The link is never passed to `open` / `xdg-open` / `rundll32` as an argument,
 since other OS users can read process arguments. Keeper writes an owner-only
@@ -3849,6 +3967,8 @@ route-specific request shape; unknown fields are 400.
 |`/v1/auth/recovery/begin`|`auth_recovery_begin`||
 |`/v1/auth/recovery/prepare`|`auth_recovery_prepare`|Stages; see the action.|
 |`/v1/auth/org-emergency/seed`|`org_emergency_seed_derive`|Answers only `seed`; nothing is stored.|
+|`/v1/operator/recovery-proof/open`|`operator_recovery_proof_open`|No field for a recovery key.|
+|`/v1/operator/recovery-proof/result`|`operator_recovery_proof_result`||
 |`/v1/auth/signup/abort`|`auth_signup_abort`||
 |`/v1/auth/recovery/abort`|`auth_recovery_abort`||
 |`/v1/auth/recovery/close`|`recovery_session_close`||
@@ -4271,6 +4391,38 @@ tag; a release build exits when any `KEEPER_E2E_*` variable is set. With
 another `127.0.0.1` port with `DRAGPASS_KEEPER_LOCAL_ADDRESS`, so real-process
 tests never touch a Keeper the developer runs; the app itself only uses
 `127.0.0.1:47623`.
+
+**Operator command channel.** `dragpass-keeper operator recovery-key` uses the
+same protocol as the proxy under `/v1/operator-command/health` and
+`/v1/operator-command/message`, with the operator command key in the place of
+the proxy key, so neither the App's pairing key nor a proxying host opens it.
+The sealed messages are `{ op: "read" }`, answered `{ challenge_token, alias?,
+wrapped_keeper_b64? }` (the last two only for `record`), `{ op: "complete",
+challenge_id, proof, verifier_public_key, verifier_signature? }` (the last one
+only for `record`; any other step refuses it) and `{ op: "cancel", challenge_id
+}`. None has a field for the recovery key. Before it accepts a completion,
+Keeper checks the signed-in account again and verifies the proof over the
+request with the given public key. For every step but `record` that key must
+have the verifier fingerprint in the request. For `record` the request names no
+public key; there Keeper verifies `verifier_signature` with the account's public
+key, so the key comes from a holder of the account key. Keeper does not see
+whether the RK24 was typed. A process that holds the local secret can read or
+cancel the open request, and deliver only what Keeper verifies; it gets no
+signature of the account key on this channel. These are not actions: no Native
+Messaging frame or App route reaches them.
+
+The limit: the same local secret also yields the App pairing key. With it a
+process can open an App session and call `auth_recovery_reissue_prepare` with a
+recovery key of its own choosing; Keeper asks for no proof of the old one and
+answers with the account's private key wrapped under the new one. The process
+opens it, signs the statement for a verifier of its own and completes `record`.
+So the recording step is not a defense against a process that holds the local
+secret, or against a compromised paired App. What protects the recording from
+them is outside Keeper: the server asks for the ceremony's two security key
+assertions.
+In a `keeper_e2e` build in E2E mode, `KEEPER_E2E_OPERATOR_RECOVERY_KEY_FILE`
+names a file that stands in for the terminal; a release build does not contain
+it.
 
 The development app origin is accepted only by a `keeper_e2e` build and only
 when `DRAGPASS_KEEPER_DEV_APP_ORIGIN` names it. A release build trusts

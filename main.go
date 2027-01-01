@@ -117,6 +117,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "operator" {
+		if err := runOperatorCommand(os.Args[2:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	appService := flag.Bool("app-service", false, "run the local App RPC service")
 	trustFile := flag.String("key-transparency-trust-file", "", "load Key Transparency trust configuration from this file")
 	flag.Parse()

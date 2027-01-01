@@ -20,10 +20,11 @@ func HandlePing(d Deps, req proto.PingRequest) proto.BaseResponse {
 			Hash:    version.BinaryHash,
 			Path:    version.BinaryPath,
 
-			ChatContract:      proto.ChatContract,
-			ChatCapabilities:  slices.Clone(proto.ChatCapabilities),
-			GroupCapabilities: slices.Clone(proto.GroupCapabilities),
-			BinaryReplaced:    version.BinaryReplaced(),
+			ChatContract:         proto.ChatContract,
+			ChatCapabilities:     slices.Clone(proto.ChatCapabilities),
+			GroupCapabilities:    slices.Clone(proto.GroupCapabilities),
+			OperatorCapabilities: slices.Clone(proto.OperatorCapabilities),
+			BinaryReplaced:       version.BinaryReplaced(),
 		},
 	}
 }

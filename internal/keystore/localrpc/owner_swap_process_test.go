@@ -86,7 +86,7 @@ type keeperProcess struct {
 
 // startAppService runs one isolated Keeper owner. dir holds its local secret
 // and home; nothing reaches the developer's Keychain or secret directory.
-func startAppService(t *testing.T, dir, address string) *keeperProcess {
+func startAppService(t *testing.T, dir, address string, extraEnv ...string) *keeperProcess {
 	t.Helper()
 	cmd := exec.Command(builtKeeper(t), "--app-service")
 	cmd.Env = []string{
@@ -99,6 +99,7 @@ func startAppService(t *testing.T, dir, address string) *keeperProcess {
 		"USERPROFILE=" + filepath.Join(dir, "home"),
 		"APPDATA=" + filepath.Join(dir, "config"),
 	}
+	cmd.Env = append(cmd.Env, extraEnv...)
 	stderr := &processOutput{}
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {

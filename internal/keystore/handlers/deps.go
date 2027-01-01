@@ -75,7 +75,10 @@ type Deps struct {
 	// AuditAuthorizations is the process-local single-use record of the audit
 	// actions' receipts and permits. A nil store fails closed.
 	AuditAuthorizations *AuditAuthorizationStore
-	KeyTransparency     keytransparency.Gate
+	// OperatorRecoveryProofs holds the one open request for a recovery key
+	// proof. A nil store fails closed.
+	OperatorRecoveryProofs *OperatorRecoveryProofStore
+	KeyTransparency        keytransparency.Gate
 }
 
 func (d Deps) Now() time.Time {

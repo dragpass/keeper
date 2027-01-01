@@ -183,6 +183,7 @@ var actionFragments = []actionFragment{
 	mlsChatActions,
 	archiveActions,
 	archiveQuorumActions,
+	operatorActions,
 	e2eActions,
 }
 

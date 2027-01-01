@@ -209,6 +209,8 @@ var pinnedAppRoutes = []string{
 	"/v1/message/display",
 	"/v1/message/display-prepare",
 	"/v1/message/seal",
+	"/v1/operator/recovery-proof/open",
+	"/v1/operator/recovery-proof/result",
 	"/v1/peer-key/chain-evaluate",
 	"/v1/peer-key/pin",
 	"/v1/peer-key/pin-list",

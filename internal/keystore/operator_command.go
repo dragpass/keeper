@@ -1,0 +1,35 @@
+package keystore
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"time"
+
+	"github.com/dragpass/keeper/internal/keystore/errs"
+	"github.com/dragpass/keeper/internal/keystore/handlers"
+	"github.com/dragpass/keeper/internal/keystore/proto"
+)
+
+// HandleOperatorCommand serves one message of `dragpass-keeper operator
+// recovery-key`. The local RPC server calls it only for a message sealed with
+// the command's own key. It is no action: App and Extension frames cannot
+// reach it.
+func (a *App) HandleOperatorCommand(ctx context.Context, msg []byte) proto.BaseResponse {
+	var request proto.OperatorCommandRequest
+	decoder := json.NewDecoder(bytes.NewReader(msg))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF {
+		return errs.CodeResponse(errs.ErrCodeValidation, "invalid operator command message")
+	}
+	if refusal, ok := a.ensureKeyringUnlocked(ctx, time.Time{}); !ok {
+		return a.logRefusedBeforeLock("operator command", refusal)
+	}
+	a.requestMu.Lock()
+	defer a.requestMu.Unlock()
+	if callerLeft(ctx) {
+		return callerGone()
+	}
+	return handlers.HandleOperatorCommand(a.HandlersDeps(), request)
+}
