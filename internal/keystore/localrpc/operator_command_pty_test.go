@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -224,26 +223,19 @@ func keyPromptOf(t *testing.T, p *operatorProcess, lifetime time.Duration) *ptyC
 	return c
 }
 
-// commandPID finds the command by its exact command line: this test's own
-// temporary binary, started by this test's own shell.
+// commandPID finds the command as the one child of this test's own shell, which
+// waits for it and runs nothing beside it.
 func (p *ptyCommand) commandPID(t *testing.T) int {
 	t.Helper()
-	output, err := exec.Command("ps", "-axo", "pid=,ppid=,args=").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
 	found := 0
-	for line := range strings.Lines(string(output)) {
-		fields := strings.Fields(line)
-		if len(fields) != 5 || fields[1] != strconv.Itoa(p.shell) || fields[2] != builtKeeper(t) || fields[3] != "operator" || fields[4] != "recovery-key" {
+	for pid, process := range processTable(t) {
+		if process.parent != p.shell || process.zombie {
 			continue
 		}
 		if found != 0 {
-			t.Fatal("two commands run under this test's shell")
+			t.Fatal("two processes run under this test's shell")
 		}
-		if found, err = strconv.Atoi(fields[0]); err != nil {
-			t.Fatal(err)
-		}
+		found = pid
 	}
 	if found == 0 {
 		t.Fatal("the command does not run")
