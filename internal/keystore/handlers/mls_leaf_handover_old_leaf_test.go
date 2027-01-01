@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -32,11 +33,11 @@ func handoverSignRequest(t *testing.T, accountKey *crypto.KeyPair, oldFP string)
 		SignatureKey: base64.StdEncoding.EncodeToString(public), SignatureKeyFingerprint: fp,
 		NotBefore: now, NotAfter: now + 86400, Reason: proto.MLSLeafReasonRotate,
 	}
-	priv, err := crypto.ParsePrivateKey(accountKey.PrivateKey)
+	priv, err := cryptotest.ParsePrivateKey(accountKey.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := crypto.SignData(priv, decl.Canonical())
+	sig, err := crypto.SignData(cryptotest.Private(priv), decl.Canonical())
 	if err != nil {
 		t.Fatal(err)
 	}

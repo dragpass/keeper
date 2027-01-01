@@ -16,6 +16,7 @@ import (
 
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -48,16 +49,16 @@ func sessionCombineRequest(t *testing.T, orgID, sessionPub string, dek []byte) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, err := crypto.ParsePublicKey(sessionPub)
+	pub, err := cryptotest.ParsePublicKey(sessionPub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gc := sessionGrantContext(orgID)
-	archivePub, err := crypto.ParsePublicKey(archive.PublicKey)
+	archivePub, err := cryptotest.ParsePublicKey(archive.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrappedOld, err := wrapGrant(archivePub, dek, gc)
+	wrappedOld, err := wrapGrant(cryptotest.Public(archivePub), dek, gc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func sessionCombineRequest(t *testing.T, orgID, sessionPub string, dek []byte) (
 		GrantContext:     gc,
 	}
 	for _, share := range shares {
-		wk, ct, err := crypto.HybridWrap(pub, crypto.SerializeShare(share))
+		wk, ct, err := crypto.HybridWrap(cryptotest.Public(pub), crypto.SerializeShare(share))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,11 +116,11 @@ func assertMemberGrantOpens(t *testing.T, resp proto.BaseResponse, member *crypt
 	if err != nil {
 		t.Fatal(err)
 	}
-	priv, err := crypto.ParsePrivateKey(member.PrivateKey)
+	priv, err := cryptotest.ParsePrivateKey(member.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := unwrapGrant(priv, enc, gc)
+	got, err := unwrapGrant(cryptotest.Private(priv), enc, gc)
 	if err != nil || string(got) != string(want) {
 		t.Fatal("the re-grant does not open to the original DEK")
 	}

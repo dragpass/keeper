@@ -31,11 +31,11 @@ package keychain
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 
 	"github.com/dragpass/keeper/config"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/secure"
 )
 
@@ -175,10 +175,10 @@ func (k MLSLeafKey) checkKey() error {
 	if k.AccountID == "" || k.DeviceID == "" {
 		return errors.New("mls leaf key record names no account or device")
 	}
-	if len(k.SecretKey) != ed25519.PrivateKeySize || len(k.PublicKey) != ed25519.PublicKeySize {
+	if !crypto.MLSLeafKey.ValidPrivateKey(k.SecretKey) || !crypto.MLSLeafKey.ValidPublicKey(k.PublicKey) {
 		return errors.New("mls leaf key record has a key of the wrong size")
 	}
-	if !bytes.Equal(k.SecretKey[ed25519.SeedSize:], k.PublicKey) {
+	if !crypto.MLSLeafKey.IsPair(k.SecretKey, k.PublicKey) {
 		return errors.New("mls leaf key record's public key is not its secret key's")
 	}
 	return nil

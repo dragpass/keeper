@@ -13,6 +13,7 @@ import (
 
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -55,7 +56,7 @@ func personalBindingFixture(t *testing.T) (Deps, *testdouble.MemorySecretStore, 
 	raw, _ := base64.StdEncoding.DecodeString(wrap)
 	digest := sha256.Sum256(raw)
 	proof := proto.PersonalDEKBindingProof{AccountID: account, DeviceID: device, TokenID: "33333333-3333-4333-8333-333333333333", SessionIssuedAtNanos: now.UnixNano(), LoginGeneration: login.Generation, WrappedDEKDigest: hex.EncodeToString(digest[:]), IssuedAt: now.Unix(), ExpiresAt: now.Unix() + 30, ServerKeyVersion: 1}
-	signature, err := crypto.SignData(serverKey, proto.PersonalDEKBindingCanonical(proof))
+	signature, err := crypto.SignData(cryptotest.Private(serverKey), proto.PersonalDEKBindingCanonical(proof))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,7 @@ func TestPersonalDEKBindRejectsMismatchedOrStaleEvidence(t *testing.T) {
 				d.Store = personalProofFailStore{SecretStore: store}
 			}
 			if resign {
-				sig, err := crypto.SignData(key, proto.PersonalDEKBindingCanonical(req.Proof))
+				sig, err := crypto.SignData(cryptotest.Private(key), proto.PersonalDEKBindingCanonical(req.Proof))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -205,7 +206,7 @@ func TestPersonalDEKBindCannotReplaceServerSessionWithinOneLocalLogin(t *testing
 		t.Fatal(err)
 	}
 	req.Proof.SessionIssuedAtNanos++
-	signature, err := crypto.SignData(key, proto.PersonalDEKBindingCanonical(req.Proof))
+	signature, err := crypto.SignData(cryptotest.Private(key), proto.PersonalDEKBindingCanonical(req.Proof))
 	if err != nil {
 		t.Fatal(err)
 	}

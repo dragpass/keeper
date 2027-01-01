@@ -4,7 +4,6 @@ package crypto
 // fingerprint.
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -36,8 +35,8 @@ func AccountKeyFingerprint(publicKeyPEM []byte) string {
 // key routed through it would hash an encoding and still produce a
 // well-formed, wrong answer. Refusing any input that is not a raw key is what
 // makes that mistake fail instead.
-func MLSLeafSignatureKeyFingerprint(publicKey ed25519.PublicKey) (string, error) {
-	if len(publicKey) != ed25519.PublicKeySize {
+func MLSLeafSignatureKeyFingerprint(publicKey []byte) (string, error) {
+	if !MLSLeafKey.ValidPublicKey(publicKey) {
 		return "", errors.New("mls leaf signature key must be a raw 32-byte Ed25519 public key")
 	}
 	sum := sha256.Sum256(publicKey)

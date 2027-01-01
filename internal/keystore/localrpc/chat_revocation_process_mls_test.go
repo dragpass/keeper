@@ -35,6 +35,7 @@ import (
 	"github.com/dragpass/keeper/internal/keystore"
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/localsecret"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -157,7 +158,7 @@ func (d *rvDeviceDir) env() []string {
 
 func (d *rvDeviceDir) sign(t *testing.T, token string) string {
 	t.Helper()
-	sig, err := keepercrypto.SignData(d.serverKey, token)
+	sig, err := keepercrypto.SignData(cryptotest.Private(d.serverKey), token)
 	if err != nil {
 		t.Fatal(err)
 	}

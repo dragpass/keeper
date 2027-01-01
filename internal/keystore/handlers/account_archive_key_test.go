@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -67,8 +68,8 @@ func TestHandleArchiveUnwrapAndRewrap_AccountSlotFallback(t *testing.T) {
 	for i := range groupDEK {
 		groupDEK[i] = byte(0x30 + i)
 	}
-	accountPub, _ := crypto.ParsePublicKey(accountKP.PublicKey)
-	wrapped, _ := crypto.EncryptData(accountPub, groupDEK)
+	accountPub, _ := cryptotest.ParsePublicKey(accountKP.PublicKey)
+	wrapped, _ := crypto.EncryptData(cryptotest.Public(accountPub), groupDEK)
 
 	memberKP, _ := crypto.GenerateRSAKeyPair()
 	resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
@@ -80,9 +81,9 @@ func TestHandleArchiveUnwrapAndRewrap_AccountSlotFallback(t *testing.T) {
 	}
 
 	data := resp.Data.(proto.ArchiveUnwrapAndRewrapResponseData)
-	memberPriv, _ := crypto.ParsePrivateKey(memberKP.PrivateKey)
+	memberPriv, _ := cryptotest.ParsePrivateKey(memberKP.PrivateKey)
 	enc, _ := base64.StdEncoding.DecodeString(data.EncryptedForOtherB64)
-	dec, err := crypto.DecryptData(memberPriv, enc)
+	dec, err := crypto.DecryptData(cryptotest.Private(memberPriv), enc)
 	if err != nil {
 		t.Fatalf("member decrypt: %v", err)
 	}
@@ -103,8 +104,8 @@ func TestHandleArchiveUnwrapAndRewrap_FallbackErrorCodes(t *testing.T) {
 		_ = keychain.SaveArchivePrivateKey(store, orgKP.PrivateKey)
 
 		otherKP, _ := crypto.GenerateRSAKeyPair()
-		otherPub, _ := crypto.ParsePublicKey(otherKP.PublicKey)
-		wrapped, _ := crypto.EncryptData(otherPub, make([]byte, 32))
+		otherPub, _ := cryptotest.ParsePublicKey(otherKP.PublicKey)
+		wrapped, _ := crypto.EncryptData(cryptotest.Public(otherPub), make([]byte, 32))
 
 		memberKP, _ := crypto.GenerateRSAKeyPair()
 		resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{

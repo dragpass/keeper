@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 )
 
 func TestEnsureServerPublicKey_FirstRun(t *testing.T) {
@@ -60,7 +60,7 @@ func TestEnsureServerPublicKey_ValidRSAKey(t *testing.T) {
 	key, _ := ResolveServerPublicKey(store, 0, time.Now())
 
 	// Should be parseable as an RSA public key
-	pub, err := crypto.ParsePublicKey(key)
+	pub, err := cryptotest.ParsePublicKey(key)
 	if err != nil {
 		t.Fatalf("server public key is not a valid RSA key: %v", err)
 	}

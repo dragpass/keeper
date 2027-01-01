@@ -15,7 +15,6 @@
 package handlers
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -23,6 +22,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -62,9 +62,9 @@ func HandleRequestKeyGenerate(d Deps, req proto.RequestKeyGenerateRequest) proto
 		}}
 	}
 
-	pub, priv, err := ed25519.GenerateKey(d.Random())
+	pub, priv, err := crypto.RequestKey.Generate(d.Random())
 	if err != nil {
-		d.Logger.Printf("request key generate: ed25519 keygen failed: %v", err)
+		d.Logger.Printf("request key generate: keygen failed: %v", err)
 		return errs.CodeResponse(errs.ErrCodeInternal, "request key keygen failed: "+err.Error())
 	}
 
@@ -208,10 +208,10 @@ func signRequestCanonical(d Deps, canonical string) proto.BaseResponse {
 		d.Logger.Printf("sign request: base64 decode of stored priv failed: %v", err)
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "stored request priv key corrupt")
 	}
-	if len(rawPriv) != ed25519.PrivateKeySize {
+	if !crypto.RequestKey.ValidPrivateKey(rawPriv) {
 		d.Logger.Printf("sign request: stored priv key wrong size: %d", len(rawPriv))
 		return errs.CodeResponse(errs.ErrCodeStorageFailure,
-			fmt.Sprintf("stored request priv key length=%d want %d", len(rawPriv), ed25519.PrivateKeySize))
+			fmt.Sprintf("stored request priv key length=%d want %d", len(rawPriv), crypto.RequestKey.PrivateKeySize()))
 	}
 
 	// crypto/ed25519 uses a weak-ref-based fips140cache, so casting a memguard
@@ -220,10 +220,13 @@ func signRequestCanonical(d Deps, canonical string) proto.BaseResponse {
 	// discard via defer zeroize.
 	defer secure.Zeroize(rawPriv)
 
-	sig := ed25519.Sign(ed25519.PrivateKey(rawPriv), []byte(canonical))
+	sig, err := crypto.RequestKey.Sign(rawPriv, []byte(canonical))
+	if err != nil {
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "stored request priv key corrupt")
+	}
 	sigB64 := base64.StdEncoding.EncodeToString(sig)
 
-	d.Logger.Println("sign request: ed25519 signature produced")
+	d.Logger.Println("sign request: signature produced")
 	return proto.BaseResponse{Success: true, Data: proto.SignRequestResponseData{
 		Signature:   sigB64,
 		PublicKey:   pubB64,

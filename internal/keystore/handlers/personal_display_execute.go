@@ -1,11 +1,8 @@
 package handlers
 
 import (
-	"crypto/ecdh"
-	"crypto/ecdsa"
 	"crypto/hkdf"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -98,19 +95,7 @@ func HandlePersonalDisplayExecute(d Deps, payload json.RawMessage) proto.BaseRes
 	if !found || consumed != context {
 		return deny()
 	}
-	parsedFrameKey, err := x509.ParsePKIXPublicKey(frameSPKI)
-	if err != nil {
-		return deny()
-	}
-	frameECDH, err := parsedFrameKey.(*ecdsa.PublicKey).ECDH()
-	if err != nil {
-		return deny()
-	}
-	keeperKey, err := ecdh.P256().GenerateKey(d.Random())
-	if err != nil {
-		return deny()
-	}
-	shared, err := keeperKey.ECDH(frameECDH)
+	keeperSPKI, shared, err := crypto.AgreeWithFrame(d.Random(), frameSPKI)
 	if err != nil {
 		return deny()
 	}
@@ -121,10 +106,6 @@ func HandlePersonalDisplayExecute(d Deps, payload json.RawMessage) proto.BaseRes
 		return deny()
 	}
 	defer secure.Zeroize(sealKey)
-	keeperSPKI, err := x509.MarshalPKIXPublicKey(keeperKey.PublicKey())
-	if err != nil {
-		return deny()
-	}
 	var sealedIV, sealedCiphertext []byte
 	err = keychain.UseVerifiedPersonalSlot(d.Store, context.personalProvenance, func(wrapped, deviceKeyB64 string) error {
 		deviceKey, err := base64.StdEncoding.DecodeString(deviceKeyB64)

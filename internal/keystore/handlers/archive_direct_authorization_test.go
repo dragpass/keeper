@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
@@ -26,11 +27,11 @@ func TestArchiveDirectMissingAuthorityHasNoEffects(t *testing.T) {
 	if err := keychain.SaveArchivePrivateKey(store, archive.PrivateKey); err != nil {
 		t.Fatal(err)
 	}
-	pub, err := crypto.ParsePublicKey(archive.PublicKey)
+	pub, err := cryptotest.ParsePublicKey(archive.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ciphertext, err := crypto.EncryptData(pub, make([]byte, 32))
+	ciphertext, err := crypto.EncryptData(cryptotest.Public(pub), make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,11 +107,11 @@ func TestArchiveDirectPreparedSignedRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer privBuf.Destroy()
-	priv, err := crypto.ParsePrivateKey(string(privBuf.Bytes()))
+	priv, err := cryptotest.ParsePrivateKey(string(privBuf.Bytes()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	actual, err := unwrapGrant(priv, encrypted, legacyContext(f.v))
+	actual, err := unwrapGrant(cryptotest.Private(priv), encrypted, legacyContext(f.v))
 	if err != nil || !bytes.Equal(actual, mustHex(t, f.v.GroupDEKHex)) {
 		t.Fatal("authorized archive result changed the DEK")
 	}

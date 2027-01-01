@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/keytransparency"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -127,7 +128,7 @@ func TestPeerKeyFirstEvaluationRequiresMatchingEnrollmentProof(t *testing.T) {
 func mustSignEnrollment(t *testing.T, peer trustKey, accountID string) []byte {
 	t.Helper()
 	canonical := proto.AccountKeyEnrollmentCanonical(accountID, peer.fingerprint)
-	signature, err := keepercrypto.SignData(peer.priv, canonical)
+	signature, err := keepercrypto.SignData(cryptotest.Private(peer.priv), canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,19 +207,19 @@ func signedRotationStatement(t *testing.T) proto.KeyRotationStatement {
 		OldPublicKey:   base64.StdEncoding.EncodeToString([]byte(oldPair.PublicKey)),
 		NewPublicKey:   base64.StdEncoding.EncodeToString([]byte(newPair.PublicKey)),
 	}
-	oldPrivate, err := keepercrypto.ParsePrivateKey(oldPair.PrivateKey)
+	oldPrivate, err := cryptotest.ParsePrivateKey(oldPair.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	newPrivate, err := keepercrypto.ParsePrivateKey(newPair.PrivateKey)
+	newPrivate, err := cryptotest.ParsePrivateKey(newPair.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldSignature, err := keepercrypto.SignData(oldPrivate, statement.Canonical())
+	oldSignature, err := keepercrypto.SignData(cryptotest.Private(oldPrivate), statement.Canonical())
 	if err != nil {
 		t.Fatal(err)
 	}
-	newSignature, err := keepercrypto.SignData(newPrivate, statement.Canonical())
+	newSignature, err := keepercrypto.SignData(cryptotest.Private(newPrivate), statement.Canonical())
 	if err != nil {
 		t.Fatal(err)
 	}

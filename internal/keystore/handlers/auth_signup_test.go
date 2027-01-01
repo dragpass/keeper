@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/recoverykey"
@@ -32,13 +33,13 @@ func TestHandleAuthSignupPrepareDoesNotReturnSecrets(t *testing.T) {
 	if data.AccountID == "" || data.EnrollmentSignature == "" {
 		t.Fatalf("account enrollment proof missing: %+v", data)
 	}
-	parsedPublicKey, err := keepercrypto.ParsePublicKey(data.PublicKey)
+	parsedPublicKey, err := cryptotest.ParsePublicKey(data.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	enrollmentSignature, err := base64.StdEncoding.DecodeString(data.EnrollmentSignature)
 	if err != nil || keepercrypto.VerifySignature(
-		parsedPublicKey,
+		cryptotest.Public(parsedPublicKey),
 		proto.AccountKeyEnrollmentCanonical(data.AccountID, keepercrypto.AccountKeyFingerprint([]byte(data.PublicKey))),
 		enrollmentSignature,
 	) != nil {

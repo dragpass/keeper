@@ -13,7 +13,6 @@ package crypto
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"fmt"
 )
@@ -22,7 +21,7 @@ import (
 //
 //	wrappedKeyB64: Base64( RSA-OAEP-SHA256( 32-byte AES key ) )
 //	ciphertextB64: Base64( IV(12) || AES-256-GCM(plaintext) )  (AESGCMEncryptBase64 format)
-func HybridWrap(pub *rsa.PublicKey, plaintext []byte) (wrappedKeyB64, ciphertextB64 string, err error) {
+func HybridWrap(pub *PublicKey, plaintext []byte) (wrappedKeyB64, ciphertextB64 string, err error) {
 	aesKey := make([]byte, 32)
 	if _, err = rand.Read(aesKey); err != nil {
 		return "", "", fmt.Errorf("hybrid wrap: rand key: %w", err)
@@ -41,8 +40,8 @@ func HybridWrap(pub *rsa.PublicKey, plaintext []byte) (wrappedKeyB64, ciphertext
 	return base64.StdEncoding.EncodeToString(wrappedKey), ciphertextB64, nil
 }
 
-// HybridUnwrap reverses HybridWrap with the recipient's RSA private key.
-func HybridUnwrap(priv *rsa.PrivateKey, wrappedKeyB64, ciphertextB64 string) ([]byte, error) {
+// HybridUnwrap reverses HybridWrap with the recipient's private key.
+func HybridUnwrap(priv *PrivateKey, wrappedKeyB64, ciphertextB64 string) ([]byte, error) {
 	wrappedKey, err := base64.StdEncoding.DecodeString(wrappedKeyB64)
 	if err != nil {
 		return nil, fmt.Errorf("hybrid unwrap: decode wrapped key: %w", err)

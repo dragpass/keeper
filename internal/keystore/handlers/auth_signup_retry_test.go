@@ -9,6 +9,7 @@ import (
 
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -70,17 +71,17 @@ func TestAuthSignupPrepareRetryWithTheSameInputAnswersForTheStagedKey(t *testing
 		t.Fatal("the retry derived another recovery seed")
 	}
 
-	publicKey, err := crypto.ParsePublicKey(first.PublicKey)
+	publicKey, err := cryptotest.ParsePublicKey(first.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	signature, _ := base64.StdEncoding.DecodeString(again.Signature)
-	if crypto.VerifySignature(publicKey, signupRequest().Alias, signature) != nil {
+	if crypto.VerifySignature(cryptotest.Public(publicKey), signupRequest().Alias, signature) != nil {
 		t.Fatal("the retry's alias signature is not by the staged key")
 	}
 	enrollmentSignature, err := base64.StdEncoding.DecodeString(again.EnrollmentSignature)
 	if err != nil || crypto.VerifySignature(
-		publicKey,
+		cryptotest.Public(publicKey),
 		proto.AccountKeyEnrollmentCanonical(again.AccountID, crypto.AccountKeyFingerprint([]byte(again.PublicKey))),
 		enrollmentSignature,
 	) != nil {

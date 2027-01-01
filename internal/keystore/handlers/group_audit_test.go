@@ -20,6 +20,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/clipboard"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -150,11 +151,11 @@ func newAuditFixture(t *testing.T) *auditFixture {
 
 func (f *auditFixture) wrapToMe(t *testing.T, pubPEM string, gc *proto.GrantContext) string {
 	t.Helper()
-	pub, err := crypto.ParsePublicKey(pubPEM)
+	pub, err := cryptotest.ParsePublicKey(pubPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, err := wrapGrant(pub, mustHex(t, f.v.GroupDEKHex), gc)
+	wrapped, err := wrapGrant(cryptotest.Public(pub), mustHex(t, f.v.GroupDEKHex), gc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,7 @@ func (f *auditFixture) openWith(t *testing.T, grant string, gc *proto.GrantConte
 
 func (f *auditFixture) sign(t *testing.T, canonical string) string {
 	t.Helper()
-	sig, err := crypto.SignData(f.key, canonical)
+	sig, err := crypto.SignData(cryptotest.Private(f.key), canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,10 +241,10 @@ func TestAuditGrantLabelCannotBeDowngradedOrMoved(t *testing.T) {
 	deps, _, store := newTestDeps(t)
 	pubPEM, _ := setupHandlerKeyPair(t, store)
 	v := loadAuditVectors(t)
-	pub, _ := crypto.ParsePublicKey(pubPEM)
+	pub, _ := cryptotest.ParsePublicKey(pubPEM)
 	audit := &proto.GrantContext{Policy: proto.GrantPolicyAuditOnlyV1, OrgID: v.OrgID, GroupID: v.GroupID, DekVersion: 3}
-	auditGrant, _ := wrapGrant(pub, mustHex(t, v.GroupDEKHex), audit)
-	legacyGrant, _ := wrapGrant(pub, mustHex(t, v.GroupDEKHex), nil)
+	auditGrant, _ := wrapGrant(cryptotest.Public(pub), mustHex(t, v.GroupDEKHex), audit)
+	legacyGrant, _ := wrapGrant(cryptotest.Public(pub), mustHex(t, v.GroupDEKHex), nil)
 	open := func(grant []byte, gc *proto.GrantContext) proto.BaseResponse {
 		return HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{
 			EncryptedGroupDEK: base64.StdEncoding.EncodeToString(grant), GrantContext: gc,
@@ -285,21 +286,21 @@ func TestAuditGrantRewrapsKeepTheLabel(t *testing.T) {
 	pubPEM, _ := setupHandlerKeyPair(t, store)
 	v := loadAuditVectors(t)
 	dek := mustHex(t, v.GroupDEKHex)
-	pub, _ := crypto.ParsePublicKey(pubPEM)
+	pub, _ := cryptotest.ParsePublicKey(pubPEM)
 	audit := &proto.GrantContext{Policy: proto.GrantPolicyAuditOnlyV1, OrgID: v.OrgID, GroupID: v.GroupID, DekVersion: 3}
-	mine, _ := wrapGrant(pub, dek, audit)
+	mine, _ := wrapGrant(cryptotest.Public(pub), dek, audit)
 	mineB64 := base64.StdEncoding.EncodeToString(mine)
 	peer, _ := crypto.GenerateRSAKeyPair()
-	peerPriv, _ := crypto.ParsePrivateKey(peer.PrivateKey)
+	peerPriv, _ := cryptotest.ParsePrivateKey(peer.PrivateKey)
 	label := proto.GroupDEKGrantLabel(audit)
 
 	checkLabeled := func(name, wrappedB64 string) {
 		t.Helper()
 		wrapped, _ := base64.StdEncoding.DecodeString(wrappedB64)
-		if _, err := crypto.DecryptData(peerPriv, wrapped); err == nil {
+		if _, err := crypto.DecryptData(cryptotest.Private(peerPriv), wrapped); err == nil {
 			t.Fatalf("%s: output opened without the label", name)
 		}
-		got, err := crypto.DecryptDataWithLabel(peerPriv, wrapped, label)
+		got, err := crypto.DecryptDataWithLabel(cryptotest.Private(peerPriv), wrapped, label)
 		if err != nil || hex.EncodeToString(got) != v.GroupDEKHex {
 			t.Fatalf("%s: output did not open under the label: %v", name, err)
 		}
@@ -342,9 +343,9 @@ func TestAuditGenerateAndOpenSelfChecksItsOwnWrap(t *testing.T) {
 		t.Fatalf("generate: %+v", resp)
 	}
 	data := resp.Data.(proto.GroupDEKGenerateAndOpenResponseData)
-	priv, _ := crypto.ParsePrivateKey(privPEM)
+	priv, _ := cryptotest.ParsePrivateKey(privPEM)
 	wrapped, _ := base64.StdEncoding.DecodeString(data.EncryptedForMeB64)
-	if _, err := crypto.DecryptData(priv, wrapped); err == nil {
+	if _, err := crypto.DecryptData(cryptotest.Private(priv), wrapped); err == nil {
 		t.Fatal("generated audit grant opened without the label")
 	}
 	label, err := deps.GroupSessions.LabelOf(data.GroupHandle)
@@ -662,7 +663,7 @@ func TestAuditGrantKeepsTheLabelThroughRecoveryAndArchiveRegrants(t *testing.T) 
 	t.Run("dek_rewrap_with_old_key_to_self", func(t *testing.T) {
 		stage := newRecoveryStage(t, false)
 		prepared := stage.prepare(t)
-		wrapped, _ := wrapGrant(&stage.oldKey.priv.PublicKey, dek, audit)
+		wrapped, _ := wrapGrant(cryptotest.Public(&stage.oldKey.priv.PublicKey), dek, audit)
 		if response := saveSessionCode(stage.deps, serverSessionCode(t, prepared.NewPublicKey, stageNewSession)); !response.Success {
 			t.Fatalf("save_session_code: %s", response.Error)
 		}
@@ -681,11 +682,11 @@ func TestAuditGrantKeepsTheLabelThroughRecoveryAndArchiveRegrants(t *testing.T) 
 		}
 		out, _ := base64.StdEncoding.DecodeString(response.Data.(proto.DEKRewrapWithOldKeyResponseData).NewEncryptedGroupDEK)
 		activePrivate, _ := keychain.GetPrivateKey(stage.store)
-		priv, _ := crypto.ParsePrivateKey(activePrivate)
-		if _, err := crypto.DecryptData(priv, out); err == nil {
+		priv, _ := cryptotest.ParsePrivateKey(activePrivate)
+		if _, err := crypto.DecryptData(cryptotest.Private(priv), out); err == nil {
 			t.Fatal("recovered grant lost its label")
 		}
-		if got, err := crypto.DecryptDataWithLabel(priv, out, label); err != nil || hex.EncodeToString(got) != v.GroupDEKHex {
+		if got, err := crypto.DecryptDataWithLabel(cryptotest.Private(priv), out, label); err != nil || hex.EncodeToString(got) != v.GroupDEKHex {
 			t.Fatalf("recovered grant under its label: %v", err)
 		}
 	})
@@ -696,8 +697,8 @@ func TestAuditGrantKeepsTheLabelThroughRecoveryAndArchiveRegrants(t *testing.T) 
 		if err := keychain.SaveArchivePrivateKey(store, archiveKP.PrivateKey); err != nil {
 			t.Fatal(err)
 		}
-		archivePub, _ := crypto.ParsePublicKey(archiveKP.PublicKey)
-		wrapped, _ := wrapGrant(archivePub, dek, audit)
+		archivePub, _ := cryptotest.ParsePublicKey(archiveKP.PublicKey)
+		wrapped, _ := wrapGrant(cryptotest.Public(archivePub), dek, audit)
 		member, _ := crypto.GenerateRSAKeyPair()
 		req := proto.ArchiveUnwrapAndRewrapRequest{
 			WrappedForArchiveB64: base64.StdEncoding.EncodeToString(wrapped),
@@ -712,11 +713,11 @@ func TestAuditGrantKeepsTheLabelThroughRecoveryAndArchiveRegrants(t *testing.T) 
 			t.Fatalf("archive re-grant: %+v", resp)
 		}
 		out, _ := base64.StdEncoding.DecodeString(resp.Data.(proto.ArchiveUnwrapAndRewrapResponseData).EncryptedForOtherB64)
-		priv, _ := crypto.ParsePrivateKey(member.PrivateKey)
-		if _, err := crypto.DecryptData(priv, out); err == nil {
+		priv, _ := cryptotest.ParsePrivateKey(member.PrivateKey)
+		if _, err := crypto.DecryptData(cryptotest.Private(priv), out); err == nil {
 			t.Fatal("archive re-grant lost its label")
 		}
-		if _, err := crypto.DecryptDataWithLabel(priv, out, label); err != nil {
+		if _, err := crypto.DecryptDataWithLabel(cryptotest.Private(priv), out, label); err != nil {
 			t.Fatalf("archive re-grant under its label: %v", err)
 		}
 	})
@@ -742,8 +743,8 @@ func TestAuditGrantKeepsTheLabelThroughAQuorumRegrant(t *testing.T) {
 		adminRewrapShare(t, adminKPs[0], shares[0], sessionPub),
 		adminRewrapShare(t, adminKPs[1], shares[1], sessionPub),
 	}
-	archivePub, _ := crypto.ParsePublicKey(archiveKP.PublicKey)
-	wrapped, _ := wrapGrant(archivePub, mustHex(t, v.GroupDEKHex), audit)
+	archivePub, _ := cryptotest.ParsePublicKey(archiveKP.PublicKey)
+	wrapped, _ := wrapGrant(cryptotest.Public(archivePub), mustHex(t, v.GroupDEKHex), audit)
 	member, _ := crypto.GenerateRSAKeyPair()
 	resp := archiveQuorumCombineAndRewrap(deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
 		RewrappedShares: rewrapped, WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrapped),
@@ -753,11 +754,11 @@ func TestAuditGrantKeepsTheLabelThroughAQuorumRegrant(t *testing.T) {
 		t.Fatalf("combine: %+v", resp)
 	}
 	out, _ := base64.StdEncoding.DecodeString(resp.Data.(proto.ArchiveQuorumCombineAndRewrapResponseData).Grants[0].EncryptedGroupDEKB64)
-	priv, _ := crypto.ParsePrivateKey(member.PrivateKey)
-	if _, err := crypto.DecryptData(priv, out); err == nil {
+	priv, _ := cryptotest.ParsePrivateKey(member.PrivateKey)
+	if _, err := crypto.DecryptData(cryptotest.Private(priv), out); err == nil {
 		t.Fatal("quorum re-grant lost its label")
 	}
-	if _, err := crypto.DecryptDataWithLabel(priv, out, proto.GroupDEKGrantLabel(audit)); err != nil {
+	if _, err := crypto.DecryptDataWithLabel(cryptotest.Private(priv), out, proto.GroupDEKGrantLabel(audit)); err != nil {
 		t.Fatalf("quorum re-grant under its label: %v", err)
 	}
 }

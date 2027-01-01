@@ -142,7 +142,7 @@ func buildRecoveryRotationStatement(
 		if err != nil {
 			return errors.New("failed to parse old private key: " + err.Error())
 		}
-		oldPublicPEM, err := crypto.PublicKeyToPEM(&oldPrivKey.PublicKey)
+		oldPublicPEM, err := crypto.PublicKeyToPEM(oldPrivKey.Public())
 		if err != nil {
 			return errors.New("failed to render old public key: " + err.Error())
 		}

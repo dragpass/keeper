@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -127,7 +128,7 @@ func (p *pendingDevice) challengeRequest(fingerprint string) proto.AuthLoginPend
 
 func verifiesWith(t *testing.T, publicKeyPEM, data, signature string) bool {
 	t.Helper()
-	publicKey, err := crypto.ParsePublicKey(publicKeyPEM)
+	publicKey, err := cryptotest.ParsePublicKey(publicKeyPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +136,7 @@ func verifiesWith(t *testing.T, publicKeyPEM, data, signature string) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return crypto.VerifySignature(publicKey, data, raw) == nil
+	return crypto.VerifySignature(cryptotest.Public(publicKey), data, raw) == nil
 }
 
 func assertRefused(t *testing.T, response proto.BaseResponse, code errs.ErrorCode, what string) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -101,12 +102,12 @@ func TestMLSRejoin_AnUnsignedOrForeignRequestBuildsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	carolKey, err := crypto.ParsePrivateKey(carolPEM)
+	carolKey, err := cryptotest.ParsePrivateKey(carolPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
 	forged := good
-	sig, err := crypto.SignData(carolKey, proto.MLSRejoinStatementCanonical(forged))
+	sig, err := crypto.SignData(cryptotest.Private(carolKey), proto.MLSRejoinStatementCanonical(forged))
 	if err != nil {
 		t.Fatal(err)
 	}

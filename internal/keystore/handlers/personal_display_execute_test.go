@@ -13,6 +13,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/clipboard"
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -40,7 +41,7 @@ func TestPersonalDisplayExecuteSealsOnlyToPreparedFrameAndIsSingleUse(t *testing
 		ServerKeyVersion: 1,
 	}
 	sign := func(value proto.PersonalDisplayDecision) string {
-		sig, err := keepercrypto.SignData(serverKey, proto.PersonalDisplayDecisionCanonical(value))
+		sig, err := keepercrypto.SignData(cryptotest.Private(serverKey), proto.PersonalDisplayDecisionCanonical(value))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +131,7 @@ func TestPersonalDisplayExecuteRefusesSlotReplacementAfterPreparation(t *testing
 		FrameKeyDigest: p.FrameKeyDigest, IssuedAt: now, ExpiresAt: now + 10,
 		ServerKeyVersion: 1,
 	}
-	signature, err := keepercrypto.SignData(serverKey, proto.PersonalDisplayDecisionCanonical(decision))
+	signature, err := keepercrypto.SignData(cryptotest.Private(serverKey), proto.PersonalDisplayDecisionCanonical(decision))
 	if err != nil {
 		t.Fatal(err)
 	}

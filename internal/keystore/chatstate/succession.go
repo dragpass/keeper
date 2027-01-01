@@ -45,7 +45,6 @@ package chatstate
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -55,6 +54,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
@@ -129,7 +129,7 @@ func (h LeafHandover) Validate() error {
 	if h.IssuedAt <= 0 || h.ExpiresAt <= h.IssuedAt || h.ExpiresAt-h.IssuedAt > HandoverMaxSeconds {
 		return ErrHandoverInvalid
 	}
-	if len(h.Signature) != ed25519.SignatureSize {
+	if !crypto.MLSLeafKey.ValidSignature(h.Signature) {
 		return ErrHandoverInvalid
 	}
 	return nil
@@ -141,10 +141,10 @@ func (h LeafHandover) VerifyUnder(oldKey []byte) error {
 	if err := h.Validate(); err != nil {
 		return err
 	}
-	if len(oldKey) != ed25519.PublicKeySize || leafKeyFingerprint(oldKey) != h.OldFingerprint {
+	if !crypto.MLSLeafKey.ValidPublicKey(oldKey) || leafKeyFingerprint(oldKey) != h.OldFingerprint {
 		return ErrHandoverInvalid
 	}
-	if !ed25519.Verify(ed25519.PublicKey(oldKey), []byte(LeafHandoverCanonical(h)), h.Signature) {
+	if crypto.MLSLeafKey.Verify(oldKey, []byte(LeafHandoverCanonical(h)), h.Signature) != nil {
 		return ErrHandoverInvalid
 	}
 	return nil

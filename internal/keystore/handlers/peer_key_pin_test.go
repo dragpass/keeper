@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -39,7 +40,7 @@ func newWrapFixture(t *testing.T) wrapFixture {
 	t.Helper()
 	deps, _, store := newTestDeps(t)
 	myPubPEM, _ := setupHandlerKeyPair(t, store)
-	myPub, err := crypto.ParsePublicKey(myPubPEM)
+	myPub, err := cryptotest.ParsePublicKey(myPubPEM)
 	if err != nil {
 		t.Fatalf("ParsePublicKey: %v", err)
 	}
@@ -47,7 +48,7 @@ func newWrapFixture(t *testing.T) wrapFixture {
 	for i := range dek {
 		dek[i] = byte(i)
 	}
-	sealed, err := crypto.EncryptData(myPub, dek)
+	sealed, err := crypto.EncryptData(cryptotest.Public(myPub), dek)
 	if err != nil {
 		t.Fatalf("EncryptData: %v", err)
 	}

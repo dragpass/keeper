@@ -11,6 +11,7 @@ import (
 
 	"github.com/dragpass/keeper/config"
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -43,11 +44,11 @@ func (w *leafBindingWorld) leafRecord(t *testing.T, account, device string) (key
 		AccountID: account, DeviceID: device, SignatureKey: base64.StdEncoding.EncodeToString(public),
 		SignatureKeyFingerprint: fp, NotBefore: now, NotAfter: now + 86400, Reason: proto.MLSLeafReasonRotate,
 	}
-	priv, err := keepercrypto.ParsePrivateKey(w.privatePEM)
+	priv, err := cryptotest.ParsePrivateKey(w.privatePEM)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig, err := keepercrypto.SignData(priv, decl.Canonical())
+	sig, err := keepercrypto.SignData(cryptotest.Private(priv), decl.Canonical())
 	if err != nil {
 		t.Fatal(err)
 	}

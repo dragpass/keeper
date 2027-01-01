@@ -13,7 +13,6 @@
 package handlers
 
 import (
-	"crypto/rsa"
 	"errors"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
@@ -27,7 +26,7 @@ import (
 // every grant to before the server accepts it. Keys are compared parsed, so
 // PEM line wrapping cannot make the same key look foreign or a foreign key
 // look like ours.
-func isOwnAccountKey(d Deps, target *rsa.PublicKey) (bool, error) {
+func isOwnAccountKey(d Deps, target *crypto.PublicKey) (bool, error) {
 	if active, err := isActiveAccountKey(d, target); err != nil || active {
 		return active, err
 	}
@@ -38,7 +37,7 @@ func isOwnAccountKey(d Deps, target *rsa.PublicKey) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	staged, err := crypto.ParsePublicKey(stagedPEM)
+	staged, err := crypto.AccountKey.ParsePublic(stagedPEM)
 	if err != nil {
 		return false, err
 	}
@@ -47,12 +46,12 @@ func isOwnAccountKey(d Deps, target *rsa.PublicKey) (bool, error) {
 
 // isActiveAccountKey reports whether target is this Keeper's active account
 // key, compared parsed.
-func isActiveAccountKey(d Deps, target *rsa.PublicKey) (bool, error) {
+func isActiveAccountKey(d Deps, target *crypto.PublicKey) (bool, error) {
 	activePEM, err := keychain.GetPublicKey(d.Store)
 	if err != nil {
 		return false, err
 	}
-	active, err := crypto.ParsePublicKey(activePEM)
+	active, err := crypto.AccountKey.ParsePublic(activePEM)
 	if err != nil {
 		return false, err
 	}
@@ -65,7 +64,7 @@ func isActiveAccountKey(d Deps, target *rsa.PublicKey) (bool, error) {
 // to pin or prove, so it is judged as self (no account). Any other key under
 // the owner account, the staged one included, stays a peer key the server
 // chose and keeps the pin and log proof checks.
-func archiveRegrantPinAccount(d Deps, ownerAccountID, accountID string, target *rsa.PublicKey) (string, proto.BaseResponse, bool) {
+func archiveRegrantPinAccount(d Deps, ownerAccountID, accountID string, target *crypto.PublicKey) (string, proto.BaseResponse, bool) {
 	if accountID == "" || accountID != ownerAccountID {
 		return accountID, proto.BaseResponse{}, true
 	}
@@ -82,7 +81,7 @@ func archiveRegrantPinAccount(d Deps, ownerAccountID, accountID string, target *
 
 // requireOwnTargetWithoutAccount refuses an account-less wrap to any key that
 // is not this Keeper's own.
-func requireOwnTargetWithoutAccount(d Deps, target *rsa.PublicKey, field string) (proto.BaseResponse, bool) {
+func requireOwnTargetWithoutAccount(d Deps, target *crypto.PublicKey, field string) (proto.BaseResponse, bool) {
 	own, err := isOwnAccountKey(d, target)
 	if err != nil {
 		d.Logger.Printf("group dek wrap target error: failed to read own key: %v", err)

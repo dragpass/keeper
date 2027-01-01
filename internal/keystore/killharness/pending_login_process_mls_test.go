@@ -25,6 +25,7 @@ import (
 
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -96,11 +97,11 @@ func passwordWrappedDEK(t *testing.T, password string) string {
 
 func encryptTo(t *testing.T, publicKeyPEM, code string) string {
 	t.Helper()
-	key, err := crypto.ParsePublicKey(publicKeyPEM)
+	key, err := cryptotest.ParsePublicKey(publicKeyPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encrypted, err := crypto.EncryptData(key, []byte(code))
+	encrypted, err := crypto.EncryptData(cryptotest.Public(key), []byte(code))
 	if err != nil {
 		t.Fatal(err)
 	}

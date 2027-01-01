@@ -34,8 +34,6 @@
 package anchor
 
 import (
-	stdcrypto "crypto"
-	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -43,7 +41,6 @@ import (
 	"fmt"
 
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
-	"github.com/golang-jwt/jwt/v4"
 )
 
 // rootPublicKeyPEMBase64 is the Base64 of the Root pubkey PEM injected at
@@ -112,12 +109,11 @@ func VerifyServerKeyRootSignature(payload []byte, signature []byte) error {
 	if pem == "" {
 		return ErrRootKeyNotConfigured
 	}
-	pubKey, err := jwt.ParseRSAPublicKeyFromPEM([]byte(pem))
+	pubKey, err := keepercrypto.RootKey.ParsePublic(pem)
 	if err != nil {
 		return fmt.Errorf("parse root public key PEM: %w", err)
 	}
-	hashed := sha256.Sum256(payload)
-	if err := rsa.VerifyPSS(pubKey, stdcrypto.SHA256, hashed[:], signature, keepercrypto.RSAPSSOptions()); err != nil {
+	if err := pubKey.Verify(payload, signature); err != nil {
 		return fmt.Errorf("root signature verification failed: %w", err)
 	}
 	return nil

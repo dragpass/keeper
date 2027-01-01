@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
@@ -210,11 +211,11 @@ func TestArchiveKeyGenerate_ConcurrentCallsForOneOrgLeaveOneMatchingPair(t *test
 			}
 			priv, _ := slot.GetPrivate(mem)
 			pub, _ := slot.GetPublic(mem)
-			parsed, err := crypto.ParsePrivateKey(priv)
+			parsed, err := cryptotest.ParsePrivateKey(priv)
 			if err != nil {
 				t.Fatalf("stored private key: %v", err)
 			}
-			derived, _ := crypto.PublicKeyToPEM(&parsed.PublicKey)
+			derived, _ := crypto.PublicKeyToPEM(cryptotest.Public(&parsed.PublicKey))
 			if derived != pub || pub != pa {
 				t.Fatal("the stored private and public halves do not match the answered key")
 			}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
@@ -16,7 +17,7 @@ func TestCommitAdmissionRejectsRosterSignatureAsReceipt(t *testing.T) {
 	commit := []byte("admitted MLS commit")
 	sum := sha256.Sum256(commit)
 	a := proto.MLSCommitAttestation{MemberAccountIDs: []string{chatAccountID}, ServerKeyVersion: msgServerKeyVersion}
-	sig, err := crypto.SignData(f.key, proto.MLSCommitAttestationCanonical(chatConvID, 3, hex.EncodeToString(sum[:]), a))
+	sig, err := crypto.SignData(cryptotest.Private(f.key), proto.MLSCommitAttestationCanonical(chatConvID, 3, hex.EncodeToString(sum[:]), a))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +45,7 @@ func TestCommitAdmissionVerifiesExactBinding(t *testing.T) {
 	a := proto.MLSCommitAttestation{MemberAccountIDs: []string{chatAccountID}, ServerKeyVersion: msgServerKeyVersion}
 	sign := func(canonical string) string {
 		t.Helper()
-		sig, err := crypto.SignData(f.key, canonical)
+		sig, err := crypto.SignData(cryptotest.Private(f.key), canonical)
 		if err != nil {
 			t.Fatal(err)
 		}

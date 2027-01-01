@@ -1,9 +1,9 @@
 package handlers
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -38,7 +38,7 @@ func HandleRequestKeyBinding(d Deps, request proto.ArchiveLoginScope) proto.Base
 			return errs.CodeResponse(errs.ErrCodeNotFound, "valid request key required")
 		}
 		raw, err := base64.StdEncoding.DecodeString(pub)
-		if err != nil || len(raw) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(raw) != pub {
+		if err != nil || !crypto.RequestKey.ValidPublicKey(raw) || base64.StdEncoding.EncodeToString(raw) != pub {
 			return errs.CodeResponse(errs.ErrCodeNotFound, "valid request key required")
 		}
 		binding := proto.RequestKeyBinding{AccountID: owner.account, DeviceID: owner.device, PublicKey: pub}
@@ -51,7 +51,7 @@ func HandleRequestKeyBinding(d Deps, request proto.ArchiveLoginScope) proto.Base
 			return possession
 		}
 		proof, err := base64.StdEncoding.DecodeString(possession.Data.(proto.SignRequestResponseData).Signature)
-		if err != nil || !ed25519.Verify(raw, []byte(payload), proof) {
+		if err != nil || crypto.RequestKey.Verify(raw, []byte(payload), proof) != nil {
 			return errs.CodeResponse(errs.ErrCodeCryptoFailure, "request key pair is inconsistent")
 		}
 		accountKey, err := getPrivateKeySecure(d.Store)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/dragpass/keeper/internal/keystore/chatstate"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/mls"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -53,7 +54,7 @@ func newEvidenceGroup(t *testing.T) evidenceGroup {
 func (e evidenceGroup) daveLeaves(t *testing.T) proto.MLSLeaveStatement {
 	t.Helper()
 	st := proto.MLSLeaveStatement{ConversationID: conv, AccountID: accountD, RequestedAt: time.Now().Unix()}
-	sig, err := crypto.SignData(e.dave.priv, proto.MLSLeaveCanonical(st))
+	sig, err := crypto.SignData(cryptotest.Private(e.dave.priv), proto.MLSLeaveCanonical(st))
 	if err != nil {
 		t.Fatal(err)
 	}

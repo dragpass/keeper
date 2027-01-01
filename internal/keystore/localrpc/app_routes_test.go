@@ -14,6 +14,7 @@ import (
 	"time"
 
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/recoverykey"
@@ -59,11 +60,11 @@ func routeKeypair(t *testing.T) *keepercrypto.KeyPair {
 
 func wrapTo(t *testing.T, publicKeyPEM string, secret []byte) string {
 	t.Helper()
-	key, err := keepercrypto.ParsePublicKey(publicKeyPEM)
+	key, err := cryptotest.ParsePublicKey(publicKeyPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, err := keepercrypto.EncryptData(key, secret)
+	wrapped, err := keepercrypto.EncryptData(cryptotest.Public(key), secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func wrapTo(t *testing.T, publicKeyPEM string, secret []byte) string {
 
 func openWith(t *testing.T, privateKeyPEM, wrappedB64 string) []byte {
 	t.Helper()
-	key, err := keepercrypto.ParsePrivateKey(privateKeyPEM)
+	key, err := cryptotest.ParsePrivateKey(privateKeyPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func openWith(t *testing.T, privateKeyPEM, wrappedB64 string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := keepercrypto.DecryptData(key, raw)
+	opened, err := keepercrypto.DecryptData(cryptotest.Private(key), raw)
 	if err != nil {
 		t.Fatalf("does not open: %v", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -128,11 +129,11 @@ func TestArchiveSessionBegin_ConcurrentBeginsStoreOneKey(t *testing.T) {
 
 func probeHalvesMatch(t *testing.T, privPEM, pubPEM string) bool {
 	t.Helper()
-	priv, err := crypto.ParsePrivateKey(privPEM)
+	priv, err := cryptotest.ParsePrivateKey(privPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, err := crypto.ParsePublicKey(pubPEM)
+	pub, err := cryptotest.ParsePublicKey(pubPEM)
 	if err != nil {
 		t.Fatal(err)
 	}

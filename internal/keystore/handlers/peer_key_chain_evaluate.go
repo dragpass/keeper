@@ -66,7 +66,7 @@ func HandlePeerKeyChainEvaluate(d Deps, req proto.PeerKeyChainEvaluateRequest) p
 	// Parse before hashing, the way peer_key_pin_verify does: a string that
 	// opens with a PEM header but holds no key must fail as a bad key rather
 	// than settle as a fingerprint.
-	if _, err := crypto.ParsePublicKey(req.PublicKey); err != nil {
+	if _, err := crypto.AccountKey.ParsePublic(req.PublicKey); err != nil {
 		d.Logger.Printf("peer key chain evaluate error: failed to parse public key: %v", err)
 		return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse public key: "+err.Error())
 	}
