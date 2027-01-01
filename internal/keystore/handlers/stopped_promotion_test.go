@@ -75,3 +75,61 @@ func TestNoActiveKeyIsUsedDuringAStoppedPromotion(t *testing.T) {
 		}
 	}
 }
+
+// signaliaswithtimestamp sends a device whose promotion stopped to the staged
+// keys, so the whole sign-in with them has to work in each of those states:
+// its session code is what finishes the promotion. After the third write the
+// active public key is already the account's, but no active key can sign.
+func TestThePendingSignInResumesAStoppedPromotion(t *testing.T) {
+	for _, stage := range []string{"recovery", "signup"} {
+		for _, withActive := range []bool{false, true} {
+			for written := 1; written <= keychain.AccountKeyPromotionWrites; written++ {
+				t.Run(fmt.Sprintf("%s/active=%t/%d", stage, withActive, written), func(t *testing.T) {
+					device := newPendingDevice(t, stage, withActive)
+					stopPromotionAfter(t, device.store, stage, written)
+					before := device.store.Snapshot()
+					fingerprint := stagedFingerprint(device.staged)
+
+					normal := HandleSignAliasWithTimestamp(device.deps, proto.SignAliasWithTimestampRequest{Alias: pendingAlias})
+					challenge := HandleAuthLoginPendingSignChallenge(device.deps, device.challengeRequest(fingerprint))
+					if written == keychain.AccountKeyPromotionWrites {
+						// The active keys are whole: the normal sign-in works
+						// and is the one to use.
+						if !normal.Success {
+							t.Fatalf("the alias is not signed with the promoted key: %s", normal.Error)
+						}
+						assertRefused(t, challenge, errs.ErrCodeValidation, "the pending sign-in with the active key")
+					} else {
+						assertRefused(t, normal, errs.ErrCodeNotFound, "signing the alias")
+						alias := HandleAuthLoginPendingSignAlias(device.deps, proto.AuthLoginPendingSignAliasRequest{Alias: pendingAlias})
+						if !alias.Success {
+							t.Fatalf("pending alias: %s (%s)", alias.Error, alias.ErrorCode)
+						}
+						candidates := alias.Data.(proto.AuthLoginPendingSignAliasResponseData).Candidates
+						if len(candidates) != 1 || candidates[0].PublicKeyFingerprint != fingerprint {
+							t.Fatalf("candidates = %+v", candidates)
+						}
+						if !challenge.Success {
+							t.Fatalf("pending challenge: %s (%s)", challenge.Error, challenge.ErrorCode)
+						}
+						if !verifiesWith(t, device.staged.PublicKey, pendingChallenge, challenge.Data.(proto.SignChallengeTokenResponseData).Signature) {
+							t.Fatal("the challenge signature is not the staged key's")
+						}
+					}
+					assertSnapshot(t, device.store, before, "the sign-in")
+
+					if response := saveSignedSessionCode(device.deps, serverSessionCode(t, encryptionPublicOf(device.staged), "resumed-code")); !response.Success {
+						t.Fatalf("savesessioncode: %s (%s)", response.Error, response.ErrorCode)
+					}
+					signing, err := keychain.GetSigningPrivateKeyForUse(device.store)
+					if err != nil || signing != device.staged.PrivateKey {
+						t.Fatalf("the promotion is not finished: %v", err)
+					}
+					if staged, err := keychain.StagedAccountKeypairs(device.store); err != nil || len(staged) != 0 {
+						t.Fatalf("%d staged slots outlived the promotion: %v", len(staged), err)
+					}
+				})
+			}
+		}
+	}
+}

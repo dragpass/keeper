@@ -200,7 +200,7 @@ func TestKeeperKilledDuringAPendingSignInNeverPromotesAKeyTheServerDidNotAccept(
 
 // Killed after each of the four writes of a promotion: the staged slot is
 // still complete, no use of the active keys mixes the two generations, and
-// the repeated save finishes it.
+// the sign-in the client is sent to works and its save finishes it.
 func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 	item := func(name string) string { return config.Service + "|" + name }
 	for written := 1; written <= keychain.AccountKeyPromotionWrites; written++ {
@@ -263,6 +263,27 @@ func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 			}
 			if written == keychain.AccountKeyPromotionWrites && (signs != staged.PrivateKey || opens != staged.PrivateKey) {
 				t.Fatal("a promotion with all four items written is not usable")
+			}
+
+			// The sign-in that gets the session code: with the staged keys
+			// until the last write, then the normal one again.
+			challenge := pendingChallenge(t, crypto.AccountKeyFingerprint([]byte(staged.PublicKey)),
+				pendingPassword, passwordWrappedDEK(t, pendingPassword))
+			if written == keychain.AccountKeyPromotionWrites {
+				p.refused(proto.ActionAuthLoginPendingSignChallenge, challenge, "validation_error")
+				p.must(proto.ActionSignChallengeToken, proto.SignChallengeTokenRequest{
+					ChallengeToken: challenge.ChallengeToken, Signature: challenge.Signature, ServerKeyVersion: 1,
+				}, nil)
+			} else {
+				if signs != "" {
+					t.Fatal("the login alias was signed during a stopped promotion")
+				}
+				var aliasData proto.AuthLoginPendingSignAliasResponseData
+				p.must(proto.ActionAuthLoginPendingSignAlias, proto.AuthLoginPendingSignAliasRequest{Alias: "alice"}, &aliasData)
+				if len(aliasData.Candidates) != 1 || aliasData.Candidates[0].PublicKeyFingerprint != challenge.AccountKeyFingerprint {
+					t.Fatalf("candidates = %+v", aliasData.Candidates)
+				}
+				p.must(proto.ActionAuthLoginPendingSignChallenge, challenge, nil)
 			}
 
 			p.must(proto.ActionSaveSessionCode, accepted, nil)
