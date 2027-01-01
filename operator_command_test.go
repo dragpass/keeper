@@ -248,7 +248,7 @@ If you did not start this in the operator console, press Ctrl+C.
 
 `,
 	} {
-		r := newCommandRun(t, step, "no")
+		r := newCommandRun(t, step, "no", "<eof>")
 		if step == "record" {
 			// wrapped_keeper_b64 of the vector file: the one the request names.
 			r.keeper.data.WrappedKeeperB64 = base64.StdEncoding.EncodeToString([]byte("example recovery_wrapped_keeper, not a real ciphertext"))
@@ -262,7 +262,7 @@ If you did not start this in the operator console, press Ctrl+C.
 		"complete":            "  Purpose                  Replace a lost operator security key (completion)\n",
 		"generation_complete": "  Purpose                  Replace an operator in a recovery generation (completion)\n",
 	} {
-		r := newCommandRun(t, step, "no")
+		r := newCommandRun(t, step, "no", "<eof>")
 		_ = r.command.run()
 		if !strings.Contains(r.out.String(), purpose) {
 			t.Errorf("%s text:\n%s", step, r.out.String())
