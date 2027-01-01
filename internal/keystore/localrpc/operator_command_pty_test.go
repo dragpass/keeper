@@ -3,6 +3,9 @@
 package localrpc
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -345,5 +348,47 @@ func TestOperatorCommandNeedsItsTextOnTheTerminalToo(t *testing.T) {
 	output, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(output), "must run in a terminal window") {
 		t.Fatalf("redirected output: %v\n%s", err, output)
+	}
+}
+
+// The code on the screen is that of the request the App opened, and it is
+// there before the command asks for anything.
+func TestOperatorCommandShowsTheCodeOfTheOpenRequestOnARealTerminal(t *testing.T) {
+	p := startOperatorProcess(t)
+	token := p.open(t, "3f9a0c21-7777-4777-8777-777777777777", "start", 10*time.Minute)
+	c := startOnPTY(t, p.command(t))
+	c.waitFor(t, `Type "yes" to continue: `, 1)
+	id := strings.Split(token, "|")[2]
+	before, _, _ := strings.Cut(c.screen.String(), `Type "yes" to continue: `)
+	if !strings.Contains(before, "\r\nRequest code: "+id[:4]+"-"+id[4:8]+"\r\n") {
+		t.Fatalf("the screen before the prompt:\n%s", before)
+	}
+}
+
+// The fingerprint on the screen is that of the public key the App gets, in the
+// form the server gives it.
+func TestOperatorCommandShowsTheRecordedFingerprintOnARealTerminal(t *testing.T) {
+	for _, step := range []string{"record", "start"} {
+		t.Run(step, func(t *testing.T) {
+			p := startOperatorProcess(t)
+			p.open(t, operatorTestChallenge, step, 10*time.Minute)
+			c := startOnPTY(t, p.command(t))
+			c.waitFor(t, `Type "yes" to continue: `, 1)
+			c.typeText(t, "yes\n")
+			c.waitFor(t, keyPrompt, 1)
+			c.typeText(t, operatorTestKey+"\n")
+			if code := c.wait(t); code != "0" {
+				t.Fatalf("exit %s:\n%s", code, c.screen.String())
+			}
+			public, err := base64.StdEncoding.DecodeString(p.result(t, operatorTestChallenge)["verifier_public_key"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, after, _ := strings.Cut(c.screen.String(), keyPrompt)
+			line := fmt.Sprintf("\r\nRecovery key fingerprint:\r\n  %x\r\n", sha256.Sum256(public))
+			if strings.Contains(after, line) != (step == "record") || strings.Contains(after, "fingerprint") != (step == "record") {
+				t.Fatalf("the screen after the key prompt:\n%s", after)
+			}
+		})
 	}
 }

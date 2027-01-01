@@ -202,6 +202,9 @@ func (c *operatorCommand) answer(data proto.OperatorCommandReadData, request pro
 			if err := c.keeper.Complete(request.ChallengeID, answer.proof, answer.publicKey, answer.verifierSignature); err != nil {
 				return fmt.Errorf("Keeper did not accept the proof: %w", err)
 			}
+			if request.Step == proto.OperatorRecoveryStepRecord {
+				return c.showRecordedKey(answer.publicKey)
+			}
 			return nil
 		}
 		fmt.Fprint(c.out, operatorMismatchText(request))
@@ -211,6 +214,19 @@ func (c *operatorCommand) answer(data proto.OperatorCommandReadData, request pro
 		}
 		fmt.Fprintf(c.out, " Tries left: %d.\n", operatorRecoveryKeyTries-try)
 	}
+}
+
+// showRecordedKey prints what the person compares in the console before the
+// second security key. It is the hash of a public key and no secret.
+func (c *operatorCommand) showRecordedKey(publicKeyB64 string) error {
+	fingerprint, err := proto.OperatorRecoveryVerifierFingerprint(publicKeyB64)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "\nRecovery key fingerprint:\n  %s\n"+
+		"The operator console shows this fingerprint when the second security key\n"+
+		"confirms the recording; use that key only if the two are the same.\n\n", fingerprint)
+	return nil
 }
 
 // wait takes a line, or ends at a signal, at the request's expiry or at the
@@ -390,8 +406,16 @@ func operatorRequestText(r proto.OperatorRecoveryRequest) string {
 		"recovery key do not change. The recovery key is not sent to the App, the\n" +
 		"console or the server.\n\n" +
 		"If you did not start this in the operator console, press Ctrl+C.\n\n")
+	fmt.Fprintf(&text, "Request code: %s\n"+
+		"Continue only if the operator console shows the same request code.\n\n", operatorRequestCode(r.ChallengeID))
 	return text.String()
 }
+
+// operatorRequestCode tells two requests apart that are the same in everything
+// else shown, such as those of two console sessions of one account. The parser
+// takes only a lowercase hyphenated UUID as the challenge id, so the first
+// eight characters are always hex digits.
+func operatorRequestCode(challengeID string) string { return challengeID[:4] + "-" + challengeID[4:8] }
 
 var operatorPurposes = map[string]string{
 	proto.OperatorRecoveryStepRecord:             "Record this account's recovery key for operator ceremonies",
