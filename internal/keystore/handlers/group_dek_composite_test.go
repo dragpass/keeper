@@ -226,7 +226,6 @@ func TestHandleDEKRewrapForMember_WeakPeerKeyRefused(t *testing.T) {
 	resp := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: wrapped,
 		OtherPublicKey:  cryptotest.WeakPublicKeyPEM(t),
-		OwnerAccountID:  pinOwnerA,
 	})
 	if resp.Success {
 		t.Fatal("a Group DEK was rewrapped to an RSA-1024 key")

@@ -55,9 +55,13 @@ func ParsePublicKey(publicKeyPEM string) (*rsa.PublicKey, error) {
 	return key, nil
 }
 
-// Private returns key as the crypto package holds it. It panics on a key
-// that does not marshal, which a generated test key always does.
+// Private returns key as the crypto package holds it; nil stays nil. It
+// panics on a key that does not marshal, which a generated test key always
+// does.
 func Private(key *rsa.PrivateKey) *crypto.PrivateKey {
+	if key == nil {
+		return nil
+	}
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		panic(err)
@@ -69,10 +73,14 @@ func Private(key *rsa.PrivateKey) *crypto.PrivateKey {
 	return out
 }
 
-// Public returns key as the crypto package holds it. It panics on a key the
-// crypto package refuses (one below the size every role requires): a test
-// that needs such a key passes its PEM to the code under test instead.
+// Public returns key as the crypto package holds it; nil stays nil. It
+// panics on a key the crypto package refuses (one below the size every role
+// requires): a test that needs such a key passes its PEM to the code under
+// test instead.
 func Public(key *rsa.PublicKey) *crypto.PublicKey {
+	if key == nil {
+		return nil
+	}
 	der, err := x509.MarshalPKIXPublicKey(key)
 	if err != nil {
 		panic(err)
