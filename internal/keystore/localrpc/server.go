@@ -82,6 +82,7 @@ type Server struct {
 	secret     localsecret.Secret
 	appKey     []byte
 	proxy      *proxyReceiver
+	command    *proxyReceiver
 	mu         sync.Mutex
 	sessions   map[string]session
 	challenges map[string]time.Time
@@ -153,6 +154,7 @@ func New(app *keystore.App, origins []string, secret localsecret.Secret) (*Serve
 		secret:     secret,
 		appKey:     secret.AppPairingKey(),
 		proxy:      &proxyReceiver{key: secret.NativeProxyKey(), instance: instance, seen: make(map[string]time.Time)},
+		command:    &proxyReceiver{key: secret.OperatorCommandKey(), instance: instance, seen: make(map[string]time.Time)},
 		sessions:   make(map[string]session),
 		challenges: make(map[string]time.Time),
 
@@ -216,7 +218,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	// The request's context ends when its client leaves or when its answer
 	// can no longer be written; Keeper then refuses it instead of running it
 	// late (lv173). A proxied frame gets its own wait in
-	// serveNativeProxyMessage.
+	// serveSealedMessage.
 	if r.URL.Path != "/v1/native-proxy/message" {
 		ctx, cancel := context.WithTimeout(r.Context(), s.requestWriteWait(r))
 		defer cancel()
@@ -252,20 +254,13 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			"hash":    version.BinaryHash,
 		})
 	case origin == NativeExtensionOrigin && r.Method == http.MethodGet && r.URL.Path == "/v1/native-proxy/health":
-		challenge := r.URL.Query().Get("challenge")
-		if !validNonce(challenge, 16) {
-			http.Error(w, "invalid request", http.StatusBadRequest)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"version":          version.Version,
-			"hash":             version.BinaryHash,
-			"protocol_version": nativeProxyProtocolVersion,
-			"instance":         s.proxy.instance,
-			"proof":            base64.RawURLEncoding.EncodeToString(healthProof(s.proxy.currentKey(), challenge, s.proxy.instance)),
-		})
+		serveSealedHealth(w, r, s.proxy)
 	case origin == NativeExtensionOrigin && r.Method == http.MethodPost && r.URL.Path == "/v1/native-proxy/message":
-		s.serveNativeProxyMessage(w, r)
+		s.serveSealedMessage(w, r, s.proxy, s.app.HandleProxiedRequest)
+	case origin == NativeExtensionOrigin && r.Method == http.MethodGet && r.URL.Path == operatorCommandChannel+"/health":
+		serveSealedHealth(w, r, s.command)
+	case origin == NativeExtensionOrigin && r.Method == http.MethodPost && r.URL.Path == operatorCommandChannel+"/message":
+		s.serveSealedMessage(w, r, s.command, s.app.HandleOperatorCommand)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/session/challenge":
 		s.issueChallenge(w)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/session":
@@ -426,14 +421,32 @@ func (s *Server) serveStatus(w http.ResponseWriter, r *http.Request) {
 	s.writeSealed(w, request, response)
 }
 
-func (s *Server) serveNativeProxyMessage(w http.ResponseWriter, r *http.Request) {
+// serveSealedHealth proves this owner to a caller of the receiver's channel.
+func serveSealedHealth(w http.ResponseWriter, r *http.Request, receiver *proxyReceiver) {
+	challenge := r.URL.Query().Get("challenge")
+	if !validNonce(challenge, 16) {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":          version.Version,
+		"hash":             version.BinaryHash,
+		"protocol_version": nativeProxyProtocolVersion,
+		"instance":         receiver.instance,
+		"proof":            base64.RawURLEncoding.EncodeToString(healthProof(receiver.currentKey(), challenge, receiver.instance)),
+	})
+}
+
+// serveSealedMessage opens one message of the receiver's channel, runs handle
+// and seals the answer under the same key.
+func (s *Server) serveSealedMessage(w http.ResponseWriter, r *http.Request, receiver *proxyReceiver, handle func(context.Context, []byte) proto.BaseResponse) {
 	defer r.Body.Close()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
-	message, requestNonce, proxyKey, err := s.proxy.open(body, s.now())
+	message, requestNonce, proxyKey, err := receiver.open(body, s.now())
 	if errors.Is(err, errStaleProxyInstance) {
 		http.Error(w, "owner changed", http.StatusConflict)
 		return
@@ -451,14 +464,14 @@ func (s *Server) serveNativeProxyMessage(w http.ResponseWriter, r *http.Request)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), wait)
 	defer cancel()
-	response, err := json.Marshal(s.app.HandleProxiedRequest(ctx, message))
+	response, err := json.Marshal(handle(ctx, message))
 	secure.Zeroize(message)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	defer secure.Zeroize(response)
-	sealed, err := sealProxyResponse(proxyKey, s.proxy.instance, requestNonce, response)
+	sealed, err := sealProxyResponse(proxyKey, receiver.instance, requestNonce, response)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -578,6 +591,7 @@ func (s *Server) refreshSecret() error {
 	s.app.DropAllChatRuntimeSessions()
 	s.challenges = make(map[string]time.Time)
 	s.proxy.rekey(latest.NativeProxyKey())
+	s.command.rekey(latest.OperatorCommandKey())
 	return nil
 }
 

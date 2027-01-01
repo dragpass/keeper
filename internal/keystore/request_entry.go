@@ -174,6 +174,7 @@ func (a *App) HandlersDeps() handlers.Deps {
 		ChangeCompareChallenges:   a.ChangeCompareChallenges,
 		AuditAuthorizations:       a.AuditAuthorizations,
 		CredentialNonces:          a.CredentialNonces,
+		OperatorRecoveryProofs:    a.OperatorRecoveryProofs,
 		KeyTransparency:           a.KeyTransparency,
 	}
 }

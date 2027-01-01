@@ -64,14 +64,35 @@ func Derive(input []byte, alias string, version uint) (authSeedB64 string, wrapK
 	}
 	defer zeroize(authSeed)
 
-	wrapSeed, err := hkdfBytes(normalized, salt, fmt.Sprintf("dragpass-recovery-wrap-v%d", version))
+	wrapKey, err = wrapKeyFrom(normalized, salt, version)
 	if err != nil {
 		return "", nil, err
 	}
-	defer zeroize(wrapSeed)
-
-	wrapKey = pbkdf2.Key(wrapSeed, salt, pbkdf2Iterations, derivedKeyLength, sha256.New)
 	return base64.StdEncoding.EncodeToString(authSeed), wrapKey, nil
+}
+
+// DeriveWrapKey is the wrap key half of Derive, for a check that only opens
+// the wrapped account key: the auth seed, which can begin an account
+// recovery, is not made.
+func DeriveWrapKey(input []byte, alias string, version uint) ([]byte, error) {
+	if alias == "" || version == 0 {
+		return nil, errors.New("alias and recovery key version are required")
+	}
+	normalized, err := Normalize(input)
+	if err != nil {
+		return nil, err
+	}
+	defer zeroize(normalized)
+	return wrapKeyFrom(normalized, []byte(alias), version)
+}
+
+func wrapKeyFrom(normalized, salt []byte, version uint) ([]byte, error) {
+	wrapSeed, err := hkdfBytes(normalized, salt, fmt.Sprintf("dragpass-recovery-wrap-v%d", version))
+	if err != nil {
+		return nil, err
+	}
+	defer zeroize(wrapSeed)
+	return pbkdf2.Key(wrapSeed, salt, pbkdf2Iterations, derivedKeyLength, sha256.New), nil
 }
 
 // OrgEmergencyAuthInfo is the HKDF info of the organization emergency recovery

@@ -50,3 +50,16 @@ func TestHandlePing_BareDelegation(t *testing.T) {
 		t.Fatalf("chat_capabilities = %v, want %v", data.ChatCapabilities, want)
 	}
 }
+
+// The App asks for the operator block's capability by this name.
+func TestHandlePing_ReportsOperatorCapabilities(t *testing.T) {
+	deps, _, _ := newTestDeps(t)
+	data := HandlePing(deps, proto.PingRequest{}).Data.(proto.PingResponseData)
+	if want := []string{"recovery_proof_v1"}; !slices.Equal(data.OperatorCapabilities, want) {
+		t.Fatalf("operator_capabilities = %v, want %v", data.OperatorCapabilities, want)
+	}
+	data.OperatorCapabilities[0] = "changed"
+	if proto.OperatorCapabilities[0] != "recovery_proof_v1" {
+		t.Fatal("an answer shares the package's list")
+	}
+}

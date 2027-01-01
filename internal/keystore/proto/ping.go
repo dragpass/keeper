@@ -42,13 +42,21 @@ var GroupCapabilities = []string{
 	"decrypt_only_v1", // decrypt-only grant labels, handles that seal nothing, narrow_to_decrypt_only
 }
 
+// OperatorCapabilities names what this build does in operator ceremonies, a
+// compatibility signal like the lists above: the App asks for an update when
+// it is missing, and only in the block that needs it.
+var OperatorCapabilities = []string{
+	"recovery_proof_v1", // the five steps of the operator recovery proof and its command
+}
+
 type PingResponseData struct {
-	Version           string   `json:"version"`
-	Hash              string   `json:"hash"`
-	Path              string   `json:"path"`
-	ChatContract      int      `json:"chat_contract"`
-	ChatCapabilities  []string `json:"chat_capabilities"`
-	GroupCapabilities []string `json:"group_capabilities"`
+	Version              string   `json:"version"`
+	Hash                 string   `json:"hash"`
+	Path                 string   `json:"path"`
+	ChatContract         int      `json:"chat_contract"`
+	ChatCapabilities     []string `json:"chat_capabilities"`
+	GroupCapabilities    []string `json:"group_capabilities"`
+	OperatorCapabilities []string `json:"operator_capabilities"`
 	// BinaryReplaced is sent, as true, only when the file this process
 	// was started from is no longer the one at Path (lv220).
 	BinaryReplaced bool `json:"binary_replaced,omitempty"`

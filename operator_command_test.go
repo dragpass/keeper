@@ -1,0 +1,456 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/awnumar/memguard"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/localrpc"
+	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/recoverykey"
+)
+
+const (
+	commandTestKey   = "TEST-KEYT-ESTK-EYTE-STKE-Y234"
+	commandWrongKey  = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"
+	commandTestAlias = "operator-alice"
+)
+
+// commandVector is the golden request of one step.
+func commandVector(t *testing.T, step string) (request, proof, publicKey string) {
+	t.Helper()
+	raw, err := os.ReadFile("internal/keystore/testdata/operator-recovery-proof-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Derivation struct {
+			Vectors []struct {
+				PublicKeyB64 string `json:"public_key_b64"`
+			} `json:"vectors"`
+		} `json:"derivation"`
+		Requests []struct {
+			Fields   map[string]string `json:"fields"`
+			Request  string            `json:"request"`
+			ProofB64 string            `json:"proof_b64"`
+		} `json:"requests"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range v.Requests {
+		if r.Fields["step"] == step {
+			return r.Request, r.ProofB64, v.Derivation.Vectors[0].PublicKeyB64
+		}
+	}
+	t.Fatalf("no vector for %s", step)
+	return "", "", ""
+}
+
+type fakeKeeper struct {
+	data      proto.OperatorCommandReadData
+	readErr   error
+	doneErr   error
+	completed []string
+	cancelled []string
+}
+
+func (k *fakeKeeper) Read() (proto.OperatorCommandReadData, error) { return k.data, k.readErr }
+func (k *fakeKeeper) Complete(challenge, proof, public string) error {
+	k.completed = append(k.completed, challenge, proof, public)
+	return k.doneErr
+}
+func (k *fakeKeeper) Cancel(challenge string) error {
+	k.cancelled = append(k.cancelled, challenge)
+	return nil
+}
+
+// fakeTerminal answers each prompt with the next line; with none left it
+// waits for ever, like a person who does not type.
+type fakeTerminal struct {
+	lines    []string
+	prompts  []string
+	hidden   []bool
+	given    []*memguard.LockedBuffer
+	restored int
+	onPrompt func(n int)
+}
+
+func (f *fakeTerminal) ReadLine(prompt string, hidden bool) <-chan terminalLine {
+	f.prompts, f.hidden = append(f.prompts, prompt), append(f.hidden, hidden)
+	result := make(chan terminalLine, 1)
+	if f.onPrompt != nil {
+		f.onPrompt(len(f.prompts))
+	}
+	if len(f.lines) == 0 {
+		return result
+	}
+	line := f.lines[0]
+	f.lines = f.lines[1:]
+	if line == "<eof>" {
+		result <- terminalLine{err: io.EOF}
+		return result
+	}
+	buffer := memguard.NewBuffer(terminalLineMax)
+	n := copy(buffer.Bytes(), line)
+	f.given = append(f.given, buffer)
+	result <- terminalLine{buffer: buffer, length: n}
+	return result
+}
+
+func (f *fakeTerminal) Restore() { f.restored++ }
+
+type commandRun struct {
+	command  *operatorCommand
+	keeper   *fakeKeeper
+	terminal *fakeTerminal
+	out      *bytes.Buffer
+	signals  chan os.Signal
+	now      time.Time
+}
+
+func newCommandRun(t *testing.T, step string, lines ...string) *commandRun {
+	t.Helper()
+	request, _, _ := commandVector(t, step)
+	r := &commandRun{
+		keeper:   &fakeKeeper{data: proto.OperatorCommandReadData{ChallengeToken: request}},
+		terminal: &fakeTerminal{lines: lines},
+		out:      &bytes.Buffer{},
+		signals:  make(chan os.Signal, 1),
+		now:      time.Unix(1_800_000_010, 0),
+	}
+	r.command = &operatorCommand{
+		keeper: r.keeper, terminal: r.terminal, out: r.out, interrupted: r.signals, now: func() time.Time { return r.now },
+	}
+	return r
+}
+
+func (r *commandRun) checkClean(t *testing.T, err error) {
+	t.Helper()
+	text := r.out.String()
+	if err != nil {
+		text += err.Error()
+	}
+	for _, secret := range []string{commandTestKey, strings.ReplaceAll(commandTestKey, "-", ""), commandWrongKey} {
+		if strings.Contains(text, secret) {
+			t.Error("the output carries a typed key")
+		}
+	}
+	for _, buffer := range r.terminal.given {
+		if buffer.IsAlive() {
+			t.Error("a typed line was not wiped")
+		}
+	}
+	if r.terminal.restored == 0 {
+		t.Error("the terminal was not restored")
+	}
+	for i, prompt := range r.terminal.prompts {
+		if r.terminal.hidden[i] != (i > 0) {
+			t.Errorf("prompt %q: hidden = %v", prompt, r.terminal.hidden[i])
+		}
+	}
+}
+
+func TestOperatorCommandProvesTheKeyOfEachStep(t *testing.T) {
+	for _, step := range []string{"start", "complete", "generation_claim", "generation_complete"} {
+		t.Run(step, func(t *testing.T) {
+			request, proof, public := commandVector(t, step)
+			r := newCommandRun(t, step, "yes", " test keyt estk-eyte-stke-y234 ")
+			if err := r.command.run(); err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := proto.ParseOperatorRecoveryRequest(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.keeper.completed) != 3 || r.keeper.completed[0] != parsed.ChallengeID || r.keeper.completed[1] != proof || r.keeper.completed[2] != public {
+				t.Fatal("the command did not hand back the golden proof")
+			}
+			if len(r.keeper.cancelled) != 0 {
+				t.Fatal("an answered request was cancelled")
+			}
+			r.checkClean(t, nil)
+		})
+	}
+}
+
+// The whole text, per step: it is what the person decides on.
+func TestOperatorCommandShowsWhatIsProved(t *testing.T) {
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
+	for step, want := range map[string]string{
+		"record": `DragPass Keeper: confirm with your recovery key
+
+  Purpose                  Record this account's recovery key for operator ceremonies
+  Operator console         https://operator.example
+  Operator                 33333333-3333-4333-8333-333333333333
+  Account                  11111111-1111-4111-8111-111111111111
+  Expires                  08:10
+
+Type this account's current recovery key.
+
+This is not an account recovery. Your account key, devices, sign-ins and
+recovery key do not change. The recovery key is not sent to the App, the
+console or the server.
+
+If you did not start this in the operator console, press Ctrl+C.
+
+`,
+		"start": `DragPass Keeper: confirm with your recovery key
+
+  Purpose                  Replace a lost operator security key (start)
+  Operator console         https://operator.example
+  Operator                 33333333-3333-4333-8333-333333333333
+  Account                  11111111-1111-4111-8111-111111111111
+  Expires                  08:10
+
+Type the recovery key that was recorded for this operator. If a newer
+recovery key was issued and not recorded, the newer one does not work here.
+
+This is not an account recovery. Your account key, devices, sign-ins and
+recovery key do not change. The recovery key is not sent to the App, the
+console or the server.
+
+If you did not start this in the operator console, press Ctrl+C.
+
+`,
+		"generation_claim": `DragPass Keeper: confirm with your recovery key
+
+  Purpose                  Replace an operator in a recovery generation (claim)
+  Generation               1
+  Operator console         https://operator.example
+  Deployment               55555555-5555-4555-8555-555555555555
+  New operator             33333333-3333-4333-8333-333333333333
+  Signed-in account        22222222-2222-4222-8222-222222222222
+  Replaced operator        44444444-4444-4444-8444-444444444444
+  Recovery key of account  11111111-1111-4111-8111-111111111111
+  Expires                  08:10
+
+Type the recovery key that was recorded for the replaced operator, not one
+that was issued later and not the one of the signed-in account.
+
+This is not an account recovery. Your account key, devices, sign-ins and
+recovery key do not change. The recovery key is not sent to the App, the
+console or the server.
+
+If you did not start this in the operator console, press Ctrl+C.
+
+`,
+	} {
+		r := newCommandRun(t, step, "no")
+		if step == "record" {
+			// wrapped_keeper_b64 of the vector file: the one the request names.
+			r.keeper.data.WrappedKeeperB64 = base64.StdEncoding.EncodeToString([]byte("example recovery_wrapped_keeper, not a real ciphertext"))
+		}
+		_ = r.command.run()
+		if got := r.out.String(); !strings.HasPrefix(got, want) {
+			t.Errorf("%s text:\n%s", step, got)
+		}
+	}
+	for step, purpose := range map[string]string{
+		"complete":            "  Purpose                  Replace a lost operator security key (completion)\n",
+		"generation_complete": "  Purpose                  Replace an operator in a recovery generation (completion)\n",
+	} {
+		r := newCommandRun(t, step, "no")
+		_ = r.command.run()
+		if !strings.Contains(r.out.String(), purpose) {
+			t.Errorf("%s text:\n%s", step, r.out.String())
+		}
+	}
+}
+
+func TestOperatorCommandReadsNoKeyBeforeTheConfirmation(t *testing.T) {
+	for _, answer := range []string{"", "no", "y", "yes please", "<eof>", commandTestKey} {
+		r := newCommandRun(t, "start", answer, commandTestKey)
+		err := r.command.run()
+		if !errors.Is(err, errOperatorCancelled) || len(r.terminal.prompts) != 1 || len(r.keeper.completed) != 0 || len(r.keeper.cancelled) != 1 {
+			t.Errorf("answer %d characters: err=%v prompts=%d cancelled=%d", len(answer), err, len(r.terminal.prompts), len(r.keeper.cancelled))
+		}
+		r.checkClean(t, err)
+	}
+	r := newCommandRun(t, "start", " YES ", commandTestKey)
+	if err := r.command.run(); err != nil {
+		t.Errorf("YES: %v", err)
+	}
+}
+
+func TestOperatorCommandKeepsAWrongKeyLocalAndEndsAfterFive(t *testing.T) {
+	wrong := []string{commandWrongKey, "", "TEST-KEYT", strings.Repeat("A", terminalLineMax), "TEST-KEYT-ESTK-EYTE-STKE-Y235", commandTestKey}
+	r := newCommandRun(t, "start", append([]string{"yes"}, wrong...)...)
+	err := r.command.run()
+	if !errors.Is(err, errOperatorTooManyTries) || len(r.terminal.prompts) != 6 {
+		t.Fatalf("err = %v after %d prompts", err, len(r.terminal.prompts))
+	}
+	if len(r.keeper.completed) != 0 || len(r.keeper.cancelled) != 1 {
+		t.Fatal("a wrong key left the command, or the request stayed open")
+	}
+	r.checkClean(t, err)
+	if got := strings.Count(r.out.String(), "That does not match the recovery key recorded for this operator."); got != 5 {
+		t.Fatalf("%d refusals in:\n%s", got, r.out.String())
+	}
+
+	r = newCommandRun(t, "start", "yes", commandWrongKey, commandWrongKey, commandWrongKey, commandWrongKey, commandTestKey)
+	if err := r.command.run(); err != nil || len(r.keeper.completed) != 3 {
+		t.Fatalf("the right key at the fifth try: %v", err)
+	}
+	r.checkClean(t, nil)
+}
+
+func recordRun(t *testing.T, wrappedWith, alias string, lines ...string) *commandRun {
+	t.Helper()
+	pair, err := crypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, wrapKey, err := recoverykey.Derive([]byte(wrappedWith), commandTestAlias, recoverykey.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped, err := crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, []byte(pair.PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newCommandRun(t, "record", lines...)
+	fields := strings.Split(r.keeper.data.ChallengeToken, "|")
+	fields[12] = crypto.AccountKeyFingerprint([]byte(pair.PublicKey))
+	fields[14] = proto.OperatorRecoveryWrappedKeyHash(wrapped)
+	r.keeper.data = proto.OperatorCommandReadData{ChallengeToken: strings.Join(fields, "|"), Alias: alias, WrappedKeeperB64: wrapped}
+	return r
+}
+
+func TestOperatorCommandRecordsOnlyTheAccountsOwnRecoveryKey(t *testing.T) {
+	r := recordRun(t, commandTestKey, commandTestAlias, "yes", commandWrongKey, commandTestKey)
+	if err := r.command.run(); err != nil {
+		t.Fatal(err)
+	}
+	public, err := proto.DecodeOperatorRecoveryPublicKey(r.keeper.completed[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, _ := base64.StdEncoding.DecodeString(r.keeper.completed[1])
+	if !ed25519.Verify(public, []byte(r.keeper.data.ChallengeToken), proof) {
+		t.Fatal("the proof is not over the request")
+	}
+	if strings.Count(r.out.String(), "That does not match this account's recovery key.") != 1 {
+		t.Fatalf("output:\n%s", r.out.String())
+	}
+	r.checkClean(t, nil)
+
+	// The typed key opens the wrapped key, but another account key is inside.
+	r = recordRun(t, commandTestKey, commandTestAlias, "yes", commandTestKey, "<eof>")
+	fields := strings.Split(r.keeper.data.ChallengeToken, "|")
+	fields[12] = strings.Repeat("ab", 32)
+	r.keeper.data.ChallengeToken = strings.Join(fields, "|")
+	err = r.command.run()
+	if !errors.Is(err, errOperatorCancelled) || len(r.keeper.completed) != 0 || !strings.Contains(r.out.String(), "That does not match this account's recovery key.") {
+		t.Fatalf("another account key: %v\n%s", err, r.out.String())
+	}
+
+	// A wrapped key that is not the one the request names is not tried at all.
+	r = recordRun(t, commandTestKey, commandTestAlias, "yes", commandTestKey)
+	r.keeper.data.WrappedKeeperB64 = "AAAA" + r.keeper.data.WrappedKeeperB64
+	if err := r.command.run(); err == nil || len(r.terminal.prompts) != 0 {
+		t.Fatalf("another wrapped key: %v", err)
+	}
+}
+
+func TestOperatorCommandInterruptedAtEveryPoint(t *testing.T) {
+	for name, at := range map[string]int{"at the confirmation": 1, "at the key": 2} {
+		r := newCommandRun(t, "start", "yes")
+		r.terminal.lines = r.terminal.lines[:at-1]
+		r.terminal.onPrompt = func(n int) {
+			if n == at {
+				r.signals <- os.Interrupt
+			}
+		}
+		err := r.command.run()
+		if !errors.Is(err, errOperatorCancelled) || len(r.keeper.cancelled) != 1 || len(r.keeper.completed) != 0 {
+			t.Errorf("%s: %v, cancelled %d", name, err, len(r.keeper.cancelled))
+		}
+		r.checkClean(t, err)
+	}
+	// Ctrl+C pressed while the typed key is being checked still means no.
+	r := newCommandRun(t, "start", "yes", commandTestKey)
+	r.terminal.onPrompt = func(n int) {
+		if n == 2 {
+			r.command.now = func() time.Time {
+				r.signals <- os.Interrupt
+				r.command.now = func() time.Time { return r.now }
+				return r.now
+			}
+		}
+	}
+	if err := r.command.run(); !errors.Is(err, errOperatorCancelled) || len(r.keeper.completed) != 0 {
+		t.Errorf("during the check: %v", err)
+	}
+}
+
+func TestOperatorCommandExpiresWhileTyping(t *testing.T) {
+	r := newCommandRun(t, "start", "yes")
+	r.now = time.Unix(1_800_000_599, 900_000_000)
+	err := r.command.run()
+	if !errors.Is(err, errOperatorExpired) || len(r.keeper.completed) != 0 {
+		t.Fatalf("expired at the key prompt: %v", err)
+	}
+	r.checkClean(t, err)
+
+	// The key arrives, but the time has passed by then.
+	r = newCommandRun(t, "start", "yes", commandTestKey)
+	r.terminal.onPrompt = func(n int) {
+		if n == 2 {
+			r.now = time.Unix(1_800_000_600, 0)
+		}
+	}
+	if err := r.command.run(); !errors.Is(err, errOperatorExpired) || len(r.keeper.completed) != 0 {
+		t.Fatalf("expired before the signature: %v", err)
+	}
+
+	r = newCommandRun(t, "start", "yes", commandTestKey)
+	r.now = time.Unix(1_800_000_600, 0)
+	if err := r.command.run(); !errors.Is(err, errOperatorExpired) || len(r.terminal.prompts) != 0 {
+		t.Fatalf("already expired: %v", err)
+	}
+}
+
+func TestOperatorCommandWithoutAValidRequestAsksNothing(t *testing.T) {
+	r := newCommandRun(t, "start", "yes", commandTestKey)
+	r.keeper.readErr = &localrpc.OperatorCommandError{Code: "not_found", Message: "x"}
+	if err := r.command.run(); !errors.Is(err, errOperatorNothingOpen) || len(r.terminal.prompts) != 0 {
+		t.Fatalf("nothing open: %v", err)
+	}
+	r = newCommandRun(t, "start", "yes", commandTestKey)
+	r.keeper.data.ChallengeToken = strings.Replace(r.keeper.data.ChallengeToken, "|start|", "|other|", 1)
+	if err := r.command.run(); err == nil || len(r.terminal.prompts) != 0 || r.out.Len() != 0 {
+		t.Fatalf("an unknown step: %v\n%s", err, r.out.String())
+	}
+	r = newCommandRun(t, "start", "yes", commandTestKey)
+	r.keeper.doneErr = &localrpc.OperatorCommandError{Code: "not_found", Message: "x"}
+	if err := r.command.run(); err == nil || strings.Contains(r.out.String(), "Confirmed") {
+		t.Fatalf("a refused completion: %v", err)
+	}
+}
+
+// A key given as an argument is refused and not repeated.
+func TestOperatorCommandTakesNoArguments(t *testing.T) {
+	for _, args := range [][]string{nil, {"other"}, {"recovery-key", commandTestKey}, {"recovery-key", "--key=" + commandTestKey}} {
+		var out bytes.Buffer
+		err := runOperatorCommand(args, &out)
+		if err == nil || !strings.Contains(err.Error(), "usage: dragpass-keeper operator recovery-key") {
+			t.Fatalf("%d arguments: %v", len(args), err)
+		}
+		if strings.Contains(err.Error()+out.String(), commandTestKey) {
+			t.Fatal("the refusal repeats the argument")
+		}
+	}
+}
