@@ -336,14 +336,16 @@ func operatorRequestText(r proto.OperatorRecoveryRequest) string {
 	row("Purpose", operatorPurposes[r.Step])
 	if r.IsGeneration() {
 		row("Generation", r.Generation)
-		row("Operator console", r.ConsoleOrigin)
-		row("Deployment", r.DeploymentID)
+	}
+	row("Operator console", r.ConsoleOrigin)
+	row("Deployment", r.DeploymentID)
+	row("Ceremony", r.CeremonyID)
+	if r.IsGeneration() {
 		row("New operator", r.OperatorID)
 		row("Signed-in account", r.AccountID)
 		row("Replaced operator", r.ReplacedOperatorID)
 		row("Recovery key of account", r.DerivationAccountID)
 	} else {
-		row("Operator console", r.ConsoleOrigin)
 		row("Operator", r.OperatorID)
 		row("Account", r.AccountID)
 	}

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -176,5 +177,22 @@ func TestOperatorProofSeedIsWipedOnceTheKeyIsMade(t *testing.T) {
 	}
 	if !bytes.Equal(key.Seed(), bytes.Repeat([]byte{7}, ed25519.SeedSize)) {
 		t.Fatal("the key is not the seed's")
+	}
+}
+
+// A 25th character must not make Normalize move the first 24 to a larger
+// array and leave them in the old one: both lengths allocate the same.
+func TestNormalizeKeepsOneCopyOfAnOverlongKey(t *testing.T) {
+	allocations := func(input string) float64 {
+		typed := []byte(input)
+		return testing.AllocsPerRun(100, func() {
+			if _, err := Normalize(typed); err == nil {
+				t.Fatal("a key of another length was accepted")
+			}
+		})
+	}
+	short, long := allocations(strings.Repeat("A", Length-1)), allocations(strings.Repeat("A", 3*Length))
+	if long != short {
+		t.Fatalf("%v allocations for an overlong key, %v for a short one", long, short)
 	}
 }

@@ -199,6 +199,8 @@ func TestOperatorCommandShowsWhatIsProved(t *testing.T) {
 
   Purpose                  Record this account's recovery key for operator ceremonies
   Operator console         https://operator.example
+  Deployment               55555555-5555-4555-8555-555555555555
+  Ceremony                 66666666-6666-4666-8666-666666666666
   Operator                 33333333-3333-4333-8333-333333333333
   Account                  11111111-1111-4111-8111-111111111111
   Expires                  08:10
@@ -216,6 +218,8 @@ If you did not start this in the operator console, press Ctrl+C.
 
   Purpose                  Replace a lost operator security key (start)
   Operator console         https://operator.example
+  Deployment               55555555-5555-4555-8555-555555555555
+  Ceremony                 66666666-6666-4666-8666-666666666666
   Operator                 33333333-3333-4333-8333-333333333333
   Account                  11111111-1111-4111-8111-111111111111
   Expires                  08:10
@@ -236,6 +240,7 @@ If you did not start this in the operator console, press Ctrl+C.
   Generation               1
   Operator console         https://operator.example
   Deployment               55555555-5555-4555-8555-555555555555
+  Ceremony                 66666666-6666-4666-8666-666666666666
   New operator             33333333-3333-4333-8333-333333333333
   Signed-in account        22222222-2222-4222-8222-222222222222
   Replaced operator        44444444-4444-4444-8444-444444444444
@@ -269,7 +274,8 @@ If you did not start this in the operator console, press Ctrl+C.
 	} {
 		r := newCommandRun(t, step, "no", "<eof>")
 		_ = r.command.run()
-		if !strings.Contains(r.out.String(), purpose) {
+		if !strings.Contains(r.out.String(), purpose) ||
+			!strings.Contains(r.out.String(), "  Deployment               55555555-5555-4555-8555-555555555555\n  Ceremony                 66666666-6666-4666-8666-666666666666\n") {
 			t.Errorf("%s text:\n%s", step, r.out.String())
 		}
 	}

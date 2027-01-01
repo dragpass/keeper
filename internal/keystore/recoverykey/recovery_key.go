@@ -24,6 +24,7 @@ const (
 
 func Normalize(input []byte) ([]byte, error) {
 	normalized := make([]byte, 0, Length)
+	count := 0
 	for _, value := range input {
 		switch value {
 		case '-', ' ', '\t', '\n', '\r':
@@ -34,9 +35,13 @@ func Normalize(input []byte) ([]byte, error) {
 			zeroize(normalized)
 			return nil, fmt.Errorf("recovery key contains invalid character")
 		}
-		normalized = append(normalized, upper)
+		// Only counted past the end: growing would leave a copy behind that
+		// nobody wipes.
+		if count++; count <= Length {
+			normalized = append(normalized, upper)
+		}
 	}
-	if len(normalized) != Length {
+	if count != Length {
 		zeroize(normalized)
 		return nil, fmt.Errorf("recovery key must be %d characters", Length)
 	}
