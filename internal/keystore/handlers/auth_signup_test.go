@@ -15,6 +15,7 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/recoverykey"
 	"github.com/dragpass/keeper/internal/keystore/secure"
 	"github.com/dragpass/keeper/internal/keystore/sessions"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 func TestHandleAuthSignupPrepareDoesNotReturnSecrets(t *testing.T) {
@@ -50,6 +51,10 @@ func TestHandleAuthSignupPrepareDoesNotReturnSecrets(t *testing.T) {
 	}
 	if data.PublicKey == "" || data.Signature == "" || data.RecoveryWrappedKeeper == "" {
 		t.Fatalf("identity material missing: %+v", data)
+	}
+	if _, err := proto.VerifyAccountEncryptionKey(data.AccountID, data.PublicKey,
+		data.EncryptionPublicKey, data.EncryptionKeyAlg, data.EncryptionKeySignature); err != nil {
+		t.Fatalf("the signing key does not vouch for the returned encryption key: %v", err)
 	}
 	encoded, err := json.Marshal(response)
 	if err != nil {
@@ -127,8 +132,8 @@ func TestHandleAuthRecoveryReissuePrepareKeepsRKOutOfResponse(t *testing.T) {
 		t.Fatalf("GenerateRSAKeyPair: %v", err)
 	}
 	activePEM := active.PrivateKey
-	if err := keychain.SavePrivateKey(store, activePEM); err != nil {
-		t.Fatalf("SavePrivateKey: %v", err)
+	if err := testdouble.SaveActiveAccountKeys(store, active, testdouble.AccountID); err != nil {
+		t.Fatal(err)
 	}
 	deps.Rand = bytes.NewReader(bytes.Repeat([]byte{0x05}, 128))
 
@@ -152,10 +157,12 @@ func TestHandleAuthRecoveryReissuePrepareKeepsRKOutOfResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decrypt wrapped keeper: %v", err)
 	}
-	if string(decrypted) != activePEM {
-		t.Fatal("wrapped keeper does not contain the active private key")
-	}
+	signingKey, encryptionKey, err := recoverykey.ParseBundle(decrypted)
 	secure.Zeroize(decrypted)
+	if err != nil || string(signingKey) != activePEM ||
+		string(encryptionKey) != testdouble.EncryptionPairOf(active.PublicKey).PrivateKey {
+		t.Fatalf("the recovery bundle does not hold the active private keys (%v)", err)
+	}
 	canonical := proto.RecoveryKeyReissueCanonical(data.RecoveryKeyVersion, data.RecoveryAuthSeed, data.RecoveryWrappedKeeper)
 	if err := verifyStatementSignature([]byte(active.PublicKey), data.KeyProofSignature, canonical); err != nil {
 		t.Fatalf("key proof does not verify against the wrapped key's public key: %v", err)
@@ -185,14 +192,11 @@ func TestHandleAuthRecoveryReissuePrepareRefusesWhileRotationPending(t *testing.
 	if err != nil {
 		t.Fatalf("GenerateRSAKeyPair: %v", err)
 	}
-	if err := keychain.SavePrivateKey(store, active.PrivateKey); err != nil {
-		t.Fatalf("SavePrivateKey: %v", err)
+	if err := testdouble.SaveActiveAccountKeys(store, active, testdouble.AccountID); err != nil {
+		t.Fatal(err)
 	}
-	if err := keychain.SavePendingPrivateKey(store, pending.PrivateKey); err != nil {
-		t.Fatalf("SavePendingPrivateKey: %v", err)
-	}
-	if err := keychain.SavePendingPublicKey(store, pending.PublicKey); err != nil {
-		t.Fatalf("SavePendingPublicKey: %v", err)
+	if err := keychain.StagePendingAccountKeys(store, testdouble.AccountKeysOf(pending, testdouble.AccountID)); err != nil {
+		t.Fatal(err)
 	}
 
 	response := HandleAuthRecoveryReissuePrepare(deps, proto.AuthRecoveryReissuePrepareRequest{
@@ -225,7 +229,7 @@ func TestHandleAuthRecoveryBeginAndPrepareKeepRKOutOfResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
-	wrappedOldKey, err := keepercrypto.AESGCMEncryptBase64(rand.Reader, oldWrapKey, []byte(oldKeypair.PrivateKey))
+	wrappedOldKey, err := keepercrypto.AESGCMEncryptBase64(rand.Reader, oldWrapKey, []byte(recoveryBundleOf(t, oldKeypair)))
 	secure.Zeroize(oldWrapKey)
 	if err != nil {
 		t.Fatalf("AESGCMEncryptBase64: %v", err)
@@ -259,6 +263,10 @@ func TestHandleAuthRecoveryBeginAndPrepareKeepRKOutOfResponse(t *testing.T) {
 	t.Cleanup(func() {
 		deps.RecoverySessions.Close(data.RecoveryHandle)
 	})
+	if _, err := proto.VerifyAccountEncryptionKey("11111111-1111-4111-8111-111111111111", data.NewPublicKey,
+		data.NewEncryptionPublicKey, data.NewEncryptionKeyAlg, data.NewEncryptionKeySignature); err != nil {
+		t.Fatalf("the new signing key does not vouch for the new encryption key: %v", err)
+	}
 	if data.OldChallengeSignature == "" || data.NewPublicKey == "" || data.NewWrappedKeeper == "" {
 		t.Fatalf("recovery output missing: %+v", data)
 	}

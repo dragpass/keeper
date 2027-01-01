@@ -33,10 +33,10 @@ func newArchiveSelfFixture(t *testing.T) archiveSelfFixture {
 	own, _ := crypto.GenerateRSAKeyPair()
 	staged, _ := crypto.GenerateRSAKeyPair()
 	foreign, _ := crypto.GenerateRSAKeyPair()
-	if err := keychain.SavePublicKey(store, own.PublicKey); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(store, own, archivePinOwner); err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePendingPublicKey(store, staged.PublicKey); err != nil {
+	if err := keychain.StagePendingAccountKeys(store, testdouble.AccountKeysOf(staged, archivePinOwner)); err != nil {
 		t.Fatal(err)
 	}
 	archiveKP, _ := crypto.GenerateRSAKeyPair()

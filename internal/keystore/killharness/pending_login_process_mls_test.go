@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"golang.org/x/crypto/pbkdf2"
@@ -29,6 +30,7 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/handlers"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 const pendingPassword = "correct horse battery staple"
@@ -53,13 +55,18 @@ func (d *device) keyringEntries() map[string]string {
 	return entries
 }
 
-// stage adds a staged recovery keypair to the keyring file, as a prepare the
-// server then accepted would have left it.
+// stage adds the staged account keys of a recovery to the keyring file, as a
+// prepare the server then accepted would have left them.
 func (d *device) stage(pair *crypto.KeyPair) {
 	d.t.Helper()
 	entries := d.keyringEntries()
-	entries[config.Service+"|"+config.PendingRecoveryKeeperPrivateKey] = pair.PrivateKey
-	entries[config.Service+"|"+config.PendingRecoveryKeeperPublicKey] = pair.PublicKey
+	slot := testdouble.NewMemorySecretStore()
+	if err := keychain.StagePendingRecoveryKeypair(slot, testdouble.AccountKeysOf(pair, d.account)); err != nil {
+		d.t.Fatal(err)
+	}
+	for item, value := range slot.Snapshot() {
+		entries[item] = value
+	}
 	entries[config.Service+"|"+config.SessionCode] = "session-code-of-the-old-key"
 	raw, err := json.Marshal(entries)
 	if err != nil {
@@ -119,8 +126,10 @@ func pendingChallenge(t *testing.T, fingerprint, password, encryptedDEK string) 
 	}
 }
 
+// saveRequest is the server's session code for the account whose signing
+// public key is given, encrypted to that account's encryption key.
 func saveRequest(t *testing.T, publicKeyPEM, code string) proto.SaveSessionCodeRequest {
-	encrypted := encryptTo(t, publicKeyPEM, code)
+	encrypted := encryptTo(t, testdouble.EncryptionPairOf(publicKeyPEM).PublicKey, code)
 	return proto.SaveSessionCodeRequest{EncryptedSessionCode: encrypted, Signature: sign(t, encrypted), ServerKeyVersion: 1}
 }
 
@@ -135,7 +144,6 @@ func TestKeeperKilledDuringAPendingSignInNeverPromotesAKeyTheServerDidNotAccept(
 		t.Fatal(err)
 	}
 	d.stage(staged)
-	oldPublic := d.keyringEntries()[config.Service+"|"+config.DragPassKeeperPublicKey]
 	stagedFP := crypto.AccountKeyFingerprint([]byte(staged.PublicKey))
 	encryptedDEK := passwordWrappedDEK(t, pendingPassword)
 	lost := d.keyringBytes()
@@ -170,27 +178,14 @@ func TestKeeperKilledDuringAPendingSignInNeverPromotesAKeyTheServerDidNotAccept(
 	}
 	p.kill()
 
-	// Killed in the middle of the promotion of the key the server accepted:
-	// the staged slots are still there, and the retry finishes it.
-	p = d.start(keychain.CrashSessionCodeAfterPrivateKey, 0)
 	accepted := saveRequest(t, staged.PublicKey, "reissued-session-code")
-	p.parkAt(proto.ActionSaveSessionCode, accepted)
-	p.killAndAssertKilled()
-	mid := d.keyringEntries()
-	if mid[config.Service+"|"+config.PendingRecoveryKeeperPublicKey] != staged.PublicKey {
-		t.Fatal("the staged key was dropped before its promotion finished")
-	}
-	if mid[config.Service+"|"+config.DragPassKeeperPublicKey] != oldPublic {
-		t.Fatal("the crash point is not where the promotion is half done")
-	}
-
 	p = d.start("", 0)
 	p.must(proto.ActionSaveSessionCode, accepted, nil)
 	done := d.keyringEntries()
 	if done[config.Service+"|"+config.DragPassKeeperPrivateKey] != staged.PrivateKey ||
 		done[config.Service+"|"+config.DragPassKeeperPublicKey] != staged.PublicKey ||
 		done[config.Service+"|"+config.SessionCode] != "reissued-session-code" {
-		t.Fatal("the retried save did not finish the promotion")
+		t.Fatal("the save did not promote the staged keys")
 	}
 	if _, left := done[config.Service+"|"+config.PendingRecoveryKeeperPublicKey]; left {
 		t.Fatal("the staged slots outlived the promotion")
@@ -201,4 +196,108 @@ func TestKeeperKilledDuringAPendingSignInNeverPromotesAKeyTheServerDidNotAccept(
 		t.Fatal("a repeated save changed the keyring")
 	}
 	p.refused(proto.ActionAuthLoginPendingSignAlias, proto.AuthLoginPendingSignAliasRequest{Alias: "alice"}, "not_found")
+}
+
+// Killed after each of the four writes of a promotion: the staged slot is
+// still complete, no use of the active keys mixes the two generations, and
+// the sign-in the client is sent to works and its save finishes it.
+func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
+	item := func(name string) string { return config.Service + "|" + name }
+	for written := 1; written <= keychain.AccountKeyPromotionWrites; written++ {
+		t.Run(strconv.Itoa(written), func(t *testing.T) {
+			d := newDevice(t, hAlice)
+			staged, err := crypto.GenerateRSAKeyPair()
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.stage(staged)
+			before := d.keyringEntries()
+			oldPublic := before[item(config.DragPassKeeperPublicKey)]
+			accepted := saveRequest(t, staged.PublicKey, "reissued-session-code")
+
+			p := d.start(keychain.CrashAccountKeyPromotionAfter(written), 0)
+			p.parkAt(proto.ActionSaveSessionCode, accepted)
+			p.killAndAssertKilled()
+			mid := d.keyringEntries()
+			changed := 0
+			for _, name := range []string{
+				config.DragPassKeeperEncryptionPrivateKey, config.DragPassKeeperEncryptionPublicKey,
+				config.DragPassKeeperPublicKey, config.DragPassKeeperPrivateKey,
+			} {
+				if mid[item(name)] != before[item(name)] {
+					changed++
+				}
+			}
+			if changed != written {
+				t.Fatalf("%d active items were written at the crash point, want %d", changed, written)
+			}
+			for _, name := range []string{
+				config.PendingRecoveryKeeperPrivateKey, config.PendingRecoveryKeeperPublicKey,
+				config.PendingRecoveryKeeperEncryptionPrivateKey, config.PendingRecoveryKeeperEncryptionPublicKey,
+			} {
+				if mid[item(name)] == "" || mid[item(name)] != before[item(name)] {
+					t.Fatalf("%s was dropped before the promotion finished", name)
+				}
+			}
+
+			p = d.start("", 0)
+			signs := ""
+			if p.call(proto.ActionSignAliasWithTimestamp, proto.SignAliasWithTimestampRequest{Alias: "alice"}).Success {
+				signs = mid[item(config.DragPassKeeperPrivateKey)]
+			}
+			opens := ""
+			for public, private := range map[string]string{
+				oldPublic:        before[item(config.DragPassKeeperPrivateKey)],
+				staged.PublicKey: staged.PrivateKey,
+			} {
+				grant := encryptTo(t, testdouble.EncryptionPairOf(public).PublicKey, string(bytes.Repeat([]byte{7}, 32)))
+				if p.call(proto.ActionGroupSessionOpen, proto.GroupSessionOpenRequest{EncryptedGroupDEK: grant}).Success {
+					if opens != "" {
+						t.Fatal("grants to both generations open")
+					}
+					opens = private
+				}
+			}
+			if signs != "" && opens != "" && signs != opens {
+				t.Fatal("one generation's key signs while another generation's key opens grants")
+			}
+			if written == keychain.AccountKeyPromotionWrites && (signs != staged.PrivateKey || opens != staged.PrivateKey) {
+				t.Fatal("a promotion with all four items written is not usable")
+			}
+
+			// The sign-in that gets the session code: with the staged keys
+			// until the last write, then the normal one again.
+			challenge := pendingChallenge(t, crypto.AccountKeyFingerprint([]byte(staged.PublicKey)),
+				pendingPassword, passwordWrappedDEK(t, pendingPassword))
+			if written == keychain.AccountKeyPromotionWrites {
+				p.refused(proto.ActionAuthLoginPendingSignChallenge, challenge, "validation_error")
+				p.must(proto.ActionSignChallengeToken, proto.SignChallengeTokenRequest{
+					ChallengeToken: challenge.ChallengeToken, Signature: challenge.Signature, ServerKeyVersion: 1,
+				}, nil)
+			} else {
+				if signs != "" {
+					t.Fatal("the login alias was signed during a stopped promotion")
+				}
+				var aliasData proto.AuthLoginPendingSignAliasResponseData
+				p.must(proto.ActionAuthLoginPendingSignAlias, proto.AuthLoginPendingSignAliasRequest{Alias: "alice"}, &aliasData)
+				if len(aliasData.Candidates) != 1 || aliasData.Candidates[0].PublicKeyFingerprint != challenge.AccountKeyFingerprint {
+					t.Fatalf("candidates = %+v", aliasData.Candidates)
+				}
+				p.must(proto.ActionAuthLoginPendingSignChallenge, challenge, nil)
+			}
+
+			p.must(proto.ActionSaveSessionCode, accepted, nil)
+			done := d.keyringEntries()
+			if done[item(config.DragPassKeeperPrivateKey)] != staged.PrivateKey ||
+				done[item(config.DragPassKeeperPublicKey)] != staged.PublicKey ||
+				done[item(config.DragPassKeeperEncryptionPrivateKey)] != testdouble.EncryptionPairOf(staged.PublicKey).PrivateKey ||
+				done[item(config.DragPassKeeperEncryptionPublicKey)] != before[item(config.PendingRecoveryKeeperEncryptionPublicKey)] ||
+				done[item(config.SessionCode)] != "reissued-session-code" {
+				t.Fatal("the repeated save did not finish the promotion")
+			}
+			if _, left := done[item(config.PendingRecoveryKeeperPrivateKey)]; left {
+				t.Fatal("the staged slot outlived the promotion")
+			}
+		})
+	}
 }

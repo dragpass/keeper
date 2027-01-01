@@ -28,10 +28,12 @@ func TestFirstPeerPinRequiresItsEnrollmentProofWhenTransparencyIsConfigured(t *t
 	fixture := newWrapFixture(t)
 	fixture.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
 	request := proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  accountID,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, accountID),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              accountID,
 	}
 	if refused := HandleDEKRewrapForMember(fixture.deps, request); refused.Success || refused.ErrorCode != "key_transparency_unverified" {
 		t.Fatalf("first observation without proof = %+v, want key_transparency_unverified", refused)
@@ -136,7 +138,7 @@ func mustSignEnrollment(t *testing.T, peer trustKey, accountID string) []byte {
 }
 
 func TestVerifyRotationTransparencyRequiresMatchingProof(t *testing.T) {
-	statement := signedRotationStatement(t)
+	statement, _ := signedRotationStatement(t)
 	canonical, err := keytransparency.EncodeAccountKeyRotationStatement(statement)
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +190,8 @@ func TestVerifyMLSLeafTransparencyRequiresExactStatementProof(t *testing.T) {
 	}
 }
 
-func signedRotationStatement(t *testing.T) proto.KeyRotationStatement {
+// signedRotationStatement also returns the pair it rotates to.
+func signedRotationStatement(t *testing.T) (proto.KeyRotationStatement, *keepercrypto.KeyPair) {
 	t.Helper()
 	oldPair, err := keepercrypto.GenerateRSAKeyPair()
 	if err != nil {
@@ -225,5 +228,5 @@ func signedRotationStatement(t *testing.T) proto.KeyRotationStatement {
 	}
 	statement.OldSignature = base64.StdEncoding.EncodeToString(oldSignature)
 	statement.NewSignature = base64.StdEncoding.EncodeToString(newSignature)
-	return statement
+	return statement, newPair
 }

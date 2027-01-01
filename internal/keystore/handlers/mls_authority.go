@@ -125,9 +125,9 @@ func HandleMLSRejoinRequestSign(d Deps, payload json.RawMessage) proto.BaseRespo
 		SignatureKeyFingerprint: fingerprint,
 		RequestedAt:             d.Now().Unix(),
 	}
-	accountPriv, err := getPrivateKeySecure(d.Store)
+	accountPriv, err := getSigningPrivateKeySecure(d.Store)
 	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeNotFound, "account keypair not found (signup required first)")
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeNotFound, "account keypair not found (signup required first)"))
 	}
 	defer accountPriv.Destroy()
 	if statement.Signature, err = signDataSecure(accountPriv, proto.MLSRejoinStatementCanonical(statement)); err != nil {

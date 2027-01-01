@@ -16,6 +16,5 @@ type (
 	GetPublicKeyResponseData            = proto.GetPublicKeyResponseData
 	GetServerPublicKeyResponseData      = proto.GetServerPublicKeyResponseData
 	GroupDEKGenerateAndOpenResponseData = proto.GroupDEKGenerateAndOpenResponseData
-	SignAliasResponseData               = proto.SignAliasResponseData
 	SignAliasWithTimestampResponseData  = proto.SignAliasWithTimestampResponseData
 )

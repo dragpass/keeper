@@ -4,14 +4,15 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"reflect"
+	"testing"
+
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
-	"reflect"
-	"testing"
 )
 
 func handoffRecipient(t *testing.T, req proto.ArchiveUnwrapAndRewrapRequest, id string) proto.ArchiveUnwrapAndRewrapRequest {
@@ -100,7 +101,7 @@ func TestArchiveHandoffPreparedSignedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	privBuf, err := GetPrivateKeySecure(f.store)
+	privBuf, err := GetSigningPrivateKeySecure(f.store)
 	if err != nil {
 		t.Fatal(err)
 	}

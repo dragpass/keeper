@@ -14,7 +14,17 @@ import (
 
 var errInvalidBatchRewrap = errors.New("invalid batch rewrap commitment")
 
-func batchRewrapCommitments(req proto.DEKUnwrapAndRewrapForManyRequest) (groupRewrapContext, string, []proto.RewrapRecipientCommitment, error) {
+// accountCommitmentFingerprint is the fingerprint a rewrap decision commits to
+// for an account recipient: of the encryption key the wrap goes to.
+func accountCommitmentFingerprint(d Deps, ownerAccountID string, named namedRecipient) (string, error) {
+	recipient, err := resolveAccountRecipient(d, ownerAccountID, named)
+	if err != nil {
+		return "", err
+	}
+	return recipient.commitmentFingerprint()
+}
+
+func batchRewrapCommitments(d Deps, req proto.DEKUnwrapAndRewrapForManyRequest) (groupRewrapContext, string, []proto.RewrapRecipientCommitment, error) {
 	if req.Validate() != nil || req.GrantContext == nil || req.OwnerAccountID == "" {
 		return groupRewrapContext{}, "", nil, errInvalidBatchRewrap
 	}
@@ -24,15 +34,20 @@ func batchRewrapCommitments(req proto.DEKUnwrapAndRewrapForManyRequest) (groupRe
 	}
 	recipients := make([]proto.RewrapRecipientCommitment, 0, len(req.Recipients))
 	for _, recipient := range req.Recipients {
-		fingerprint, err := crypto.RewrapKeyFingerprint(recipient.PublicKey)
-		if err != nil {
-			return groupRewrapContext{}, "", nil, errInvalidBatchRewrap
-		}
 		kind := "self"
+		var fingerprint string
 		if recipient.OrgArchive {
 			kind = "archive"
-		} else if recipient.AccountID != "" {
-			kind = "account"
+			if fingerprint, err = crypto.RewrapKeyFingerprint(recipient.PublicKey); err != nil {
+				return groupRewrapContext{}, "", nil, errInvalidBatchRewrap
+			}
+		} else {
+			if recipient.AccountID != "" {
+				kind = "account"
+			}
+			if fingerprint, err = accountCommitmentFingerprint(d, req.OwnerAccountID, listedRecipient(recipient)); err != nil {
+				return groupRewrapContext{}, "", nil, err
+			}
 		}
 		recipients = append(recipients, proto.RewrapRecipientCommitment{
 			Kind: kind, AccountID: recipient.AccountID, KeyFingerprint: fingerprint,
@@ -94,9 +109,9 @@ func HandleAuthorizedDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequ
 		return deny()
 	}
 	sourceDigest := sha256.Sum256(source)
-	fingerprint, err := crypto.RewrapKeyFingerprint(req.OtherPublicKey)
+	fingerprint, err := accountCommitmentFingerprint(d, req.OwnerAccountID, memberRecipient(req))
 	if err != nil {
-		return deny()
+		return commitmentFailure(d, err, deny())
 	}
 	recipients, err := proto.RewrapRecipientsDigest([]proto.RewrapRecipientCommitment{{
 		Kind: "account", AccountID: req.OtherAccountID, KeyFingerprint: fingerprint,
@@ -150,9 +165,9 @@ func HandleAuthorizedDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRew
 	if (req.SourceKind == "keeper_generated") != (req.SourceHandle != "") {
 		return deny()
 	}
-	execution, _, _, err := batchRewrapCommitments(req)
+	execution, _, _, err := batchRewrapCommitments(d, req)
 	if err != nil {
-		return deny()
+		return commitmentFailure(d, err, deny())
 	}
 	if req.SourceKind == "keeper_generated" && !generatedRewrapSourceMatches(d, req, execution.sourceDigest) {
 		return deny()

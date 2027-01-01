@@ -10,11 +10,16 @@
 package handlers
 
 import (
+	"encoding/json"
+	"maps"
+	"strings"
 	"testing"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 func evaluateData(t *testing.T, resp proto.BaseResponse) proto.PeerKeyChainEvaluateResponseData {
@@ -33,10 +38,12 @@ func evaluateData(t *testing.T, resp proto.BaseResponse) proto.PeerKeyChainEvalu
 func pinPeerTOFU(t *testing.T, fixture wrapFixture, key trustKey) {
 	t.Helper()
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  key.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              key.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(key.pair),
+		OtherEncryptionKeySignature: vouchFor(key.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	}); !resp.Success {
 		t.Fatalf("seeding wrap failed: %s", resp.Error)
 	}
@@ -124,10 +131,12 @@ func TestHandlePeerKeyChainEvaluate_UnblocksTheWrap(t *testing.T) {
 
 	// With no chain the wrap is refused, which is the state the org is stuck in.
 	blocked := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  next.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              next.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
+		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if blocked.ErrorCode != string(errs.ErrCodePeerKeyChanged) {
 		t.Fatalf("error_code = %q, want peer_key_changed", blocked.ErrorCode)
@@ -143,10 +152,12 @@ func TestHandlePeerKeyChainEvaluate_UnblocksTheWrap(t *testing.T) {
 	}))
 
 	after := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  next.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              next.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
+		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if !after.Success {
 		t.Fatalf("the wrap is still blocked after the evaluation: %s (%s)", after.Error, after.ErrorCode)
@@ -291,11 +302,13 @@ func TestPeerKeyChainEvaluate_AgreesWithTheWrapPath(t *testing.T) {
 				RotationStatements: c.chain,
 			}))
 			wrapResp := HandleDEKRewrapForMember(wrapped.deps, proto.DEKRewrapForMemberRequest{
-				WrappedForMeB64:    wrapped.wrapped,
-				OtherPublicKey:     c.observed.pair.PublicKey,
-				OwnerAccountID:     pinOwnerA,
-				OtherAccountID:     pinPeer,
-				RotationStatements: c.chain,
+				WrappedForMeB64:             wrapped.wrapped,
+				OtherPublicKey:              c.observed.pair.PublicKey,
+				OtherEncryptionPublicKey:    encryptionPublicOf(c.observed.pair),
+				OtherEncryptionKeySignature: vouchFor(c.observed.pair, pinPeer),
+				OwnerAccountID:              pinOwnerA,
+				OtherAccountID:              pinPeer,
+				RotationStatements:          c.chain,
 			})
 
 			if evalData.State != string(c.wantState) {
@@ -383,10 +396,12 @@ func TestHandlePeerKeyChainEvaluate_StrictModeStillRefusesTheWrap(t *testing.T) 
 	}))
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  next.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              next.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
+		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if resp.Success {
 		t.Fatal("a rotated pin wrapped under strict mode")
@@ -406,9 +421,7 @@ func TestPeerKeyChainEvaluate_Validate(t *testing.T) {
 		name string
 		req  proto.PeerKeyChainEvaluateRequest
 	}{
-		{"no owner", proto.PeerKeyChainEvaluateRequest{
-			AccountID: pinPeer, PublicKey: peer.pair.PublicKey,
-		}},
+		{"no owner", proto.PeerKeyChainEvaluateRequest{AccountID: pinPeer, PublicKey: peer.pair.PublicKey}},
 		{"no account", proto.PeerKeyChainEvaluateRequest{
 			OwnerAccountID: pinOwnerA, PublicKey: peer.pair.PublicKey,
 		}},
@@ -447,5 +460,176 @@ func TestHandlePeerKeyChainEvaluate_RejectsAnUnparseableKey(t *testing.T) {
 	}
 	if _, err := keychain.GetPeerKeyPin(deps.Store, pinOwnerA, pinPeer); err == nil {
 		t.Fatal("an unparseable key was pinned")
+	}
+}
+
+// ─── the peer's encryption key ──────────────────────────────────────────
+
+func evaluateRequest(peer trustKey, encryptionKey, signature string) proto.PeerKeyChainEvaluateRequest {
+	return proto.PeerKeyChainEvaluateRequest{
+		OwnerAccountID: pinOwnerA, AccountID: pinPeer, PublicKey: peer.pair.PublicKey,
+		EncryptionPublicKey: encryptionKey, EncryptionKeySignature: signature,
+	}
+}
+
+// With a statement that verifies, the answer is the one without the fields
+// plus the fingerprint of the encryption key, on a first observation, on the
+// pinned key and across a rotation. Without them the key is not in the JSON.
+func TestPeerKeyChainEvaluateVerifiesTheEncryptionKey(t *testing.T) {
+	old, next := newTrustKey(t), newTrustKey(t)
+	rotation := []proto.KeyRotationStatement{statementFor(t, old, next, pinPeer, proto.KeyRotationReasonVoluntary)}
+	plain, asked := newWrapFixture(t), newWrapFixture(t)
+	for _, step := range []struct {
+		name  string
+		peer  trustKey
+		chain []proto.KeyRotationStatement
+	}{
+		{"first observation", old, nil}, {"the pinned key", old, nil}, {"a rotation", next, rotation},
+	} {
+		without := evaluateRequest(step.peer, "", "")
+		without.RotationStatements = step.chain
+		want := evaluateData(t, HandlePeerKeyChainEvaluate(plain.deps, without))
+		encoded, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(encoded), "encryption") {
+			t.Fatalf("%s: the answer to a request without the fields changed: %s", step.name, encoded)
+		}
+
+		with := evaluateRequest(step.peer, encryptionPublicOf(step.peer.pair), vouchFor(step.peer.pair, pinPeer))
+		with.RotationStatements = step.chain
+		got := evaluateData(t, HandlePeerKeyChainEvaluate(asked.deps, with))
+		want.EncryptionKeyFingerprint = crypto.AccountKeyFingerprint([]byte(encryptionPublicOf(step.peer.pair)))
+		if got != want {
+			t.Fatalf("%s: %+v, want %+v", step.name, got, want)
+		}
+	}
+}
+
+// A statement that fails is refused as a wrap refuses it, and no pin is
+// created, touched or moved.
+func TestPeerKeyChainEvaluateRefusesAnEncryptionKeyNotVouchedFor(t *testing.T) {
+	old, peer, attacker := newTrustKey(t), newTrustKey(t), newTrustKey(t)
+	chain := []proto.KeyRotationStatement{statementFor(t, old, peer, pinPeer, proto.KeyRotationReasonVoluntary)}
+	fingerprint := crypto.AccountKeyFingerprint([]byte(peer.pair.PublicKey))
+	self := signTrust(t, peer.priv, proto.AccountEncryptionKeyCanonical(pinPeer, fingerprint, fingerprint, proto.AccountEncryptionKeyAlg))
+	good := encryptionPublicOf(peer.pair)
+	for name, request := range map[string]proto.PeerKeyChainEvaluateRequest{
+		"another key's statement":     evaluateRequest(peer, encryptionPublicOf(attacker.pair), vouchFor(attacker.pair, pinPeer)),
+		"another encryption key":      evaluateRequest(peer, encryptionPublicOf(attacker.pair), vouchFor(peer.pair, pinPeer)),
+		"another account's statement": evaluateRequest(peer, good, vouchFor(peer.pair, pinPeer2)),
+		"the signing key itself":      evaluateRequest(peer, peer.pair.PublicKey, self),
+		"a key that is no PEM":        evaluateRequest(peer, "x", vouchFor(peer.pair, pinPeer)),
+	} {
+		for _, pinned := range []bool{false, true} {
+			fixture := newWrapFixture(t)
+			request.RotationStatements = nil
+			if pinned {
+				pinPeerTOFU(t, fixture, old)
+				request.RotationStatements = chain
+			}
+			store := fixture.deps.Store.(*testdouble.MemorySecretStore)
+			before := pinsOf(store)
+			response := HandlePeerKeyChainEvaluate(fixture.deps, request)
+			if response.Success || response.ErrorCode != string(errs.ErrCodePeerKeyChanged) || response.Data != nil {
+				t.Errorf("%s, pinned %t = %+v, want peer_key_changed without data", name, pinned, response)
+			}
+			if !maps.Equal(before, pinsOf(store)) {
+				t.Errorf("%s, pinned %t: the pin changed", name, pinned)
+			}
+		}
+	}
+}
+
+// An unexplained signing key is still the verdict `changed`. The encryption
+// key it vouches for is not reported as verified.
+func TestPeerKeyChainEvaluateReportsNoEncryptionKeyForAChangedPeer(t *testing.T) {
+	fixture := newWrapFixture(t)
+	old, next := newTrustKey(t), newTrustKey(t)
+	pinPeerTOFU(t, fixture, old)
+	data := evaluateData(t, HandlePeerKeyChainEvaluate(fixture.deps,
+		evaluateRequest(next, encryptionPublicOf(next.pair), vouchFor(next.pair, pinPeer))))
+	if data.State != string(keychain.PeerKeyPinStateChanged) || data.EncryptionKeyFingerprint != "" {
+		t.Fatalf("data = %+v, want changed without an encryption key", data)
+	}
+}
+
+func TestPeerKeyChainEvaluateTakesBothEncryptionFieldsOrNeither(t *testing.T) {
+	fixture := newWrapFixture(t)
+	peer := newTrustKey(t)
+	for name, request := range map[string]proto.PeerKeyChainEvaluateRequest{
+		"no signature": evaluateRequest(peer, encryptionPublicOf(peer.pair), ""),
+		"no key":       evaluateRequest(peer, "", vouchFor(peer.pair, pinPeer)),
+	} {
+		assertRefused(t, HandlePeerKeyChainEvaluate(fixture.deps, request), errs.ErrCodeValidation, name)
+		if _, err := keychain.GetPeerKeyPin(fixture.deps.Store, pinOwnerA, pinPeer); err == nil {
+			t.Fatalf("%s: a refused request wrote a pin", name)
+		}
+	}
+}
+
+// For this Keeper's own account the keychain is the authority: the request's
+// encryption key is ignored, a Key Transparency trust file asks for no proof,
+// and a self pin left from before a rotation does not refuse it.
+func TestPeerKeyChainEvaluateAnswersTheOwnEncryptionKeyFromTheKeychain(t *testing.T) {
+	attacker, earlier := newTrustKey(t), newTrustKey(t)
+	for name, transparency := range map[string]bool{"without a trust file": false, "with a trust file": true} {
+		f := newArchiveSelfFixture(t)
+		if transparency {
+			f = f.withTransparency(t)
+		}
+		request := proto.PeerKeyChainEvaluateRequest{
+			OwnerAccountID: archivePinOwner, AccountID: archivePinOwner, PublicKey: f.own.PublicKey,
+			EncryptionPublicKey: encryptionPublicOf(attacker.pair), EncryptionKeySignature: vouchFor(attacker.pair, archivePinOwner),
+		}
+		want := proto.PeerKeyChainEvaluateResponseData{
+			State:                    string(keychain.PeerKeyPinStateTOFU),
+			Fingerprint:              crypto.AccountKeyFingerprint([]byte(f.own.PublicKey)),
+			EncryptionKeyFingerprint: crypto.AccountKeyFingerprint([]byte(encryptionPublicOf(f.own))),
+		}
+		before := pinsOf(f.store)
+		if got := evaluateData(t, HandlePeerKeyChainEvaluate(f.deps, request)); got != want {
+			t.Fatalf("%s: %+v, want %+v", name, got, want)
+		}
+		if !maps.Equal(before, pinsOf(f.store)) {
+			t.Fatalf("%s: the own account was pinned", name)
+		}
+
+		if err := keychain.SavePeerKeyPin(f.store, archivePinOwner, archivePinOwner, *verifiedPin(earlier.fingerprint)); err != nil {
+			t.Fatal(err)
+		}
+		if got := evaluateData(t, HandlePeerKeyChainEvaluate(f.deps, request)); got != want {
+			t.Fatalf("%s, with a pin on an earlier own key: %+v, want %+v", name, got, want)
+		}
+		if err := keychain.SavePeerKeyPin(f.store, archivePinOwner, archivePinOwner, *verifiedPin(want.Fingerprint)); err != nil {
+			t.Fatal(err)
+		}
+		pinned := want
+		pinned.State = string(keychain.PeerKeyPinStateVerified)
+		before = pinsOf(f.store)
+		if got := evaluateData(t, HandlePeerKeyChainEvaluate(f.deps, request)); got != pinned {
+			t.Fatalf("%s, with a pin on the own key: %+v, want %+v", name, got, pinned)
+		}
+
+		// Another signing key, vouching for its own encryption key, is not
+		// this account whatever the server says. Nor is the staged one.
+		for _, foreign := range []*crypto.KeyPair{attacker.pair, f.staged} {
+			other := request
+			other.PublicKey = foreign.PublicKey
+			other.EncryptionPublicKey, other.EncryptionKeySignature = encryptionPublicOf(foreign), vouchFor(foreign, archivePinOwner)
+			response := HandlePeerKeyChainEvaluate(f.deps, other)
+			assertRefused(t, response, errs.ErrCodePeerKeyChanged, name+": another signing key under the own account")
+			if response.Data != nil {
+				t.Fatalf("%s: the refusal carries data", name)
+			}
+		}
+
+		stopPromotionAfter(t, f.store, "signup", 1)
+		assertRefused(t, HandlePeerKeyChainEvaluate(f.deps, request),
+			errs.ErrCodeAccountKeyRotationPending, name+": during a stopped rotation promotion")
+		if !maps.Equal(before, pinsOf(f.store)) {
+			t.Fatalf("%s: a refusal changed the self pin", name)
+		}
 	}
 }

@@ -530,38 +530,6 @@ Moves the Extension's old copy of the device-wrapped personal DEK into the Keepe
 
 ### Keypair Management
 
-#### `generatekeypair` - Generate RSA Keypair
-
-Generates a new RSA-2048 keypair for the Helper. Requires server signature verification.
-
-**Request:**
-```json
-{
-  "action": "generatekeypair",
-  "payload": {
-    "challenge_token": "server_provided_challenge_token",
-    "signature": "base64_server_signature"
-  }
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": {
-    "publickey": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
-  }
-}
-```
-
-**Notes:**
-- Verifies the signature using the server's public key
-- Deletes existing session code and keypair before generating new one
-- Stores both private and public keys in the OS keystore
-
----
-
 #### `getpublickey` - Get Helper Public Key
 
 Retrieves the Helper's public key.
@@ -657,42 +625,12 @@ Promotes pending keypair to permanent storage and saves the session code. Used d
 
 ### Signup Flow
 
-#### `signalias` - Sign User Alias
+#### `auth_signup_prepare`
 
-Generates a keypair and signs the user alias. Used during signup. Uses **pending storage** to prevent orphaned keys if signup fails.
-
-**Request:**
-```json
-{
-  "action": "signalias",
-  "payload": {
-    "alias": "user_alias"
-  }
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "data": {
-    "signature": "base64_signature",
-    "publickey": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----"
-  }
-}
-```
-
-**Process:**
-1. Checks if device is already registered (keypair + session code exist)
-2. Generates a new RSA-2048 keypair
-3. Stores keypair in **pending storage** (not permanent yet)
-4. Signs the alias using the pending private key (RSA PKCS#1 v1.5 with SHA-256)
-5. Returns the signature and pending public key
-
-**Notes:**
-- Keypair is stored in pending storage and will be promoted to permanent storage by `savesessioncode`
-- If signup fails (e.g., 409 Conflict), the pending keypair can be safely overwritten on retry
-- This prevents orphaned keypairs in the OS keystore when signup fails
+Generates the account's signing and encryption keys inside Keeper and stages
+them until the server accepted the signup; `savesessioncode` promotes both.
+App only. Fields: [docs/protocol.md](docs/protocol.md), "Identity / signup /
+login" and "An account's two keys".
 
 ---
 
@@ -784,8 +722,12 @@ Items:
 - server_public_key_active_version (DragPassServerPublicKeyActiveVersion) - Legacy, neither read nor written
 - keeper_private_key (DragPassKeeperPrivateKey)
 - keeper_public_key (DragPassKeeperPublicKey)
+- keeper_encryption_private_key (DragPassKeeperEncryptionPrivateKey)
+- keeper_encryption_public_key (DragPassKeeperEncryptionPublicKey)
 - pending_keeper_private_key (PendingDragPassKeeperPrivateKey) - Temporary during signup
 - pending_keeper_public_key (PendingDragPassKeeperPublicKey) - Temporary during signup
+- pending_keeper_encryption_private_key (PendingDragPassKeeperEncryptionPrivateKey)
+- pending_keeper_encryption_public_key (PendingDragPassKeeperEncryptionPublicKey)
 - device_key (DeviceKey)
 - session_code (SessionCode)
 ```
@@ -800,8 +742,12 @@ Items:
 - server_public_key_active_version (DragPassServerPublicKeyActiveVersion) - Legacy, neither read nor written
 - keeper_private_key (DragPassKeeperPrivateKey)
 - keeper_public_key (DragPassKeeperPublicKey)
+- keeper_encryption_private_key (DragPassKeeperEncryptionPrivateKey)
+- keeper_encryption_public_key (DragPassKeeperEncryptionPublicKey)
 - pending_keeper_private_key (PendingDragPassKeeperPrivateKey) - Temporary during signup
 - pending_keeper_public_key (PendingDragPassKeeperPublicKey) - Temporary during signup
+- pending_keeper_encryption_private_key (PendingDragPassKeeperEncryptionPrivateKey)
+- pending_keeper_encryption_public_key (PendingDragPassKeeperEncryptionPublicKey)
 - device_key (DeviceKey)
 - session_code (SessionCode)
 ```
@@ -815,8 +761,12 @@ Credentials:
 - server_public_key_active_version (DragPassServerPublicKeyActiveVersion) - Legacy, neither read nor written
 - keeper_private_key (DragPassKeeperPrivateKey)
 - keeper_public_key (DragPassKeeperPublicKey)
+- keeper_encryption_private_key (DragPassKeeperEncryptionPrivateKey)
+- keeper_encryption_public_key (DragPassKeeperEncryptionPublicKey)
 - pending_keeper_private_key (PendingDragPassKeeperPrivateKey) - Temporary during signup
 - pending_keeper_public_key (PendingDragPassKeeperPublicKey) - Temporary during signup
+- pending_keeper_encryption_private_key (PendingDragPassKeeperEncryptionPrivateKey)
+- pending_keeper_encryption_public_key (PendingDragPassKeeperEncryptionPublicKey)
 - device_key (DeviceKey)
 - session_code (SessionCode)
 ```

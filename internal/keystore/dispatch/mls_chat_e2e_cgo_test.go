@@ -73,10 +73,7 @@ func newKeeper(t *testing.T, id string) *keeper {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePrivateKey(store, pair.PrivateKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.SavePublicKey(store, pair.PublicKey); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(store, pair, id); err != nil {
 		t.Fatal(err)
 	}
 	k := &keeper{t: t, id: id, device: e2eDevice, store: store, deps: handlers.Deps{

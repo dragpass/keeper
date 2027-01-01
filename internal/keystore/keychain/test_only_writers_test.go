@@ -19,6 +19,10 @@ import (
 var testOnlyWriters = map[string]bool{
 	"SaveDeviceKey":                true,
 	"SavePersonalDeviceWrappedDEK": true,
+	"SavePrivateKey":               true,
+	"SavePublicKey":                true,
+	"SavePendingPrivateKey":        true,
+	"SavePendingPublicKey":         true,
 }
 
 // TestReleaseCodeDoesNotCallTheTestOnlyWriters parses every Go file of the

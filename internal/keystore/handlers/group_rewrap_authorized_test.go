@@ -19,10 +19,13 @@ func TestAuthorizedMemberRewrapRefusesMissingDecisionBeforeKeychainMutation(t *t
 		t.Fatal(err)
 	}
 	req := proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
-		OtherPublicKey:  target.PublicKey, OwnerAccountID: f.v.AccountID,
-		OtherAccountID: "77777777-7777-4777-8777-777777777777",
-		GrantContext:   legacyContext(f.v),
+		WrappedForMeB64:             f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		OtherPublicKey:              target.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(target),
+		OtherEncryptionKeySignature: vouchFor(target, "77777777-7777-4777-8777-777777777777"),
+		OwnerAccountID:              f.v.AccountID,
+		OtherAccountID:              "77777777-7777-4777-8777-777777777777",
+		GrantContext:                legacyContext(f.v),
 	}
 	before := f.store.(*testdouble.MemorySecretStore).Snapshot()
 	resp := HandleAuthorizedDEKRewrapForMember(f.deps, req)
@@ -43,10 +46,8 @@ func TestAuthorizedManyRewrapRefusesMissingDecisionBeforeKeychainMutation(t *tes
 	req := proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
 		OwnerAccountID:  f.v.AccountID,
-		Recipients: []proto.DEKRewrapRecipient{{
-			AccountID: "77777777-7777-4777-8777-777777777777", PublicKey: target.PublicKey,
-		}},
-		GrantContext: legacyContext(f.v),
+		Recipients:      []proto.DEKRewrapRecipient{vouchedRecipient(target, "77777777-7777-4777-8777-777777777777")},
+		GrantContext:    legacyContext(f.v),
 	}
 	before := f.store.(*testdouble.MemorySecretStore).Snapshot()
 	resp := HandleAuthorizedDEKUnwrapAndRewrapForMany(f.deps, req)
@@ -78,8 +79,8 @@ func TestAuthorizedManyRewrapRejectsChangedLateRecipientAndConsumesOnce(t *testi
 		OwnerAccountID:  f.v.AccountID, GrantContext: legacyContext(f.v),
 		Operation: "rotation_old_grants", SourceKind: "stored_member",
 		Recipients: []proto.DEKRewrapRecipient{
-			{AccountID: "77777777-7777-4777-8777-777777777777", PublicKey: first.PublicKey},
-			{AccountID: "88888888-8888-4888-8888-888888888888", PublicKey: last.PublicKey},
+			vouchedRecipient(first, "77777777-7777-4777-8777-777777777777"),
+			vouchedRecipient(last, "88888888-8888-4888-8888-888888888888"),
 		},
 	}
 	prepared := HandleGroupRewrapPrepare(f.deps, proto.GroupRewrapPrepareRequest{
@@ -110,7 +111,7 @@ func TestAuthorizedManyRewrapRejectsChangedLateRecipientAndConsumesOnce(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed.Recipients[1].PublicKey = other.PublicKey
+	changed.Recipients[1] = vouchedRecipient(other, changed.Recipients[1].AccountID)
 	if resp := HandleAuthorizedDEKUnwrapAndRewrapForMany(f.deps, changed); resp.Success || resp.ErrorCode != "not_found" || resp.Data != nil {
 		t.Fatalf("changed last recipient accepted: success=%t code=%s", resp.Success, resp.ErrorCode)
 	}
@@ -154,7 +155,7 @@ func TestGeneratedBatchSourceCannotBeReplacedByAnExistingGrant(t *testing.T) {
 		OwnerAccountID: f.v.AccountID, GrantContext: legacyContext(f.v),
 		Recipients: []proto.DEKRewrapRecipient{
 			{PublicKey: f.pubPEM},
-			{AccountID: "77777777-7777-4777-8777-777777777777", PublicKey: target.PublicKey},
+			vouchedRecipient(target, "77777777-7777-4777-8777-777777777777"),
 		},
 	}
 	sourceBytes, decodeErr := base64.StdEncoding.DecodeString(req.WrappedForMeB64)
@@ -201,7 +202,7 @@ func TestGeneratedBatchSourceCannotBeReplacedByAnExistingGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed.Recipients[1].PublicKey = other.PublicKey
+	changed.Recipients[1] = vouchedRecipient(other, changed.Recipients[1].AccountID)
 	if result := HandleAuthorizedDEKUnwrapAndRewrapForMany(f.deps, changed); result.Success || result.Data != nil {
 		t.Fatal("changed final recipient received generated-key output")
 	}
@@ -228,11 +229,14 @@ func TestAuthorizedMemberRewrapUsesPreparedSignedDecisionOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
-		OtherPublicKey:  target.PublicKey, OwnerAccountID: f.v.AccountID,
-		OtherAccountID: "77777777-7777-4777-8777-777777777777",
-		GrantContext:   legacyContext(f.v),
-		Operation:      "member_invite", SourceKind: "stored_member",
+		WrappedForMeB64:             f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		OtherPublicKey:              target.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(target),
+		OtherEncryptionKeySignature: vouchFor(target, "77777777-7777-4777-8777-777777777777"),
+		OwnerAccountID:              f.v.AccountID,
+		OtherAccountID:              "77777777-7777-4777-8777-777777777777",
+		GrantContext:                legacyContext(f.v),
+		Operation:                   "member_invite", SourceKind: "stored_member",
 	}
 	prepared := HandleGroupRewrapPrepare(f.deps, proto.GroupRewrapPrepareRequest{
 		Operation: req.Operation, SourceKind: req.SourceKind,
@@ -270,7 +274,8 @@ func TestAuthorizedMemberRewrapUsesPreparedSignedDecisionOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed = req
-	changed.OtherPublicKey = otherTarget.PublicKey
+	changed.OtherPublicKey, changed.OtherEncryptionPublicKey = otherTarget.PublicKey, encryptionPublicOf(otherTarget)
+	changed.OtherEncryptionKeySignature = vouchFor(otherTarget, "77777777-7777-4777-8777-777777777777")
 	if resp := HandleAuthorizedDEKRewrapForMember(f.deps, changed); resp.Success || resp.ErrorCode != "not_found" {
 		t.Fatalf("changed recipient accepted: %t %s", resp.Success, resp.ErrorCode)
 	}
@@ -297,11 +302,14 @@ func TestAuthorizedMemberKeyRefreshBindsOperationBeforePeerPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
-		OtherPublicKey:  target.PublicKey, OwnerAccountID: f.v.AccountID,
-		OtherAccountID: "77777777-7777-4777-8777-777777777777",
-		GrantContext:   legacyContext(f.v),
-		Operation:      "member_key_refresh_current", SourceKind: "stored_member",
+		WrappedForMeB64:             f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		OtherPublicKey:              target.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(target),
+		OtherEncryptionKeySignature: vouchFor(target, "77777777-7777-4777-8777-777777777777"),
+		OwnerAccountID:              f.v.AccountID,
+		OtherAccountID:              "77777777-7777-4777-8777-777777777777",
+		GrantContext:                legacyContext(f.v),
+		Operation:                   "member_key_refresh_current", SourceKind: "stored_member",
 	}
 	prepared := HandleGroupRewrapPrepare(f.deps, proto.GroupRewrapPrepareRequest{
 		Operation: req.Operation, SourceKind: req.SourceKind,
@@ -354,11 +362,14 @@ func TestAuthorizedBackfillRewrapUsesPreparedSignedDecisionOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
-		OtherPublicKey:  target.PublicKey, OwnerAccountID: f.v.AccountID,
-		OtherAccountID: "77777777-7777-4777-8777-777777777777",
-		GrantContext:   legacyContext(f.v),
-		Operation:      "member_backfill", SourceKind: "retained_member",
+		WrappedForMeB64:             f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		OtherPublicKey:              target.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(target),
+		OtherEncryptionKeySignature: vouchFor(target, "77777777-7777-4777-8777-777777777777"),
+		OwnerAccountID:              f.v.AccountID,
+		OtherAccountID:              "77777777-7777-4777-8777-777777777777",
+		GrantContext:                legacyContext(f.v),
+		Operation:                   "member_backfill", SourceKind: "retained_member",
 	}
 	prepared := HandleGroupRewrapPrepare(f.deps, proto.GroupRewrapPrepareRequest{
 		Operation: req.Operation, SourceKind: req.SourceKind,
@@ -396,7 +407,8 @@ func TestAuthorizedBackfillRewrapUsesPreparedSignedDecisionOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed = req
-	changed.OtherPublicKey = otherTarget.PublicKey
+	changed.OtherPublicKey, changed.OtherEncryptionPublicKey = otherTarget.PublicKey, encryptionPublicOf(otherTarget)
+	changed.OtherEncryptionKeySignature = vouchFor(otherTarget, "77777777-7777-4777-8777-777777777777")
 	if resp := HandleAuthorizedDEKRewrapForMember(f.deps, changed); resp.Success || resp.ErrorCode != "not_found" {
 		t.Fatalf("changed recipient accepted: %t %s", resp.Success, resp.ErrorCode)
 	}

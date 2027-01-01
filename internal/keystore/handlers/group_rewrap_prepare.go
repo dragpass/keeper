@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 
-	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -53,14 +52,14 @@ func HandleGroupRewrapPrepare(d Deps, req proto.GroupRewrapPrepareRequest) proto
 			if !archiveRotationStageMatches(d, *req.Archive) {
 				return errs.CodeResponse(errs.ErrCodeNotFound, "Group rewrap unavailable")
 			}
-			context, recipientsDigestText, recipients, err = archiveRewrapCommitments(*req.Archive)
+			context, recipientsDigestText, recipients, err = archiveRewrapCommitments(d, *req.Archive)
 		} else if req.Combine != nil {
-			context, recipientsDigestText, recipients, err = combineRewrapCommitments(*req.Combine)
+			context, recipientsDigestText, recipients, err = combineRewrapCommitments(d, *req.Combine)
 		} else {
-			context, recipientsDigestText, recipients, err = batchRewrapCommitments(*req.Many)
+			context, recipientsDigestText, recipients, err = batchRewrapCommitments(d, *req.Many)
 		}
 		if err != nil {
-			return errs.CodeResponse(errs.ErrCodeValidation, "invalid batch rewrap request")
+			return commitmentFailure(d, err, errs.CodeResponse(errs.ErrCodeValidation, "invalid batch rewrap request"))
 		}
 		if req.SourceKind == "keeper_generated" && !generatedRewrapSourceMatches(d, *req.Many, context.sourceDigest) {
 			return errs.CodeResponse(errs.ErrCodeNotFound, "Group rewrap unavailable")
@@ -99,9 +98,9 @@ func HandleGroupRewrapPrepare(d Deps, req proto.GroupRewrapPrepareRequest) proto
 		return errs.CodeResponse(errs.ErrCodeValidation, "invalid source grant")
 	}
 	sourceDigest := sha256.Sum256(source)
-	fingerprint, err := crypto.RewrapKeyFingerprint(req.Member.OtherPublicKey)
+	fingerprint, err := accountCommitmentFingerprint(d, req.Member.OwnerAccountID, memberRecipient(req.Member))
 	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeValidation, "invalid recipient key")
+		return commitmentFailure(d, err, errs.CodeResponse(errs.ErrCodeValidation, "invalid recipient key"))
 	}
 	recipientsDigestText, err := proto.RewrapRecipientsDigest([]proto.RewrapRecipientCommitment{{
 		Kind: "account", AccountID: req.Member.OtherAccountID, KeyFingerprint: fingerprint,

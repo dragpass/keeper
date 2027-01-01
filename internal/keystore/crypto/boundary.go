@@ -29,12 +29,17 @@
 //   - SealAESGCM / OpenAESGCM without AAD in the Base64( IV(12B) ||
 //     ciphertext_with_tag ) envelope: device-wrapped DEK, Recovery Wrap.
 //
-// **Asymmetric keys** (`keys.go`, `keypair.go`)
+// **Asymmetric keys** (`keys.go`, `accountkeys.go`, `keypair.go`)
 //
 //   - `PublicKey` / `PrivateKey` — opaque keys. Handlers hold these and never
 //     the algorithm's own type; this package is the only one that names an
 //     asymmetric algorithm.
-//   - Roles (`AccountKey`, `ServerKey`, `RootKey`, `ArchiveKey`,
+//   - An account has two keys with types of their own: `AccountSigningKey`
+//     parses a `SigningPublicKey` / `SigningPrivateKey`, which only verify and
+//     sign, and `AccountEncryptionKey` an `EncryptionPublicKey` /
+//     `EncryptionPrivateKey`, which only wrap and unwrap. One cannot be passed
+//     where the other is taken.
+//   - Roles (`ServerKey`, `RootKey`, `ArchiveKey`,
 //     `ArchiveSessionKey`): `role.ParsePublic(pem)` refuses a key whose
 //     parameters the role does not accept. `ParsePublicKey(pem)` is for a
 //     recipient that may be of more than one role and still refuses a key
@@ -42,7 +47,8 @@
 //   - `GenerateRSAKeyPair() (*KeyPair, error)`
 //   - output: 2048-bit PKCS#8 key pair PEM (`KeyPair.PrivateKey`, `.PublicKey`)
 //   - usage: signup, user key rotation, Recovery new key generation.
-//   - `ParsePrivateKey(pem string) (*PrivateKey, error)` — Keeper's own keys.
+//   - `ParsePrivateKey(pem string) (*PrivateKey, error)` — archive and session
+//     keys; an account's private keys are parsed with their role.
 //     `PrivateKey.Wipe()` clears what Go exposes of the parsed key.
 //   - `SignData(priv, data) ([]byte, error)` — RSA-PSS-SHA256 (SaltLen=Hash).
 //   - `VerifySignature(pub, data, sig) error` — verify with the same algorithm.

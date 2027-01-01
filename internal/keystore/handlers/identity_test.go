@@ -1,13 +1,10 @@
 // identity_test.go — regression guard for identity-related handlers in identity.go.
 //
-// Covered handlers: HandleGenerateKeypair / HandleGetPublicKey /
-// HandleGetServerPublicKey / HandleSignAlias / HandleSignAliasWithTimestamp /
-// HandleSignChallengeToken.
+// Covered handlers: HandleGetPublicKey / HandleGetServerPublicKey /
+// HandleSignAliasWithTimestamp / HandleSignChallengeToken.
 //
 // **Defects this test catches:**
 //   - regressions where the handler calls stdlib `log.*` directly (bypassing a.Logger)
-//   - regressions where GenerateKeypair calls free `VerifyServerSig` directly
-//     (bypassing a.ServerKeyVerifier.Verify)
 //   - regressions where input challenge_token / signature is echoed to the logger
 //   - regressions where SignAliasWithTimestamp reverts to wall-clock
 //     `time.Now()` and ignores the injected Deps.Clock (determinism + Clock DI
@@ -21,65 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zalando/go-keyring"
-
 	"github.com/dragpass/keeper/internal/keystore/crypto"
-	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
-
-// TestApp_HandleGenerateKeypair_VerifyFailedShortCircuits: with an
-// AlwaysFailVerifier injected, must fail immediately without entering the
-// keypair-generation branch.
-func TestApp_HandleGenerateKeypair_VerifyFailedShortCircuits(t *testing.T) {
-	keyring.MockInit() // empty keychain
-	deps, log, _ := newTestDepsFailVerify(t, errors.New("server signature verification failed: stub"))
-
-	resp := HandleGenerateKeypair(deps, proto.GenerateKeypairRequest{
-		ChallengeToken: "any-challenge",
-		Signature:      "any-sig",
-	})
-
-	if resp.Success {
-		t.Fatalf("expected failure when ServerKeyVerifier rejects")
-	}
-	if !strings.Contains(resp.Error, "server signature verification failed") {
-		t.Fatalf("error must include verifier failure prefix, got %q", resp.Error)
-	}
-	// processing log must appear, but success/keypair branches must not run.
-	if !log.Contains("keypair generation request processing") {
-		t.Fatalf("expected processing log, got %v", log.Messages())
-	}
-	if log.Contains("signature verification successful") {
-		t.Fatalf("must not log verify success on verifier failure")
-	}
-	if log.Contains("keypair generation and keypair save successful") {
-		t.Fatalf("must not log save success on verifier failure")
-	}
-}
-
-// TestApp_HandleGenerateKeypair_DoesNotEchoChallenge: the input challenge_token /
-// signature must not be echoed to the log (verify-failure branch).
-func TestApp_HandleGenerateKeypair_DoesNotEchoChallenge(t *testing.T) {
-	keyring.MockInit()
-	deps, log, _ := newTestDepsFailVerify(t, errors.New("server signature verification failed: stub"))
-
-	const challengeSentinel = "CHALLENGE_TOKEN_DO_NOT_LEAK_TO_LOGS"
-	const sigSentinel = "SERVER_SIGNATURE_DO_NOT_LEAK_TO_LOGS"
-	resp := HandleGenerateKeypair(deps, proto.GenerateKeypairRequest{
-		ChallengeToken: challengeSentinel,
-		Signature:      sigSentinel,
-	})
-	if resp.Success {
-		t.Fatalf("expected failure")
-	}
-	if log.Contains(challengeSentinel) {
-		t.Fatalf("logger leaked challenge_token: %v", log.Messages())
-	}
-	if log.Contains(sigSentinel) {
-		t.Fatalf("logger leaked signature: %v", log.Messages())
-	}
-}
 
 // TestApp_HandleGetPublicKey_LogsLifecycle: empty keychain → not-found
 // branch. error log must appear, success log must not.
@@ -117,46 +59,6 @@ func TestApp_HandleGetServerPublicKey_LogsProcessing(t *testing.T) {
 
 // --- Signing handlers (merged from old actions_w5c_test.go) -------------------
 
-// TestApp_HandleSignAlias_GeneratesNewKeypair_LogsLifecycle: empty store →
-// normal generate path. processing + generating + saved + signing-successful logs.
-func TestApp_HandleSignAlias_GeneratesNewKeypair_LogsLifecycle(t *testing.T) {
-	deps, log, _ := newTestDeps(t)
-
-	resp := HandleSignAlias(deps, proto.SignAliasRequest{Alias: "test-alias"})
-	if !resp.Success {
-		t.Fatalf("sign should succeed on empty store: %s", resp.Error)
-	}
-	if !log.Contains("alias signing request processing") {
-		t.Fatalf("expected processing log")
-	}
-	if !log.Contains("generating new keypair for signup") {
-		t.Fatalf("expected generating log")
-	}
-	if !log.Contains("alias signing successful with pending keypair") {
-		t.Fatalf("expected signing successful log")
-	}
-}
-
-// TestApp_HandleSignAlias_DoesNotEchoWrapKey: regression guard that the
-// wrap_key_b64 sentinel is not echoed to the logger on the decode-failure
-// branch.
-func TestApp_HandleSignAlias_DoesNotEchoWrapKey(t *testing.T) {
-	deps, log, _ := newTestDeps(t)
-
-	// invalid Base64 wrap_key (enters the decode-failure branch)
-	const wrapKeySentinel = "NOT_VALID_BASE64_WRAP_KEY_SENTINEL_DO_NOT_LEAK_TO_LOGS!"
-	resp := HandleSignAlias(deps, proto.SignAliasRequest{
-		Alias:      "test-alias",
-		WrapKeyB64: wrapKeySentinel,
-	})
-	if resp.Success {
-		t.Fatalf("expected failure for invalid wrap_key Base64")
-	}
-	if log.Contains(wrapKeySentinel) {
-		t.Fatalf("logger leaked wrap_key_b64: %v", log.Messages())
-	}
-}
-
 // TestApp_HandleSignAliasWithTimestamp_NoKeyDeviceNotRegistered: empty store
 // → device-not-registered response + processing log.
 func TestApp_HandleSignAliasWithTimestamp_NoKeyDeviceNotRegistered(t *testing.T) {
@@ -193,11 +95,8 @@ func TestApp_HandleSignAliasWithTimestamp_UsesInjectedClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateRSAKeyPair: %v", err)
 	}
-	if err := keychain.SavePrivateKey(store, kp.PrivateKey); err != nil {
-		t.Fatalf("SavePrivateKey: %v", err)
-	}
-	if err := keychain.SavePublicKey(store, kp.PublicKey); err != nil {
-		t.Fatalf("SavePublicKey: %v", err)
+	if err := testdouble.SaveActiveAccountKeys(store, kp, testdouble.AccountID); err != nil {
+		t.Fatal(err)
 	}
 
 	resp := HandleSignAliasWithTimestamp(deps, proto.SignAliasWithTimestampRequest{Alias: "loginuser"})
@@ -261,19 +160,5 @@ func TestApp_HandleSignChallengeToken_DoesNotEchoChallenge(t *testing.T) {
 	}
 	if log.Contains(challengeSentinel) {
 		t.Fatalf("logger leaked challenge_token: %v", log.Messages())
-	}
-}
-
-// TestHandleSignAlias_ValidationDelegation: regression guard that the
-// response envelope matches the dispatcher's.
-func TestHandleSignAlias_ValidationDelegation(t *testing.T) {
-	deps, _, _ := newTestDeps(t)
-	// empty alias so the Validate step rejects.
-	resp := HandleSignAlias(deps, proto.SignAliasRequest{})
-	if resp.Success {
-		t.Fatalf("expected validation failure")
-	}
-	if resp.Error == "" {
-		t.Fatalf("expected non-empty error")
 	}
 }

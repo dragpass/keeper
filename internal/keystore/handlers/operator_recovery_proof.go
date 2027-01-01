@@ -155,7 +155,7 @@ func checkOperatorVerifierSignature(account operatorAccount, req proto.OperatorC
 	if err != nil {
 		return "", err
 	}
-	publicKey, err := crypto.AccountKey.ParsePublic(account.publicKey)
+	publicKey, err := crypto.AccountSigningKey.ParsePublic(account.publicKey)
 	if err != nil {
 		return "", err
 	}

@@ -26,6 +26,8 @@ func TestGroupRewrapRequestDigestBindsExactMemberAndBatchInputs(t *testing.T) {
 	for _, changed := range []DEKRewrapForMemberRequest{
 		func() DEKRewrapForMemberRequest { r := member; r.WrappedForMeB64 = "b3RoZXI="; return r }(),
 		func() DEKRewrapForMemberRequest { r := member; r.OtherPublicKey = "key-b"; return r }(),
+		func() DEKRewrapForMemberRequest { r := member; r.OtherEncryptionPublicKey = "key-e"; return r }(),
+		func() DEKRewrapForMemberRequest { r := member; r.OtherEncryptionKeySignature = "c2ln"; return r }(),
 		func() DEKRewrapForMemberRequest { r := member; r.OtherAccountID = "other"; return r }(),
 		func() DEKRewrapForMemberRequest {
 			r := member
@@ -53,5 +55,10 @@ func TestGroupRewrapRequestDigestBindsExactMemberAndBatchInputs(t *testing.T) {
 	batch.Recipients[1].PublicKey = "key-c"
 	if batchDigest(batch) == wantBatch {
 		t.Fatal("later recipient change kept batch digest")
+	}
+	batch.Recipients[1].PublicKey = "key-b"
+	batch.Recipients[1].EncryptionPublicKey = "key-e"
+	if batchDigest(batch) == wantBatch {
+		t.Fatal("later recipient's encryption key change kept batch digest")
 	}
 }

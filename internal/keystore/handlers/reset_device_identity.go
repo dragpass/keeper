@@ -2,9 +2,9 @@
 //
 // HandleResetDeviceIdentity wipes this device's account-scoped key material so
 // the user can re-enroll after a server-side account/DB reset. Leftover
-// Keychain state (active keypair + session code) otherwise makes
-// HandleSignAlias refuse signup forever with "device already registered"
-// (identity_sign.go guard), and there was no Extension-callable escape short of
+// Keychain state (active account key + session code) otherwise makes
+// auth_signup_prepare refuse signup forever with "device already registered"
+// (signupAllowed), and there was no Extension-callable escape short of
 // `make refresh` (manual keychain purge).
 //
 // It also erases every owner's chat state (chatstate.PurgeAll): the sealed
@@ -59,8 +59,21 @@ func slotPresent(get func(keychain.SecretStore) (string, error)) func(keychain.S
 	}
 }
 
+// encryptionKeySlot is one item of an account encryption key slot, which has
+// no accessor of its own: the keychain package reads and writes the account's
+// keys as a set.
+func encryptionKeySlot(name string) resetIdentitySlot {
+	return resetIdentitySlot{
+		name: name,
+		present: slotPresent(func(store keychain.SecretStore) (string, error) {
+			return store.Get(config.Service, name)
+		}),
+		delete: func(store keychain.SecretStore) error { return store.Delete(config.Service, name) },
+	}
+}
+
 // resetIdentitySlots lists the account-scoped slots wiped by a reset, in a
-// stable order: active keypair, pending keypair, session code, device key,
+// stable order: active and pending account keys, session code, device key,
 // device id, account binding, MLS leaf key.
 // server_public_key is deliberately absent (account-independent trust anchor).
 var resetIdentitySlots = []resetIdentitySlot{
@@ -68,6 +81,12 @@ var resetIdentitySlots = []resetIdentitySlot{
 	{config.DragPassKeeperPublicKey, slotPresent(keychain.GetPublicKey), keychain.DeletePublicKey},
 	{config.PendingDragPassKeeperPrivateKey, slotPresent(keychain.GetPendingPrivateKey), keychain.DeletePendingPrivateKey},
 	{config.PendingDragPassKeeperPublicKey, slotPresent(keychain.GetPendingPublicKey), keychain.DeletePendingPublicKey},
+	encryptionKeySlot(config.DragPassKeeperEncryptionPrivateKey),
+	encryptionKeySlot(config.DragPassKeeperEncryptionPublicKey),
+	encryptionKeySlot(config.PendingDragPassKeeperEncryptionPrivateKey),
+	encryptionKeySlot(config.PendingDragPassKeeperEncryptionPublicKey),
+	encryptionKeySlot(config.PendingRecoveryKeeperEncryptionPrivateKey),
+	encryptionKeySlot(config.PendingRecoveryKeeperEncryptionPublicKey),
 	{config.PendingSignupPrepareInput, slotPresent(keychain.GetPendingSignupPrepareInput), keychain.DeletePendingSignupPrepareInput},
 	{config.PendingRecoveryKeeperPrivateKey, slotPresent(keychain.GetPendingRecoveryPrivateKey), keychain.DeletePendingRecoveryPrivateKey},
 	{config.PendingRecoveryKeeperPublicKey, slotPresent(keychain.GetPendingRecoveryPublicKey), keychain.DeletePendingRecoveryPublicKey},

@@ -116,10 +116,12 @@ func TestEnforcePeerKeyPins_StrictAppliesToEveryOwner(t *testing.T) {
 		// owner arrives the way a real one would: after an options-page reset.
 		switchPeerKeyOwner(t, fixture.deps)
 		resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-			WrappedForMeB64: fixture.wrapped,
-			OtherPublicKey:  peer.pair.PublicKey,
-			OwnerAccountID:  owner,
-			OtherAccountID:  pinPeer,
+			WrappedForMeB64:             fixture.wrapped,
+			OtherPublicKey:              peer.pair.PublicKey,
+			OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+			OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+			OwnerAccountID:              owner,
+			OtherAccountID:              pinPeer,
 		})
 		if resp.Success {
 			t.Fatalf("owner %s wrapped to an unverified peer under strict mode", owner)
@@ -141,10 +143,12 @@ func TestHandleDEKRewrapForMember_StrictRefusesFirstObservation(t *testing.T) {
 	setStrictMode(t, fixture.deps, true)
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if resp.Success {
 		t.Fatal("strict mode wrapped to a peer that had never been observed")
@@ -166,10 +170,12 @@ func TestHandleDEKRewrapForMember_StrictRefusesTOFUPin(t *testing.T) {
 	peer := newTrustKey(t)
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	}); !resp.Success {
 		t.Fatalf("seed wrap failed: %s", resp.Error)
 	}
@@ -177,10 +183,12 @@ func TestHandleDEKRewrapForMember_StrictRefusesTOFUPin(t *testing.T) {
 	setStrictMode(t, fixture.deps, true)
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if resp.Success {
 		t.Fatal("strict mode wrapped to a tofu peer")
@@ -202,10 +210,12 @@ func TestHandleDEKRewrapForMember_StrictRefusesRotated(t *testing.T) {
 	original, next := newTrustKey(t), newTrustKey(t)
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  original.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              original.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(original.pair),
+		OtherEncryptionKeySignature: vouchFor(original.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	}); !resp.Success {
 		t.Fatalf("seed wrap failed: %s", resp.Error)
 	}
@@ -213,10 +223,12 @@ func TestHandleDEKRewrapForMember_StrictRefusesRotated(t *testing.T) {
 	setStrictMode(t, fixture.deps, true)
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  next.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              next.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
+		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 		RotationStatements: []proto.KeyRotationStatement{
 			statementFor(t, original, next, pinPeer, proto.KeyRotationReasonVoluntary),
 		},
@@ -250,10 +262,12 @@ func TestHandleDEKRewrapForMember_StrictAllowsVerified(t *testing.T) {
 	setStrictMode(t, fixture.deps, true)
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if !resp.Success {
 		t.Fatalf("strict mode refused a verified peer: %s (%s)", resp.Error, resp.ErrorCode)
@@ -281,20 +295,24 @@ func TestHandleDEKRewrapForMember_ChangedIsRefusedUnderBothPolicies(t *testing.T
 			original, swapped := newTrustKey(t), newTrustKey(t)
 
 			if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-				WrappedForMeB64: fixture.wrapped,
-				OtherPublicKey:  original.pair.PublicKey,
-				OwnerAccountID:  pinOwnerA,
-				OtherAccountID:  pinPeer,
+				WrappedForMeB64:             fixture.wrapped,
+				OtherPublicKey:              original.pair.PublicKey,
+				OtherEncryptionPublicKey:    encryptionPublicOf(original.pair),
+				OtherEncryptionKeySignature: vouchFor(original.pair, pinPeer),
+				OwnerAccountID:              pinOwnerA,
+				OtherAccountID:              pinPeer,
 			}); !resp.Success {
 				t.Fatalf("seed wrap failed: %s", resp.Error)
 			}
 			setStrictMode(t, fixture.deps, strict)
 
 			resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-				WrappedForMeB64: fixture.wrapped,
-				OtherPublicKey:  swapped.pair.PublicKey,
-				OwnerAccountID:  pinOwnerA,
-				OtherAccountID:  pinPeer,
+				WrappedForMeB64:             fixture.wrapped,
+				OtherPublicKey:              swapped.pair.PublicKey,
+				OtherEncryptionPublicKey:    encryptionPublicOf(swapped.pair),
+				OtherEncryptionKeySignature: vouchFor(swapped.pair, pinPeer),
+				OwnerAccountID:              pinOwnerA,
+				OtherAccountID:              pinPeer,
 			})
 			if resp.Success {
 				t.Fatal("an unexplained key change was wrapped")
@@ -359,8 +377,8 @@ func TestHandleDEKUnwrapAndRewrapForMany_StrictRefusesWholeBatch(t *testing.T) {
 		WrappedForMeB64: fixture.wrapped,
 		OwnerAccountID:  pinOwnerA,
 		Recipients: []proto.DEKRewrapRecipient{
-			{AccountID: pinPeer, PublicKey: verified.pair.PublicKey},
-			{AccountID: pinPeer2, PublicKey: unchecked.pair.PublicKey},
+			vouchedRecipient(verified.pair, pinPeer),
+			vouchedRecipient(unchecked.pair, pinPeer2),
 		},
 	})
 	if resp.Success {

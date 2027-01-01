@@ -419,8 +419,11 @@ KEEPER_KEYCHAIN_SERVICE := com.dragpass.keeper
 KEEPER_KEYCHAIN_ACCOUNTS := \
 	device_key device_id account_binding session_code \
 	keeper_private_key keeper_public_key \
+	keeper_encryption_private_key keeper_encryption_public_key \
 	pending_keeper_private_key pending_keeper_public_key \
+	pending_keeper_encryption_private_key pending_keeper_encryption_public_key \
 	pending_recovery_keeper_private_key pending_recovery_keeper_public_key \
+	pending_recovery_keeper_encryption_private_key pending_recovery_keeper_encryption_public_key \
 	pending_signup_prepare_input pending_signup_personal_device_wrapped_dek \
 	personal_device_wrapped_dek pending_personal_key_bundle \
 	server_public_key_set server_public_key_active_version server_public_key_root_fingerprint \

@@ -299,7 +299,7 @@ func unwrapWithOrgArchiveKey(d Deps, orgID string, encrypted []byte, gc *proto.G
 // HandleArchiveUnwrapAndRewrap is the break-glass re-grant composite. It
 // unwraps an OLD Group DEK that was wrapped to the org archive public key
 // (org_owner_archive grant) with the archive private key, then re-wraps it to
-// a target member's public key. The raw Group DEK lives only briefly in Keeper
+// a target member's encryption key. The raw Group DEK lives only briefly in Keeper
 // memory and is never in the response — same raw-free pattern as
 // HandleDEKRewrapForMember. The archive private key never leaves its slot.
 //
@@ -315,9 +315,9 @@ func HandleArchiveUnwrapAndRewrap(d Deps, req proto.ArchiveUnwrapAndRewrapReques
 	if req.Decision == nil {
 		return deny()
 	}
-	context, _, _, err := archiveRewrapCommitments(req)
+	context, _, _, err := archiveRewrapCommitments(d, req)
 	if err != nil {
-		return deny()
+		return commitmentFailure(d, err, deny())
 	}
 	deadline, err := verifyAndConsumeGroupRewrapDecision(d, *req.Decision, context)
 	if err != nil {
@@ -334,6 +334,14 @@ func HandleArchiveUnwrapAndRewrap(d Deps, req proto.ArchiveUnwrapAndRewrapReques
 	return response
 }
 
+// regrantRecipient is the member a break-glass re-grant is for.
+func regrantRecipient(req proto.ArchiveUnwrapAndRewrapRequest) namedRecipient {
+	return namedRecipient{
+		accountID: req.RecipientAccountID, publicKey: req.RecipientPublicKey,
+		encryptionPublicKey: req.RecipientEncryptionPublicKey, encryptionKeySignature: req.RecipientEncryptionKeySignature,
+	}
+}
+
 func archiveUnwrapAndRewrap(d Deps, req proto.ArchiveUnwrapAndRewrapRequest) proto.BaseResponse {
 	d.Logger.Println("archive unwrap and rewrap request processing...")
 
@@ -341,23 +349,19 @@ func archiveUnwrapAndRewrap(d Deps, req proto.ArchiveUnwrapAndRewrapRequest) pro
 		return errs.Response(err)
 	}
 
-	recipientPubKey, err := crypto.ParsePublicKey(req.RecipientPublicKey)
-	if err != nil {
-		d.Logger.Printf("archive unwrap and rewrap error: failed to parse recipient public key: %v", err)
-		return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse recipient public key: "+err.Error())
-	}
-
+	var target crypto.Wrapper
 	// A re-grant naming the member's account is judged by that member's pin
 	// before the archive key is touched, as dek_rewrap_for_member is.
 	if req.RecipientAccountID != "" {
 		// The owner's own active key is judged as self; the owner binding
 		// is still checked (archiveRegrantPinAccount).
-		pinAccount, selfResp, ok := archiveRegrantPinAccount(d, req.OwnerAccountID, req.RecipientAccountID, recipientPubKey)
-		if !ok {
-			return selfResp
+		recipient, err := resolveAccountRecipient(d, req.OwnerAccountID, regrantRecipient(req))
+		if err != nil {
+			return recipientFailure(d, err, "recipient public key", "recipient_public_key")
 		}
 		if _, pinResp, ok := enforcePeerKeyPins(d, req.OwnerAccountID, []peerKeyPinCheck{{
-			accountID:          pinAccount,
+			accountID:          archiveRegrantPinAccount(recipient),
+			recipient:          recipient,
 			observed:           crypto.AccountKeyFingerprint([]byte(req.RecipientPublicKey)),
 			publicKey:          req.RecipientPublicKey,
 			statements:         req.RotationStatements,
@@ -365,6 +369,17 @@ func archiveUnwrapAndRewrap(d Deps, req proto.ArchiveUnwrapAndRewrapRequest) pro
 		}}); !ok {
 			return pinResp
 		}
+		if target, err = recipient.encryptionKey(); err != nil {
+			return encryptionKeyNotVouched(d)
+		}
+	} else {
+		// A handoff or a rotation: the recipient is an archive key.
+		archiveKey, err := crypto.ArchiveKey.ParsePublic(req.RecipientPublicKey)
+		if err != nil {
+			d.Logger.Printf("archive unwrap and rewrap error: failed to parse recipient public key: %v", err)
+			return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse recipient public key: "+err.Error())
+		}
+		target = archiveKey
 	}
 
 	encrypted, err := base64.StdEncoding.DecodeString(req.WrappedForArchiveB64)
@@ -395,7 +410,7 @@ func archiveUnwrapAndRewrap(d Deps, req proto.ArchiveUnwrapAndRewrapRequest) pro
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, errors.New("unexpected group dek length (want 32)").Error())
 	}
 
-	newEncrypted, err := wrapGrant(recipientPubKey, groupDEK, req.GrantContext)
+	newEncrypted, err := wrapGrant(target, groupDEK, req.GrantContext)
 	if err != nil {
 		d.Logger.Printf("archive unwrap and rewrap error: RSA-OAEP encrypt failed: %v", err)
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "RSA-OAEP encrypt failed: "+err.Error())

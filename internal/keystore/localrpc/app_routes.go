@@ -124,14 +124,16 @@ type appGenerate struct {
 
 // appMemberRewrap always names both accounts, so the pin is always enforced.
 type appMemberRewrap struct {
-	WrappedForMeB64    string                       `json:"wrapped_for_me_b64"`
-	OtherPublicKey     string                       `json:"other_public_key"`
-	Operation          string                       `json:"operation,omitempty"`
-	SourceKind         string                       `json:"source_kind,omitempty"`
-	Decision           *proto.GroupRewrapDecision   `json:"decision,omitempty"`
-	OwnerAccountID     string                       `json:"owner_account_id"`
-	OtherAccountID     string                       `json:"other_account_id"`
-	RotationStatements []proto.KeyRotationStatement `json:"rotation_statements,omitempty"`
+	WrappedForMeB64             string                       `json:"wrapped_for_me_b64"`
+	OtherPublicKey              string                       `json:"other_public_key"`
+	OtherEncryptionPublicKey    string                       `json:"other_encryption_public_key,omitempty"`
+	OtherEncryptionKeySignature string                       `json:"other_encryption_key_signature,omitempty"`
+	Operation                   string                       `json:"operation,omitempty"`
+	SourceKind                  string                       `json:"source_kind,omitempty"`
+	Decision                    *proto.GroupRewrapDecision   `json:"decision,omitempty"`
+	OwnerAccountID              string                       `json:"owner_account_id"`
+	OtherAccountID              string                       `json:"other_account_id"`
+	RotationStatements          []proto.KeyRotationStatement `json:"rotation_statements,omitempty"`
 	// The peer's enrollment proof, which a first pin needs under Key
 	// Transparency (protocol.md, "First peer pin with Key Transparency").
 	EnrollmentEvidence *proto.KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
@@ -152,15 +154,18 @@ type appManyRewrap struct {
 }
 
 // appManyRecipient without an account id is pin-exempt, as it is on the
-// Native Messaging path: either this Keeper's own key (checked here against
-// the active key) or the org archive key, which is an org resource with no
+// Native Messaging path: either this Keeper's own account (its signing key is
+// checked here against the active one, and Keeper wraps to its own encryption
+// key) or the org archive key, which is an org resource with no
 // account to pin (threat model §4.11 accepted gap).
 type appManyRecipient struct {
-	AccountID          string                         `json:"account_id,omitempty"`
-	PublicKey          string                         `json:"public_key"`
-	RotationStatements []proto.KeyRotationStatement   `json:"rotation_statements,omitempty"`
-	EnrollmentEvidence *proto.KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
-	OrgArchive         bool                           `json:"org_archive,omitempty"`
+	AccountID              string                         `json:"account_id,omitempty"`
+	PublicKey              string                         `json:"public_key"`
+	EncryptionPublicKey    string                         `json:"encryption_public_key,omitempty"`
+	EncryptionKeySignature string                         `json:"encryption_key_signature,omitempty"`
+	RotationStatements     []proto.KeyRotationStatement   `json:"rotation_statements,omitempty"`
+	EnrollmentEvidence     *proto.KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
+	OrgArchive             bool                           `json:"org_archive,omitempty"`
 }
 
 func bindGenerateToOwnKey(s *Server, ctx context.Context, input any) (any, error) {
@@ -178,16 +183,18 @@ func bindMemberRewrap(_ *Server, _ context.Context, input any) (any, error) {
 		return nil, errAppRouteRefused
 	}
 	return proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64:    in.WrappedForMeB64,
-		OtherPublicKey:     in.OtherPublicKey,
-		Operation:          in.Operation,
-		SourceKind:         in.SourceKind,
-		Decision:           in.Decision,
-		OwnerAccountID:     in.OwnerAccountID,
-		OtherAccountID:     in.OtherAccountID,
-		RotationStatements: in.RotationStatements,
-		EnrollmentEvidence: in.EnrollmentEvidence,
-		GrantContext:       in.GrantContext,
+		WrappedForMeB64:             in.WrappedForMeB64,
+		OtherPublicKey:              in.OtherPublicKey,
+		OtherEncryptionPublicKey:    in.OtherEncryptionPublicKey,
+		OtherEncryptionKeySignature: in.OtherEncryptionKeySignature,
+		Operation:                   in.Operation,
+		SourceKind:                  in.SourceKind,
+		Decision:                    in.Decision,
+		OwnerAccountID:              in.OwnerAccountID,
+		OtherAccountID:              in.OtherAccountID,
+		RotationStatements:          in.RotationStatements,
+		EnrollmentEvidence:          in.EnrollmentEvidence,
+		GrantContext:                in.GrantContext,
 	}, nil
 }
 
@@ -223,11 +230,13 @@ func bindManyRewrap(s *Server, ctx context.Context, input any) (any, error) {
 			}
 		}
 		recipients = append(recipients, proto.DEKRewrapRecipient{
-			AccountID:          recipient.AccountID,
-			PublicKey:          recipient.PublicKey,
-			RotationStatements: recipient.RotationStatements,
-			EnrollmentEvidence: recipient.EnrollmentEvidence,
-			OrgArchive:         recipient.OrgArchive,
+			AccountID:              recipient.AccountID,
+			PublicKey:              recipient.PublicKey,
+			EncryptionPublicKey:    recipient.EncryptionPublicKey,
+			EncryptionKeySignature: recipient.EncryptionKeySignature,
+			RotationStatements:     recipient.RotationStatements,
+			EnrollmentEvidence:     recipient.EnrollmentEvidence,
+			OrgArchive:             recipient.OrgArchive,
 		})
 	}
 	return proto.DEKUnwrapAndRewrapForManyRequest{

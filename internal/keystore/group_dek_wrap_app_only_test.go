@@ -11,6 +11,7 @@ import (
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 const (
@@ -28,7 +29,7 @@ func groupDEKWrapFrames(t *testing.T, app *App) map[string][]byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ownKey, err := cryptotest.ParsePublicKey(ownPEM)
+	ownKey, err := cryptotest.ParsePublicKey(testdouble.EncryptionPairOf(ownPEM).PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}

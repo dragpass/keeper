@@ -20,6 +20,7 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/localrpc"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/recoverykey"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 const (
@@ -320,6 +321,17 @@ func TestOperatorCommandKeepsAWrongKeyLocalAndEndsAfterFive(t *testing.T) {
 	r.checkClean(t, nil)
 }
 
+// accountBundle is the plaintext of the wrapped key of the account whose
+// signing pair is given.
+func accountBundle(t *testing.T, signing *crypto.KeyPair) []byte {
+	t.Helper()
+	bundle, err := recoverykey.BuildBundle([]byte(signing.PrivateKey), []byte(testdouble.EncryptionPairOf(signing.PublicKey).PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bundle
+}
+
 // recordRun also returns the public half of the account key in the wrapped key.
 func recordRun(t *testing.T, wrappedWith, alias string, lines ...string) (*commandRun, string) {
 	t.Helper()
@@ -331,7 +343,7 @@ func recordRun(t *testing.T, wrappedWith, alias string, lines ...string) (*comma
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, err := crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, []byte(pair.PrivateKey))
+	wrapped, err := crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, accountBundle(t, pair))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +414,7 @@ func TestOperatorCommandWipesTheOpenedAccountKey(t *testing.T) {
 		}
 	}
 	newWrapKey := func() []byte { return bytes.Repeat([]byte{7}, 32) }
-	wrapped, err := crypto.AESGCMEncryptBase64(rand.Reader, newWrapKey(), []byte(pair.PrivateKey))
+	wrapped, err := crypto.AESGCMEncryptBase64(rand.Reader, newWrapKey(), accountBundle(t, pair))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,6 +429,19 @@ func TestOperatorCommandWipesTheOpenedAccountKey(t *testing.T) {
 		t.Fatal("opened something that is not a wrapped key")
 	}
 	wiped("the wrap key after a failure", wrapKey)
+	barePEM, err := crypto.AESGCMEncryptBase64(rand.Reader, newWrapKey(), []byte(pair.PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := openAccountKey(newWrapKey(), barePEM); err == nil || got != nil {
+		t.Fatal("opened a bare PEM, the form before the recovery bundle")
+	}
+	for name, bundle := range map[string][]byte{"the bundle": accountBundle(t, pair), "the bundle after a failure": []byte(pair.PrivateKey)} {
+		if _, err := signingKeyOfBundle(bundle); (err != nil) != (name != "the bundle") {
+			t.Fatalf("%s: %v", name, err)
+		}
+		wiped(name, bundle)
+	}
 
 	if _, err := parseAccountKey(opened); err != nil {
 		t.Fatal(err)
@@ -432,7 +457,7 @@ func TestOperatorCommandWipesTheOpenedAccountKey(t *testing.T) {
 		"the account key":                 crypto.AccountKeyFingerprint([]byte(pair.PublicKey)),
 		"the account key after a failure": strings.Repeat("ab", 32),
 	} {
-		accountKey, err := crypto.ParsePrivateKey(pair.PrivateKey)
+		accountKey, err := crypto.AccountSigningKey.ParsePrivate(pair.PrivateKey)
 		if err != nil {
 			t.Fatal(err)
 		}

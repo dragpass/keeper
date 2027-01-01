@@ -1,4 +1,4 @@
-// Sign-in with an account key a signup or RK24 recovery staged, for a device
+// Sign-in with an account signing key a signup or RK24 recovery staged, for a device
 // whose page was lost after the server accepted the key and before
 // save_session_code promoted it (App recovery, "page lost" case). Nothing
 // here writes: the key becomes active only when the server's session code
@@ -36,12 +36,14 @@ func HandleAuthLoginPendingSignAlias(d Deps, req proto.AuthLoginPendingSignAlias
 	payload := fmt.Sprintf("%s:%d", req.Alias, timestamp)
 	candidates := make([]proto.AuthLoginPendingCandidate, 0, len(staged))
 	for _, pair := range staged {
-		signature, response := signWithStagedKey(pair, payload)
+		signature, response := signWithStagedKey(pair, func(key *memguard.LockedBuffer) (string, error) {
+			return signDataSecure(key, payload)
+		})
 		if !response.Success {
 			return response
 		}
 		candidates = append(candidates, proto.AuthLoginPendingCandidate{
-			PublicKeyFingerprint: crypto.AccountKeyFingerprint([]byte(pair.PublicKey)),
+			PublicKeyFingerprint: crypto.AccountKeyFingerprint([]byte(pair.SigningPublicKey)),
 			Signature:            signature,
 		})
 	}
@@ -65,7 +67,8 @@ func HandleAuthLoginPendingSignChallenge(d Deps, req proto.AuthLoginPendingSignC
 	secure.WipeString(&req.Password)
 	defer passwordBuffer.Destroy()
 
-	if ok, resp := verifyServerSig(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "pending challenge signing"); !ok {
+	challenge, resp, ok := acceptAccountChallenge(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "pending challenge signing")
+	if !ok {
 		return resp
 	}
 	binding := proto.LoginAccountKeyBinding(req.ChallengeToken, req.AccountKeyFingerprint)
@@ -73,8 +76,7 @@ func HandleAuthLoginPendingSignChallenge(d Deps, req proto.AuthLoginPendingSignC
 		return resp
 	}
 
-	if active, err := keychain.GetPublicKey(d.Store); err == nil &&
-		crypto.AccountKeyFingerprint([]byte(active)) == req.AccountKeyFingerprint {
+	if activeKeySignsAs(d, req.AccountKeyFingerprint) {
 		return errs.CodeResponse(errs.ErrCodeValidation, "the active key is the account key; sign in with it")
 	}
 	staged, err := keychain.StagedAccountKeypairs(d.Store)
@@ -83,7 +85,7 @@ func HandleAuthLoginPendingSignChallenge(d Deps, req proto.AuthLoginPendingSignC
 	}
 	var match *keychain.StagedAccountKeypair
 	for i := range staged {
-		if crypto.AccountKeyFingerprint([]byte(staged[i].PublicKey)) == req.AccountKeyFingerprint {
+		if crypto.AccountKeyFingerprint([]byte(staged[i].SigningPublicKey)) == req.AccountKeyFingerprint {
 			match = &staged[i]
 			break
 		}
@@ -101,17 +103,35 @@ func HandleAuthLoginPendingSignChallenge(d Deps, req proto.AuthLoginPendingSignC
 	}
 	secure.Zeroize(dek)
 
-	signature, response := signWithStagedKey(*match, req.ChallengeToken)
+	signature, response := signWithStagedKey(*match, challenge.sign)
 	if !response.Success {
 		return response
 	}
 	return proto.BaseResponse{Success: true, Data: proto.SignChallengeTokenResponseData{Signature: signature}}
 }
 
-func signWithStagedKey(pair keychain.StagedAccountKeypair, data string) (string, proto.BaseResponse) {
-	keyBuffer := memguard.NewBufferFromBytes([]byte(pair.PrivateKey))
+// activeKeySignsAs reports whether the active signing key has the fingerprint
+// and can sign. A promotion that stopped before its last write left the
+// account's public key active without its private key; the staged keys are
+// then the only ones to sign in with. The key is read only to learn that and
+// is destroyed at once.
+func activeKeySignsAs(d Deps, fingerprint string) bool {
+	public, err := keychain.GetPublicKey(d.Store)
+	if err != nil || crypto.AccountKeyFingerprint([]byte(public)) != fingerprint {
+		return false
+	}
+	private, err := getSigningPrivateKeySecure(d.Store)
+	if err != nil {
+		return false
+	}
+	private.Destroy()
+	return true
+}
+
+func signWithStagedKey(pair keychain.StagedAccountKeypair, sign func(*memguard.LockedBuffer) (string, error)) (string, proto.BaseResponse) {
+	keyBuffer := memguard.NewBufferFromBytes([]byte(pair.SigningPrivateKey))
 	defer keyBuffer.Destroy()
-	signature, err := signDataSecure(keyBuffer, data)
+	signature, err := sign(keyBuffer)
 	if err != nil {
 		return "", errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to sign with the staged key")
 	}

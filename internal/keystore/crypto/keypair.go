@@ -92,7 +92,7 @@ func ParsePrivateKeyDER(der []byte) (*PrivateKey, error) {
 
 // ParsePublicKey parses a PEM encoded public key that some role accepts: it
 // refuses a key below the size every role requires. Where the use is known,
-// parse with its role (AccountKey.ParsePublic and so on), which may be
+// parse with its role (ArchiveKey.ParsePublic and so on), which may be
 // stricter.
 func ParsePublicKey(publicKeyPEM string) (*PublicKey, error) {
 	return anyRole.ParsePublic(publicKeyPEM)
@@ -102,8 +102,8 @@ func ParsePublicKey(publicKeyPEM string) (*PublicKey, error) {
 var anyRole = PEMRole{name: "public key"}
 
 // PublicKeyToPEM converts a public key to PEM format
-func PublicKeyToPEM(publicKey *PublicKey) (string, error) {
-	publicKeyDER, err := x509.MarshalPKIXPublicKey(publicKey.rsa)
+func PublicKeyToPEM(publicKey AnyPublicKey) (string, error) {
+	publicKeyDER, err := x509.MarshalPKIXPublicKey(publicKey.public().rsa)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal public key: %v", err)
 	}
@@ -117,17 +117,17 @@ func PublicKeyToPEM(publicKey *PublicKey) (string, error) {
 }
 
 // VerifySignature verifies the signature of the data.
-func VerifySignature(publicKey *PublicKey, data string, signature []byte) error {
+func VerifySignature(publicKey Verifier, data string, signature []byte) error {
 	return publicKey.Verify([]byte(data), signature)
 }
 
 // SignData signs the given data.
-func SignData(privateKey *PrivateKey, data string) ([]byte, error) {
+func SignData(privateKey Signer, data string) ([]byte, error) {
 	return privateKey.Sign([]byte(data))
 }
 
 // DecryptData decrypts the given encrypted data using the provided private key
-func DecryptData(privateKey *PrivateKey, encryptedData []byte) ([]byte, error) {
+func DecryptData(privateKey Unwrapper, encryptedData []byte) ([]byte, error) {
 	return DecryptDataWithLabel(privateKey, encryptedData, nil)
 }
 
@@ -135,7 +135,7 @@ func DecryptData(privateKey *PrivateKey, encryptedData []byte) ([]byte, error) {
 // the empty label, byte-identical to DecryptData. A grant wrapped under one
 // label does not open under another, which is what binds an audit-only Group
 // DEK grant to its policy.
-func DecryptDataWithLabel(privateKey *PrivateKey, encryptedData, label []byte) ([]byte, error) {
+func DecryptDataWithLabel(privateKey Unwrapper, encryptedData, label []byte) ([]byte, error) {
 	return privateKey.Unwrap(encryptedData, label)
 }
 
@@ -143,16 +143,15 @@ func DecryptDataWithLabel(privateKey *PrivateKey, encryptedData, label []byte) (
 // Today that is RSA-OAEP with SHA-256 (MGF1-SHA256, empty label),
 // interoperable with Web Crypto API (RSA-OAEP + hash=SHA-256).
 //
-// Used by Group DEK wrapping: Extension sends Group DEK raw 32B to Keeper
-// together with the recipient member's public key PEM, and receives the
-// wrapped ciphertext back. The plaintext Group DEK never leaves the Keeper
+// Used by Group DEK wrapping: the recipient is an account's encryption key or
+// an archive key, and the caller receives the wrapped ciphertext back. The plaintext Group DEK never leaves the Keeper
 // process unless it was the caller's own copy to begin with (the caller
 // typically already holds it in the session cache).
-func EncryptData(publicKey *PublicKey, plaintext []byte) ([]byte, error) {
+func EncryptData(publicKey Wrapper, plaintext []byte) ([]byte, error) {
 	return EncryptDataWithLabel(publicKey, plaintext, nil)
 }
 
 // EncryptDataWithLabel is EncryptData with a wrap label (nil = empty).
-func EncryptDataWithLabel(publicKey *PublicKey, plaintext, label []byte) ([]byte, error) {
+func EncryptDataWithLabel(publicKey Wrapper, plaintext, label []byte) ([]byte, error) {
 	return publicKey.Wrap(plaintext, label)
 }

@@ -134,10 +134,11 @@ func TestMLSKeyPackageGenerate_TwoProcessesAPromoteWaitsForTheGeneration(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed, _ := json.Marshal(map[string]string{
-		config.Service + "|" + config.DragPassKeeperPrivateKey: account.PrivateKey,
-		config.Service + "|" + config.DragPassKeeperPublicKey:  account.PublicKey,
-	})
+	entries := map[string]string{}
+	for name, value := range testdouble.ActiveAccountKeyItems(account, testdouble.AccountID) {
+		entries[config.Service+"|"+name] = value
+	}
+	seed, _ := json.Marshal(entries)
 	if err := os.WriteFile(storePath, seed, 0o600); err != nil {
 		t.Fatal(err)
 	}

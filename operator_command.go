@@ -313,7 +313,7 @@ func proveRecoveryKey(data proto.OperatorCommandReadData, request proto.Operator
 	return answer, nil
 }
 
-// signVerifierWithAccountKey opens the account key with the typed RK24 and
+// signVerifierWithAccountKey opens the account's signing key with the typed RK24 and
 // signs the new public key with it. It happens here and not in the running
 // Keeper, which cannot tell this command from another program that holds the
 // local secret and would sign any key for it. The signature is the account
@@ -336,20 +336,34 @@ func signVerifierWithAccountKey(data proto.OperatorCommandReadData, request prot
 	return signVerifier(accountKey, request, publicKeyB64)
 }
 
-// openAccountKey wipes wrapKey. The caller wipes the PEM it returns.
+// openAccountKey returns the PEM of the account's signing key, its identity,
+// from the recovery bundle. It wipes wrapKey, the bundle and the encryption
+// key, which nothing here needs. The caller wipes the PEM it returns.
 func openAccountKey(wrapKey []byte, wrappedKeeperB64 string) ([]byte, error) {
 	defer secure.Zeroize(wrapKey)
-	return crypto.AESGCMDecryptBase64(wrapKey, wrappedKeeperB64)
+	bundle, err := crypto.AESGCMDecryptBase64(wrapKey, wrappedKeeperB64)
+	if err != nil {
+		return nil, err
+	}
+	return signingKeyOfBundle(bundle)
+}
+
+// signingKeyOfBundle wipes bundle. The caller wipes the PEM it returns.
+func signingKeyOfBundle(bundle []byte) ([]byte, error) {
+	defer secure.Zeroize(bundle)
+	signingKey, encryptionKey, err := recoverykey.ParseBundle(bundle)
+	secure.Zeroize(encryptionKey)
+	return signingKey, err
 }
 
 // parseAccountKey wipes opened. The caller wipes the key it returns.
-func parseAccountKey(opened []byte) (*crypto.PrivateKey, error) {
+func parseAccountKey(opened []byte) (*crypto.SigningPrivateKey, error) {
 	defer secure.Zeroize(opened)
-	return crypto.ParsePrivateKey(string(opened))
+	return crypto.AccountSigningKey.ParsePrivate(string(opened))
 }
 
 // signVerifier wipes accountKey.
-func signVerifier(accountKey *crypto.PrivateKey, request proto.OperatorRecoveryRequest, publicKeyB64 string) (string, error) {
+func signVerifier(accountKey *crypto.SigningPrivateKey, request proto.OperatorRecoveryRequest, publicKeyB64 string) (string, error) {
 	defer accountKey.Wipe()
 	public, err := crypto.PublicKeyToPEM(accountKey.Public())
 	if err != nil {

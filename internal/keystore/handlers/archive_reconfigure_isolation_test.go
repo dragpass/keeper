@@ -88,6 +88,7 @@ func signedArchiveRegrant(t *testing.T, f *auditFixture, operation, sourcePublic
 		}
 	} else {
 		req.RecipientAccountID = archivePinMember
+		req.RecipientEncryptionPublicKey, req.RecipientEncryptionKeySignature = encryptionPublicOf(f.pair), vouchFor(f.pair, archivePinMember)
 	}
 	prepared := HandleGroupRewrapPrepare(f.deps, proto.GroupRewrapPrepareRequest{Operation: operation, SourceKind: "stored_archive", TokenID: "66666666-6666-4666-8666-666666666666", SessionIssuedAtNanos: 123, Archive: &req})
 	if !prepared.Success {

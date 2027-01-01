@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
-	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -40,15 +39,11 @@ func newWrapFixture(t *testing.T) wrapFixture {
 	t.Helper()
 	deps, _, store := newTestDeps(t)
 	myPubPEM, _ := setupHandlerKeyPair(t, store)
-	myPub, err := cryptotest.ParsePublicKey(myPubPEM)
-	if err != nil {
-		t.Fatalf("ParsePublicKey: %v", err)
-	}
 	dek := make([]byte, 32)
 	for i := range dek {
 		dek[i] = byte(i)
 	}
-	sealed, err := crypto.EncryptData(cryptotest.Public(myPub), dek)
+	sealed, err := crypto.EncryptData(encryptionKeyOf(t, myPubPEM), dek)
 	if err != nil {
 		t.Fatalf("EncryptData: %v", err)
 	}
@@ -72,10 +67,12 @@ func TestHandleDEKRewrapForMember_FirstWrapPinsTOFU(t *testing.T) {
 	peer := newTrustKey(t)
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if !resp.Success {
 		t.Fatalf("first wrap failed: %s", resp.Error)
@@ -107,20 +104,24 @@ func TestHandleDEKRewrapForMember_UnexplainedKeyChangeRefused(t *testing.T) {
 	original, swapped := newTrustKey(t), newTrustKey(t)
 
 	first := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  original.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              original.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(original.pair),
+		OtherEncryptionKeySignature: vouchFor(original.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if !first.Success {
 		t.Fatalf("first wrap failed: %s", first.Error)
 	}
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  swapped.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              swapped.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(swapped.pair),
+		OtherEncryptionKeySignature: vouchFor(swapped.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	})
 	if resp.Success {
 		t.Fatal("wrap succeeded against a key that changed with no rotation chain")
@@ -163,19 +164,23 @@ func TestHandleDEKRewrapForMember_ValidChainRotatesPin(t *testing.T) {
 	original, next := newTrustKey(t), newTrustKey(t)
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  original.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              original.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(original.pair),
+		OtherEncryptionKeySignature: vouchFor(original.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	}); !resp.Success {
 		t.Fatalf("first wrap failed: %s", resp.Error)
 	}
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  next.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              next.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
+		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 		RotationStatements: []proto.KeyRotationStatement{
 			statementFor(t, original, next, pinPeer, proto.KeyRotationReasonVoluntary),
 		},
@@ -254,8 +259,8 @@ func TestHandleDEKUnwrapAndRewrapForMany_RefusesWholeBatch(t *testing.T) {
 		WrappedForMeB64: fixture.wrapped,
 		OwnerAccountID:  pinOwnerA,
 		Recipients: []proto.DEKRewrapRecipient{
-			{AccountID: pinPeer, PublicKey: good.pair.PublicKey},
-			{AccountID: pinPeer2, PublicKey: original.pair.PublicKey},
+			vouchedRecipient(good.pair, pinPeer),
+			vouchedRecipient(original.pair, pinPeer2),
 		},
 	})
 	if !seed.Success {
@@ -271,8 +276,8 @@ func TestHandleDEKUnwrapAndRewrapForMany_RefusesWholeBatch(t *testing.T) {
 		WrappedForMeB64: fixture.wrapped,
 		OwnerAccountID:  pinOwnerA,
 		Recipients: []proto.DEKRewrapRecipient{
-			{AccountID: pinPeer, PublicKey: good.pair.PublicKey},
-			{AccountID: pinPeer2, PublicKey: swapped.pair.PublicKey},
+			vouchedRecipient(good.pair, pinPeer),
+			vouchedRecipient(swapped.pair, pinPeer2),
 		},
 	})
 	if resp.Success {
@@ -302,7 +307,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_ExemptRecipient(t *testing.T) {
 		WrappedForMeB64: fixture.wrapped,
 		OwnerAccountID:  pinOwnerA,
 		Recipients: []proto.DEKRewrapRecipient{
-			{AccountID: pinPeer, PublicKey: member.pair.PublicKey},
+			vouchedRecipient(member.pair, pinPeer),
 			{PublicKey: archive.pair.PublicKey, OrgArchive: true},
 		},
 	})
@@ -393,10 +398,12 @@ func TestHandlePeerKeyPinGetAndList(t *testing.T) {
 	}
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  peer.pair.PublicKey,
-		OwnerAccountID:  pinOwnerA,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
 	}); !resp.Success {
 		t.Fatalf("wrap failed: %s", resp.Error)
 	}
@@ -540,10 +547,12 @@ func TestPeerKeyPin_OwnerScopeDoesNotLeak(t *testing.T) {
 	}
 	switchPeerKeyOwner(t, fixture.deps)
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped,
-		OtherPublicKey:  keyB.pair.PublicKey,
-		OwnerAccountID:  pinOwnerB,
-		OtherAccountID:  pinPeer,
+		WrappedForMeB64:             fixture.wrapped,
+		OtherPublicKey:              keyB.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(keyB.pair),
+		OtherEncryptionKeySignature: vouchFor(keyB.pair, pinPeer),
+		OwnerAccountID:              pinOwnerB,
+		OtherAccountID:              pinPeer,
 	}); !resp.Success {
 		t.Fatalf("owner B wrap failed: %s", resp.Error)
 	}

@@ -13,7 +13,7 @@ import (
 )
 
 // The key purpose fixes the operation; member authority cannot authorize handoff.
-func archiveRewrapCommitments(req proto.ArchiveUnwrapAndRewrapRequest) (groupRewrapContext, string, []proto.RewrapRecipientCommitment, error) {
+func archiveRewrapCommitments(d Deps, req proto.ArchiveUnwrapAndRewrapRequest) (groupRewrapContext, string, []proto.RewrapRecipientCommitment, error) {
 	invalid := errors.New("invalid archive member regrant")
 	if req.Validate() != nil || req.GrantContext == nil || req.OwnerAccountID == "" || (req.RecipientAccountID == "" && req.ArchiveRecipientAccountID == "" && !req.ToStagedArchiveKey) || req.OrgID != req.GrantContext.OrgID {
 		return groupRewrapContext{}, "", nil, invalid
@@ -29,8 +29,14 @@ func archiveRewrapCommitments(req proto.ArchiveUnwrapAndRewrapRequest) (groupRew
 	if err != nil {
 		return groupRewrapContext{}, "", nil, invalid
 	}
-	fp, err := crypto.RewrapKeyFingerprint(req.RecipientPublicKey)
-	if err != nil {
+	// A member is wrapped to on its encryption key; the two other operations
+	// wrap to an archive key, which is one key.
+	var fp string
+	if operation == "archive_member_regrant" {
+		if fp, err = accountCommitmentFingerprint(d, req.OwnerAccountID, regrantRecipient(req)); err != nil {
+			return groupRewrapContext{}, "", nil, err
+		}
+	} else if fp, err = crypto.RewrapKeyFingerprint(req.RecipientPublicKey); err != nil {
 		return groupRewrapContext{}, "", nil, invalid
 	}
 	recipients := []proto.RewrapRecipientCommitment{{Kind: "account", AccountID: recipient, KeyFingerprint: fp}}

@@ -35,19 +35,36 @@ func newResetDeps(t *testing.T) (Deps, *testdouble.MemoryLogger, *testdouble.Mem
 	return newTestDeps(t)
 }
 
+// resetEncryptionSlots are the account encryption key items, which the
+// keychain package writes only as part of a whole set.
+var resetEncryptionSlots = []string{
+	config.DragPassKeeperEncryptionPrivateKey,
+	config.DragPassKeeperEncryptionPublicKey,
+	config.PendingDragPassKeeperEncryptionPrivateKey,
+	config.PendingDragPassKeeperEncryptionPublicKey,
+	config.PendingRecoveryKeeperEncryptionPrivateKey,
+	config.PendingRecoveryKeeperEncryptionPublicKey,
+}
+
 // seedAllIdentitySlots writes every account-scoped slot plus the preserved
 // server key state, returning sentinel values for log assertions.
 func seedAllIdentitySlots(t *testing.T, store keychain.SecretStore) map[string]string {
 	t.Helper()
 	sentinels := map[string]string{
-		config.DragPassKeeperPrivateKey:        "PRIV_KEY_PEM_DO_NOT_LEAK",
-		config.DragPassKeeperPublicKey:         "PUB_KEY_PEM_DO_NOT_LEAK",
-		config.PendingDragPassKeeperPrivateKey: "PENDING_PRIV_PEM_DO_NOT_LEAK",
-		config.PendingDragPassKeeperPublicKey:  "PENDING_PUB_PEM_DO_NOT_LEAK",
-		config.PendingSignupPrepareInput:       "SIGNUP_INPUT_RECORD_DO_NOT_LEAK",
-		config.SessionCode:                     "SESSION_CODE_DO_NOT_LEAK",
-		config.PersonalDeviceWrappedDEK:        "PERSONAL_WRAPPED_DEK_DO_NOT_LEAK",
-		config.DeviceKey:                       "DEVICE_KEY_B64_DO_NOT_LEAK",
+		config.DragPassKeeperPrivateKey:                  "PRIV_KEY_PEM_DO_NOT_LEAK",
+		config.DragPassKeeperPublicKey:                   "PUB_KEY_PEM_DO_NOT_LEAK",
+		config.PendingDragPassKeeperPrivateKey:           "PENDING_PRIV_PEM_DO_NOT_LEAK",
+		config.PendingDragPassKeeperPublicKey:            "PENDING_PUB_PEM_DO_NOT_LEAK",
+		config.PendingSignupPrepareInput:                 "SIGNUP_INPUT_RECORD_DO_NOT_LEAK",
+		config.SessionCode:                               "SESSION_CODE_DO_NOT_LEAK",
+		config.PersonalDeviceWrappedDEK:                  "PERSONAL_WRAPPED_DEK_DO_NOT_LEAK",
+		config.DeviceKey:                                 "DEVICE_KEY_B64_DO_NOT_LEAK",
+		config.DragPassKeeperEncryptionPrivateKey:        "DRAGPASSKEEPERENCRYPTIONPRIVATEKEY_DO_NOT_LEAK",
+		config.DragPassKeeperEncryptionPublicKey:         "DRAGPASSKEEPERENCRYPTIONPUBLICKEY_DO_NOT_LEAK",
+		config.PendingDragPassKeeperEncryptionPrivateKey: "PENDINGDRAGPASSKEEPERENCRYPTIONPRIVATEKEY_DO_NOT_LEAK",
+		config.PendingDragPassKeeperEncryptionPublicKey:  "PENDINGDRAGPASSKEEPERENCRYPTIONPUBLICKEY_DO_NOT_LEAK",
+		config.PendingRecoveryKeeperEncryptionPrivateKey: "PENDINGRECOVERYKEEPERENCRYPTIONPRIVATEKEY_DO_NOT_LEAK",
+		config.PendingRecoveryKeeperEncryptionPublicKey:  "PENDINGRECOVERYKEEPERENCRYPTIONPUBLICKEY_DO_NOT_LEAK",
 	}
 	save := map[string]func(keychain.SecretStore, string) error{
 		config.DragPassKeeperPrivateKey:        keychain.SavePrivateKey,
@@ -61,6 +78,11 @@ func seedAllIdentitySlots(t *testing.T, store keychain.SecretStore) map[string]s
 	}
 	for name, fn := range save {
 		if err := fn(store, sentinels[name]); err != nil {
+			t.Fatalf("test setup: save %s: %v", name, err)
+		}
+	}
+	for _, name := range resetEncryptionSlots {
+		if err := store.Set(config.Service, name, sentinels[name]); err != nil {
 			t.Fatalf("test setup: save %s: %v", name, err)
 		}
 	}
@@ -115,6 +137,7 @@ func TestResetDeviceIdentity_AllSlots_ClearsEverythingButServerKey(t *testing.T)
 		config.PersonalDeviceWrappedDEK,
 		config.DeviceKey,
 	}
+	want = append(want, resetEncryptionSlots...)
 	got := clearedList(t, resp)
 	assertSameSet(t, want, got)
 

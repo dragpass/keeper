@@ -101,9 +101,10 @@ func start(t *testing.T) *keeper {
 		t.Fatal(err)
 	}
 	store := testdouble.NewMemorySecretStore()
+	if err := testdouble.SaveActiveAccountKeys(store, pair, accountID); err != nil {
+		t.Fatal(err)
+	}
 	for k, v := range map[string]string{
-		config.DragPassKeeperPrivateKey:                     pair.PrivateKey,
-		config.DragPassKeeperPublicKey:                      pair.PublicKey,
 		config.DragPassServerPublicKeyVersionedPrefix + "1": serverPEM,
 		config.DragPassServerPublicKeyActiveVersion:         "1",
 		config.DeviceID: deviceID,
@@ -158,7 +159,7 @@ func start(t *testing.T) *keeper {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
-	return &keeper{t: t, in: in, out: bufio.NewReader(out), err: stderr, pub: pair.PublicKey}
+	return &keeper{t: t, in: in, out: bufio.NewReader(out), err: stderr, pub: testdouble.EncryptionPairOf(pair.PublicKey).PublicKey}
 }
 
 func (k *keeper) call(action string, payload any) response {

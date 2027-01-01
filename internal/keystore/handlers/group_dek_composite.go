@@ -2,10 +2,11 @@
 // that keep the Group DEK out of the Extension JS heap during admin flows.
 //
 //   - HandleGroupDEKGenerateAndOpen: generate new raw 32B inside the Keeper →
-//     register with GroupSessionStore → RSA-OAEP wrap with my public key. The
+//     register with GroupSessionStore → RSA-OAEP wrap with my encryption key. The
 //     response carries only the handle + wrappedForMe. raw is not included.
-//   - HandleDEKRewrapForMember: unwrap my wrapped DEK with the Keychain private
-//     key → RSA-OAEP wrap with the other party's public key. The response
+//   - HandleDEKRewrapForMember: unwrap my wrapped DEK with the Keychain
+//     encryption private key → RSA-OAEP wrap with the other party's encryption
+//     key. The response
 //     carries only wrappedForOther.
 
 package handlers
@@ -25,8 +26,8 @@ import (
 
 // HandleGroupDEKGenerateAndOpen generates a raw 32B Group DEK inside the
 // Keeper, registers it with the GroupSessionStore, and simultaneously
-// RSA-OAEP-wraps it with this Keeper's own public key for return. A
-// my_public_key that is not this Keeper's key is refused. The raw bytes are
+// RSA-OAEP-wraps it with this Keeper's own encryption key for return. A
+// my_public_key that is not this Keeper's signing key is refused. The raw bytes are
 // not included in the response and do not reside in the Extension JS heap.
 func HandleGroupDEKGenerateAndOpen(d Deps, req proto.GroupDEKGenerateAndOpenRequest) proto.BaseResponse {
 	d.Logger.Println("group dek generate and open request processing...")
@@ -35,13 +36,13 @@ func HandleGroupDEKGenerateAndOpen(d Deps, req proto.GroupDEKGenerateAndOpenRequ
 		return errs.Response(err)
 	}
 
-	myPubKey, err := crypto.AccountKey.ParsePublic(req.MyPublicKey)
+	me, err := resolveAccountRecipient(d, "", namedRecipient{publicKey: req.MyPublicKey})
 	if err != nil {
-		d.Logger.Printf("group dek generate error: failed to parse my public key: %v", err)
-		return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse my public key: "+err.Error())
+		return recipientFailure(d, err, "my public key", "my_public_key")
 	}
-	if resp, ok := requireOwnTargetWithoutAccount(d, myPubKey, "my_public_key"); !ok {
-		return resp
+	myKey, err := me.encryptionKey()
+	if err != nil {
+		return encryptionKeyNotVouched(d)
 	}
 
 	rawDEK := make([]byte, 32)
@@ -50,7 +51,7 @@ func HandleGroupDEKGenerateAndOpen(d Deps, req proto.GroupDEKGenerateAndOpenRequ
 		return errs.CodeResponse(errs.ErrCodeInternal, "rand failed: "+err.Error())
 	}
 
-	encrypted, err := wrapGrant(myPubKey, rawDEK, req.GrantContext)
+	encrypted, err := wrapGrant(myKey, rawDEK, req.GrantContext)
 	if err != nil {
 		secure.Zeroize(rawDEK)
 		d.Logger.Printf("group dek generate error: RSA-OAEP encrypt failed: %v", err)
@@ -88,7 +89,7 @@ func HandleGroupDEKGenerateAndOpen(d Deps, req proto.GroupDEKGenerateAndOpenRequ
 }
 
 // HandleDEKRewrapForMember unwraps my wrapped Group DEK with the Keychain
-// private key and rewraps it with the other party's public key.
+// encryption private key and rewraps it with the other party's encryption key.
 //
 // When the request names the peer's account, the peer key pin is checked first
 // and a key that changed without a valid rotation chain closes the action with
@@ -103,15 +104,9 @@ func HandleDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequest) proto
 		return errs.Response(err)
 	}
 
-	otherPubKey, err := crypto.ParsePublicKey(req.OtherPublicKey)
+	other, err := resolveAccountRecipient(d, req.OwnerAccountID, memberRecipient(req))
 	if err != nil {
-		d.Logger.Printf("dek rewrap for member error: failed to parse other public key: %v", err)
-		return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse other public key: "+err.Error())
-	}
-	if req.OtherAccountID == "" {
-		if resp, ok := requireOwnTargetWithoutAccount(d, otherPubKey, "other_public_key"); !ok {
-			return resp
-		}
+		return recipientFailure(d, err, "other public key", "other_public_key")
 	}
 
 	encrypted, err := base64.StdEncoding.DecodeString(req.WrappedForMeB64)
@@ -125,6 +120,7 @@ func HandleDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequest) proto
 	// the same bytes, and re-encoding here would quietly break the match.
 	pinStates, pinResp, ok := enforcePeerKeyPins(d, req.OwnerAccountID, []peerKeyPinCheck{{
 		accountID:          req.OtherAccountID,
+		recipient:          other,
 		observed:           crypto.AccountKeyFingerprint([]byte(req.OtherPublicKey)),
 		publicKey:          req.OtherPublicKey,
 		statements:         req.RotationStatements,
@@ -138,21 +134,19 @@ func HandleDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequest) proto
 	if pinEnforced {
 		pinState = pinStates[0]
 	}
+	otherKey, err := other.encryptionKey()
+	if err != nil {
+		return encryptionKeyNotVouched(d)
+	}
 
-	privKeyBuf, err := getPrivateKeySecure(d.Store)
+	privKeyBuf, err := getEncryptionPrivateKeySecure(d.Store)
 	if err != nil {
 		d.Logger.Printf("dek rewrap for member error: failed to get private key: %v", err)
 		return errs.Response(err) // ErrSecretNotFound → not_found
 	}
 	defer privKeyBuf.Destroy()
 
-	privKey, err := crypto.ParsePrivateKey(string(privKeyBuf.Bytes()))
-	if err != nil {
-		d.Logger.Printf("dek rewrap for member error: failed to parse private key: %v", err)
-		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to parse private key: "+err.Error())
-	}
-
-	groupDEK, err := unwrapGrant(privKey, encrypted, req.GrantContext)
+	groupDEK, err := openWithEncryptionKey(privKeyBuf, encrypted, req.GrantContext)
 	if err != nil {
 		d.Logger.Printf("dek rewrap for member error: RSA-OAEP decrypt failed (labeled=%t)", req.GrantContext.IsLabeled())
 		return grantOpenFailure(req.GrantContext, err)
@@ -163,7 +157,7 @@ func HandleDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequest) proto
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, errors.New("unexpected group dek length (want 32)").Error())
 	}
 
-	newEncrypted, err := wrapGrant(otherPubKey, groupDEK, req.GrantContext)
+	newEncrypted, err := wrapGrant(otherKey, groupDEK, req.GrantContext)
 	if err != nil {
 		d.Logger.Printf("dek rewrap for member error: RSA-OAEP encrypt failed: %v", err)
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "RSA-OAEP encrypt failed: "+err.Error())
@@ -178,9 +172,26 @@ func HandleDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequest) proto
 	}}
 }
 
+// memberRecipient is the one recipient of a rewrap for a member.
+func memberRecipient(req proto.DEKRewrapForMemberRequest) namedRecipient {
+	return namedRecipient{
+		accountID: req.OtherAccountID, publicKey: req.OtherPublicKey,
+		encryptionPublicKey: req.OtherEncryptionPublicKey, encryptionKeySignature: req.OtherEncryptionKeySignature,
+	}
+}
+
+// listedRecipient is one account of a recipient list.
+func listedRecipient(recipient proto.DEKRewrapRecipient) namedRecipient {
+	return namedRecipient{
+		accountID: recipient.AccountID, publicKey: recipient.PublicKey,
+		encryptionPublicKey: recipient.EncryptionPublicKey, encryptionKeySignature: recipient.EncryptionKeySignature,
+	}
+}
+
 // HandleDEKUnwrapAndRewrapForMany unwraps my wrapped Group DEK once with the
-// Keychain private key, then RSA-OAEP re-wraps it to every recipient public
-// key in the request. The raw Group DEK is unwrapped a single time, lives
+// Keychain encryption private key, then RSA-OAEP re-wraps it to every
+// recipient's encryption key, or to the org archive key where a recipient is
+// marked as that. The raw Group DEK is unwrapped a single time, lives
 // only inside a zeroized buffer, and the response carries only the parallel
 // list of new wraps (same raw-free guarantee as HandleDEKRewrapForMember,
 // amortized over N recipients).
@@ -195,23 +206,28 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 
 	// Parse every recipient public key up front so a bad key fails before we
 	// unwrap the raw Group DEK.
-	recipientKeys := make([]*crypto.PublicKey, len(recipients))
+	archiveKeys := make([]*crypto.PublicKey, len(recipients))
+	accounts := make([]accountRecipient, len(recipients))
 	checks := make([]peerKeyPinCheck, len(recipients))
 	pinEnforced := false
 	for i, recipient := range recipients {
-		pub, err := crypto.ParsePublicKey(recipient.PublicKey)
-		if err != nil {
-			d.Logger.Printf("dek unwrap and rewrap for many error: failed to parse recipient public key [%d]: %v", i, err)
-			return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse recipient public key: "+err.Error())
-		}
-		recipientKeys[i] = pub
-		if recipient.AccountID == "" && !recipient.OrgArchive {
-			if resp, ok := requireOwnTargetWithoutAccount(d, pub, "recipients.public_key"); !ok {
-				return resp
+		if recipient.OrgArchive {
+			key, err := crypto.ArchiveKey.ParsePublic(recipient.PublicKey)
+			if err != nil {
+				d.Logger.Printf("dek unwrap and rewrap for many error: failed to parse archive public key [%d]: %v", i, err)
+				return errs.CodeResponse(errs.ErrCodeValidation, "failed to parse recipient public key: "+err.Error())
 			}
+			archiveKeys[i] = key
+			continue
 		}
+		account, err := resolveAccountRecipient(d, req.OwnerAccountID, listedRecipient(recipient))
+		if err != nil {
+			return recipientFailure(d, err, "recipient public key", "recipients.public_key")
+		}
+		accounts[i] = account
 		checks[i] = peerKeyPinCheck{
 			accountID:          recipient.AccountID,
+			recipient:          account,
 			observed:           crypto.AccountKeyFingerprint([]byte(recipient.PublicKey)),
 			publicKey:          recipient.PublicKey,
 			statements:         recipient.RotationStatements,
@@ -232,6 +248,18 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 	if !pinEnforced {
 		pinStates = nil
 	}
+	targets := make([]crypto.Wrapper, len(recipients))
+	for i := range recipients {
+		if archiveKeys[i] != nil {
+			targets[i] = archiveKeys[i]
+			continue
+		}
+		key, err := accounts[i].encryptionKey()
+		if err != nil {
+			return encryptionKeyNotVouched(d)
+		}
+		targets[i] = key
+	}
 
 	encrypted, err := base64.StdEncoding.DecodeString(req.WrappedForMeB64)
 	if err != nil {
@@ -239,20 +267,14 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 		return errs.CodeResponse(errs.ErrCodeValidation, "failed to decode wrapped_for_me_b64: "+err.Error())
 	}
 
-	privKeyBuf, err := getPrivateKeySecure(d.Store)
+	privKeyBuf, err := getEncryptionPrivateKeySecure(d.Store)
 	if err != nil {
 		d.Logger.Printf("dek unwrap and rewrap for many error: failed to get private key: %v", err)
 		return errs.Response(err) // ErrSecretNotFound → not_found
 	}
 	defer privKeyBuf.Destroy()
 
-	privKey, err := crypto.ParsePrivateKey(string(privKeyBuf.Bytes()))
-	if err != nil {
-		d.Logger.Printf("dek unwrap and rewrap for many error: failed to parse private key: %v", err)
-		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to parse private key: "+err.Error())
-	}
-
-	groupDEK, err := unwrapGrant(privKey, encrypted, req.GrantContext)
+	groupDEK, err := openWithEncryptionKey(privKeyBuf, encrypted, req.GrantContext)
 	if err != nil {
 		d.Logger.Printf("dek unwrap and rewrap for many error: RSA-OAEP decrypt failed (labeled=%t)", req.GrantContext.IsLabeled())
 		return grantOpenFailure(req.GrantContext, err)
@@ -266,8 +288,8 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 	// Narrowing wraps under the decrypt-only label; otherwise every wrap keeps
 	// the label the grant opened with.
 	outContext := req.OutputGrantContext()
-	wraps := make([]string, len(recipientKeys))
-	for i, pub := range recipientKeys {
+	wraps := make([]string, len(targets))
+	for i, pub := range targets {
 		newEncrypted, err := wrapGrant(pub, groupDEK, outContext)
 		if err != nil {
 			d.Logger.Printf("dek unwrap and rewrap for many error: RSA-OAEP encrypt failed [%d]: %v", i, err)
@@ -292,16 +314,12 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 // does not open would leave the org on a key nobody can use; this is where it
 // is caught, before the wrap leaves the Keeper.
 func selfOpenAuditGrant(d Deps, encrypted, rawDEK []byte, gc *proto.GrantContext) (proto.BaseResponse, bool) {
-	privKeyBuf, err := getPrivateKeySecure(d.Store)
+	privKeyBuf, err := getEncryptionPrivateKeySecure(d.Store)
 	if err != nil {
 		return errs.Response(err), false
 	}
 	defer privKeyBuf.Destroy()
-	privKey, err := crypto.ParsePrivateKey(string(privKeyBuf.Bytes()))
-	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to parse private key"), false
-	}
-	opened, err := unwrapGrant(privKey, encrypted, gc)
+	opened, err := openWithEncryptionKey(privKeyBuf, encrypted, gc)
 	if err != nil {
 		d.Logger.Println("group dek generate refused: the audit-only wrap does not open with this Keeper's key")
 		return errs.CodeResponse(errs.ErrCodeValidation,

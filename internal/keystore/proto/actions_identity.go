@@ -51,11 +51,11 @@ const (
 	// ResetDeviceIdentity wipes this device's account-scoped key material so
 	// the user can re-enroll after a server-side account/DB reset. Without it,
 	// leftover Keychain state (active keypair + session code) makes
-	// HandleSignAlias refuse signup forever with "device already registered"
-	// (identity_sign.go guard) and there is no Extension-callable escape.
+	// auth_signup_prepare refuse signup forever with "device already registered"
+	// (signupAllowed) and there is no Extension-callable escape.
 	//
-	// Clears: active keypair (keeper_private_key / keeper_public_key), pending
-	// keypair (pending_keeper_private_key / pending_keeper_public_key),
+	// Clears: the active, pending and pending recovery signing and encryption
+	// keys (docs/protocol.md "An account's two keys"),
 	// session_code, device_key, and the MLS leaf signature key, active and
 	// pending (mls_leaf_signature_key, mls_leaf_signature_key_pending), plus
 	// every owner's chat state (the sealed
@@ -98,7 +98,6 @@ const (
 	ActionChatLoginEnd = "chat_login_end"
 
 	// related to signup flow
-	ActionSignAlias       = "signalias"
 	ActionSaveSessionCode = "savesessioncode"
 
 	// related to login flow
@@ -106,15 +105,16 @@ const (
 	ActionSignChallengeToken     = "signchallengetoken"
 
 	// related to login on another device
-	ActionGenerateKeypair = "generatekeypair"
-	ActionGetPublicKey    = "getpublickey"
+	ActionGetPublicKey = "getpublickey"
 
-	// User RSA keypair voluntary rotation (2-step).
+	// Voluntary rotation of the account's signing and encryption keys (2-step).
 	//
-	// RotateUserKeypairPrepare: generate a new keypair → save to pending
+	// RotateUserKeypairPrepare: generate both new key pairs → save to pending
 	//   slot, sign challenge with ACTIVE(OLD) priv + sign challenge with
 	//   PENDING(NEW) priv.
-	//   Response: {new_public_key, old_signature, new_signature}.
+	//   Response: {new_public_key, new_encryption_public_key,
+	//   new_encryption_key_signature, new_encryption_key_alg, old_signature,
+	//   new_signature, rotation_statement}.
 	//   ACTIVE is kept — the Extension uses the OLD priv while
 	//   re-wrapping group_member_deks.
 	//

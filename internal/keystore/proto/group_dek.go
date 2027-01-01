@@ -32,7 +32,7 @@ func (r DEKRewrapWithOldKeyToSelfRequest) Validate() error {
 
 type DEKRewrapWithOldKeyResponseData struct {
 	// NewEncryptedGroupDEK is the Base64 of the raw Group DEK
-	// RSA-OAEP-SHA256-wrapped with the new RSA public key. Stored as-is
+	// RSA-OAEP-SHA256-wrapped with the new encryption key. Stored as-is
 	// in the server group_member_deks.encrypted_group_dek.
 	NewEncryptedGroupDEK string `json:"new_encrypted_group_dek"`
 }
@@ -47,7 +47,8 @@ type DEKRewrapWithOldKeyResponseData struct {
 
 // GroupDEKGenerateAndOpenRequest — generates a new 32B Group DEK inside
 // the Keeper, registers it with GroupSessionStore, and at the same time
-// RSA-OAEP-wraps it with the caller's public key and returns the result.
+// RSA-OAEP-wraps it with the caller's encryption key and returns the result.
+// my_public_key is the caller's signing key: it says whose key is meant.
 // The raw bytes are never in the response and do not live in the
 // Extension JS heap.
 //
@@ -81,7 +82,7 @@ type GroupDEKGenerateAndOpenResponseData struct {
 }
 
 // DEKRewrapForMemberRequest — unwraps my wrapped Group DEK with the
-// Keychain private key and re-wraps with the peer's public key. The raw
+// Keychain private key and re-wraps with the peer's encryption key. The raw
 // Group DEK lives only briefly in Keeper memory; the response includes
 // only the new RSA-OAEP wrap.
 //
@@ -102,11 +103,18 @@ type GroupDEKGenerateAndOpenResponseData struct {
 // check a Native Messaging caller could receive the Group DEK under a key it
 // holds and open bound tokens offline.
 type DEKRewrapForMemberRequest struct {
-	WrappedForMeB64 string               `json:"wrapped_for_me_b64"`
-	OtherPublicKey  string               `json:"other_public_key"`
-	Operation       string               `json:"operation,omitempty"`
-	SourceKind      string               `json:"source_kind,omitempty"`
-	Decision        *GroupRewrapDecision `json:"decision,omitempty"`
+	WrappedForMeB64 string `json:"wrapped_for_me_b64"`
+	// OtherPublicKey is the recipient's signing key (PEM), which the pin
+	// knows. The wrap goes to OtherEncryptionPublicKey, which a peer's signing
+	// key has to vouch for with OtherEncryptionKeySignature
+	// (AccountEncryptionKeyCanonical). Both are ignored for this Keeper's own
+	// account: it wraps to the encryption key in its keychain.
+	OtherPublicKey              string               `json:"other_public_key"`
+	OtherEncryptionPublicKey    string               `json:"other_encryption_public_key,omitempty"`
+	OtherEncryptionKeySignature string               `json:"other_encryption_key_signature,omitempty"`
+	Operation                   string               `json:"operation,omitempty"`
+	SourceKind                  string               `json:"source_kind,omitempty"`
+	Decision                    *GroupRewrapDecision `json:"decision,omitempty"`
 	// OwnerAccountID scopes the pin. Pins belong to the account doing the
 	// wrapping, so two accounts sharing a device keep separate trust records.
 	OwnerAccountID string `json:"owner_account_id,omitempty"`
@@ -171,7 +179,7 @@ type DEKRewrapForMemberResponseData struct {
 
 // DEKUnwrapAndRewrapForManyRequest — the multi-recipient variant of
 // DEKRewrapForMemberRequest. Unwraps my wrapped Group DEK once with the
-// Keychain private key and re-wraps it to every recipient public key. The
+// Keychain private key and re-wraps it to every recipient's encryption key. The
 // raw Group DEK is unwrapped a single time and lives only briefly in Keeper
 // memory; the response carries only the parallel list of new wraps.
 //
@@ -214,14 +222,19 @@ func (r DEKUnwrapAndRewrapForManyRequest) OutputGrantContext() *GrantContext {
 	return &out
 }
 
-// DEKRewrapRecipient is one wrap target. PublicKey is the PEM the DEK is
-// wrapped to; AccountID names whose key it is meant to be, which is what makes
-// the claim checkable.
+// DEKRewrapRecipient is one wrap target. PublicKey is the account's signing
+// key (PEM); AccountID names whose key it is meant to be, which is what makes
+// the claim checkable. The DEK is wrapped to EncryptionPublicKey, which a
+// peer's signing key has to vouch for with EncryptionKeySignature; both are
+// ignored for this Keeper's own account. For the org archive key PublicKey is
+// the wrap target itself.
 type DEKRewrapRecipient struct {
-	AccountID          string                   `json:"account_id,omitempty"`
-	PublicKey          string                   `json:"public_key"`
-	RotationStatements []KeyRotationStatement   `json:"rotation_statements,omitempty"`
-	EnrollmentEvidence *KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
+	AccountID              string                   `json:"account_id,omitempty"`
+	PublicKey              string                   `json:"public_key"`
+	EncryptionPublicKey    string                   `json:"encryption_public_key,omitempty"`
+	EncryptionKeySignature string                   `json:"encryption_key_signature,omitempty"`
+	RotationStatements     []KeyRotationStatement   `json:"rotation_statements,omitempty"`
+	EnrollmentEvidence     *KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
 	// OrgArchive marks the one recipient without an account that is the org
 	// archive key (server-supplied, not checked by Keeper). Every other
 	// recipient without an account must be this Keeper's own key.
@@ -279,9 +292,10 @@ func validateRewrapRecipients(recipients []DEKRewrapRecipient, ownerAccountID st
 		if recipient.OrgArchive {
 			archives++
 			if recipient.AccountID != "" || archives > 1 ||
-				len(recipient.RotationStatements) > 0 || recipient.EnrollmentEvidence != nil {
+				len(recipient.RotationStatements) > 0 || recipient.EnrollmentEvidence != nil ||
+				recipient.EncryptionPublicKey != "" || recipient.EncryptionKeySignature != "" {
 				return newValidationError("recipients.org_archive",
-					"at most one recipient, with no account, chain or enrollment evidence")
+					"at most one recipient, with no account, chain, enrollment evidence or encryption key")
 			}
 		}
 		if recipient.AccountID == "" {

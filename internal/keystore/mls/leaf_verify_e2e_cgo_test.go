@@ -58,10 +58,7 @@ func newAccount(t testing.TB, id string) *account {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := keychain.SavePrivateKey(store, pair.PrivateKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := keychain.SavePublicKey(store, pair.PublicKey); err != nil {
+	if err := testdouble.SaveActiveAccountKeys(store, pair, id); err != nil {
 		t.Fatal(err)
 	}
 	priv, err := cryptotest.ParsePrivateKey(pair.PrivateKey)

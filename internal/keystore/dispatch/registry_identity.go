@@ -27,8 +27,6 @@ func identityActions() map[string]action {
 		proto.ActionAuthLoginPendingSignAlias:     wrap(handlers.HandleAuthLoginPendingSignAlias).appOnlyAction(),
 		proto.ActionAuthLoginPendingSignChallenge: wrap(handlers.HandleAuthLoginPendingSignChallenge).appOnlyAction(),
 
-		proto.ActionGenerateKeypair: wrap(handlers.HandleGenerateKeypair),
-
 		proto.ActionDeleteDeviceKey: wrap(handlers.HandleDeleteDeviceKey),
 		proto.ActionDeviceKeyStatus: wrap(handlers.HandleDeviceKeyStatus),
 		proto.ActionDeviceKeyEnsure: wrap(handlers.HandleDeviceKeyEnsure),
@@ -62,7 +60,6 @@ func identityActions() map[string]action {
 		// voluntary DeviceKey rotation (single composite action)
 		proto.ActionRotateDeviceKey: wrap(handlers.HandleRotateDeviceKey),
 
-		proto.ActionSignAlias:              wrap(handlers.HandleSignAlias),
 		proto.ActionSignAliasWithTimestamp: wrap(handlers.HandleSignAliasWithTimestamp),
 		proto.ActionSignChallengeToken:     wrap(handlers.HandleSignChallengeToken),
 

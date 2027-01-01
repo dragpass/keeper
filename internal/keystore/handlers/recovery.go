@@ -13,15 +13,14 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/keytransparency"
 	"github.com/dragpass/keeper/internal/keystore/proto"
-	"github.com/dragpass/keeper/internal/keystore/secure"
 )
 
 // HandleRecoverySign signs challenge_token with the old Keeper private key
 // during the recovery flow.
 //
-// Instead of a PEM, takes a `recovery_handle` and signs directly over the
-// PEM bytes inside memguard via `RecoverySessionStore.Use`. The PEM is never
-// carried in the IPC payload and does not reside in the Extension JS heap.
+// Instead of a PEM, takes a `recovery_handle` and signs with the signing key
+// of the bundle inside memguard via `RecoverySessionStore.Use`. No private key
+// is carried in the IPC payload or resides in the Extension JS heap.
 //
 // The signature field is the server's signature over challenge_token. The
 // Keeper verifies it with the server public key to confirm challenge_token's
@@ -33,28 +32,22 @@ func HandleRecoverySign(d Deps, req proto.RecoverySignRequest) proto.BaseRespons
 		return errs.Response(err)
 	}
 
-	// Wraps the 4-step server signature verification into a single helper call.
-	if ok, resp := verifyServerSig(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "recovery sign"); !ok {
+	challenge, resp, ok := acceptAccountChallenge(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "recovery sign")
+	if !ok {
 		return resp
 	}
-	return signRecoveryChallenge(d, req.ChallengeToken, req.RecoveryHandle)
+	return signRecoveryChallenge(d, challenge, req.RecoveryHandle)
 }
 
-func signRecoveryChallenge(d Deps, challengeToken, recoveryHandle string) proto.BaseResponse {
+func signRecoveryChallenge(d Deps, challenge accountChallenge, recoveryHandle string) proto.BaseResponse {
 
 	var challengeSignatureBase64 string
-	useErr := d.RecoverySessions.Use(recoveryHandle, func(rawPEM []byte) error {
-		// rawPEM is the LockedBuffer.Bytes() slice owned by the store. While
-		// Use holds the mutex, ParsePrivateKey + signing run.
-		privKey, err := crypto.ParsePrivateKey(string(rawPEM))
-		if err != nil {
-			return errors.New("failed to parse private key: " + err.Error())
-		}
-		sigBytes, err := crypto.SignData(privKey, challengeToken)
+	useErr := useRecoverySigningKey(d, recoveryHandle, func(privKey *crypto.SigningPrivateKey) error {
+		signature, err := challenge.signWith(privKey)
 		if err != nil {
 			return errors.New("failed to sign challenge token: " + err.Error())
 		}
-		challengeSignatureBase64 = base64.StdEncoding.EncodeToString(sigBytes)
+		challengeSignatureBase64 = signature
 		return nil
 	})
 	if useErr != nil {
@@ -65,8 +58,37 @@ func signRecoveryChallenge(d Deps, challengeToken, recoveryHandle string) proto.
 	return proto.BaseResponse{Success: true, Data: proto.RecoverySignResponseData{Signature: challengeSignatureBase64}}
 }
 
+// useRecoverySigningKey runs use with the old signing key behind handle, while
+// the store holds its mutex. The key is wiped afterwards.
+func useRecoverySigningKey(d Deps, handle string, use func(*crypto.SigningPrivateKey) error) error {
+	return d.RecoverySessions.Use(handle, func(bundle []byte) error {
+		return useRecoveryBundle(bundle, func(signingPrivate, _ *memguard.LockedBuffer) error {
+			key, err := crypto.AccountSigningKey.ParsePrivate(string(signingPrivate.Bytes()))
+			if err != nil {
+				return errors.New("failed to parse old signing key")
+			}
+			defer key.Wipe()
+			return use(key)
+		})
+	})
+}
+
+// useRecoveryEncryptionKey is the same for the old encryption key.
+func useRecoveryEncryptionKey(d Deps, handle string, use func(*crypto.EncryptionPrivateKey) error) error {
+	return d.RecoverySessions.Use(handle, func(bundle []byte) error {
+		return useRecoveryBundle(bundle, func(_, encryptionPrivate *memguard.LockedBuffer) error {
+			key, err := crypto.AccountEncryptionKey.ParsePrivate(string(encryptionPrivate.Bytes()))
+			if err != nil {
+				return errors.New("failed to parse old encryption key")
+			}
+			defer key.Wipe()
+			return use(key)
+		})
+	})
+}
+
 // recoveryStatementInput is what the keypair step needs to produce the
-// rotation statement. The handle points at the OLD private key; the composite
+// rotation statement. The handle points at the OLD private keys; the composite
 // action passes the one it opened itself.
 type recoveryStatementInput struct {
 	accountID      string
@@ -78,29 +100,23 @@ func generateKeypairWithRecoveryWrapKey(
 	d Deps, wrapKey *memguard.LockedBuffer, statementInput recoveryStatementInput,
 ) proto.BaseResponse {
 
-	// generate new RSA keypair
-	keyPair, err := crypto.GenerateRSAKeyPair()
+	keys, err := generateAccountKeys(statementInput.accountID)
 	if err != nil {
-		d.Logger.Printf("recovery wrap error: keypair generation failed: %v", err)
+		d.Logger.Printf("recovery wrap error: account key generation failed: %v", err)
 		return errs.CodeResponse(errs.ErrCodeInternal, "keypair generation failed: "+err.Error())
 	}
+	defer keys.destroy()
 
-	// Move the private key PEM into memguard before any other work and zeroize the original string.
-	privKeyBuf := memguard.NewBufferFromBytes([]byte(keyPair.PrivateKey))
-	secure.WipeString(&keyPair.PrivateKey)
-	defer privKeyBuf.Destroy()
-
-	// wrap private key with AES-GCM
-	wrappedB64, err := crypto.AESGCMEncryptBase64(d.Random(), wrapKey.Bytes(), privKeyBuf.Bytes())
+	wrappedB64, err := wrapRecoveryBundle(d, wrapKey.Bytes(), keys.signingPrivate, keys.encryptionPrivate)
 	if err != nil {
-		d.Logger.Printf("recovery wrap error: AES-GCM wrap failed: %v", err)
-		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "AES-GCM wrap failed: "+err.Error())
+		d.Logger.Printf("recovery wrap error: %v", err)
+		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "wrapping the account keys failed: "+err.Error())
 	}
 
 	// The rotation statement is built before the Keychain is touched, so a
 	// signing failure leaves the active keypair where it was rather than
 	// installing a new key that no statement explains.
-	statement, err := buildRecoveryRotationStatement(d, statementInput, privKeyBuf, keyPair.PublicKey)
+	statement, err := buildRecoveryRotationStatement(d, statementInput, keys.signingPrivate, keys.signingPublicPEM)
 	if err != nil {
 		d.Logger.Printf("recovery wrap error: rotation statement failed: %v", err)
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "rotation statement failed: "+err.Error())
@@ -109,20 +125,22 @@ func generateKeypairWithRecoveryWrapKey(
 	// Staged, not active: the active keypair and session code stay as they
 	// are until save_session_code sees the server accept this key. A recovery
 	// the server refuses or never receives changes nothing a login needs.
-	if err := keychain.StagePendingRecoveryKeypair(d.Store, string(privKeyBuf.Bytes()), keyPair.PublicKey); err != nil {
-		pendingEventID, idErr := keychain.PendingKeyTransparencyEventID([]byte(keyPair.PublicKey))
+	if err := keychain.StagePendingRecoveryKeypair(d.Store, keys.stored()); err != nil {
+		pendingEventID, idErr := keychain.PendingKeyTransparencyEventID([]byte(keys.signingPublicPEM))
 		if idErr == nil {
 			_ = keychain.DeletePendingKeyTransparencyEvent(d.Store, pendingEventID)
 		}
 		d.Logger.Printf("recovery wrap error: staging the new keypair failed: %v", err)
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the recovery keypair failed: "+err.Error())
+		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the recovery keypair failed: "+err.Error()))
 	}
 
 	d.Logger.Println("recovery keypair generated, wrapped, staged, and declared")
 	return proto.BaseResponse{Success: true, Data: proto.GenerateKeypairWithRecoveryWrapResponseData{
-		PublicKey:         keyPair.PublicKey,
-		WrappedKeeper:     wrappedB64,
-		RotationStatement: statement,
+		PublicKey:              keys.signingPublicPEM,
+		EncryptionPublicKey:    keys.encryptionPublicPEM,
+		EncryptionKeySignature: keys.encryptionKeySignature,
+		WrappedKeeper:          wrappedB64,
+		RotationStatement:      statement,
 	}}
 }
 
@@ -137,11 +155,7 @@ func buildRecoveryRotationStatement(
 	d Deps, in recoveryStatementInput, newPrivKeyBuf *memguard.LockedBuffer, newPublicPEM string,
 ) (proto.KeyRotationStatement, error) {
 	var statement proto.KeyRotationStatement
-	useErr := d.RecoverySessions.Use(in.recoveryHandle, func(rawPEM []byte) error {
-		oldPrivKey, err := crypto.ParsePrivateKey(string(rawPEM))
-		if err != nil {
-			return errors.New("failed to parse old private key: " + err.Error())
-		}
+	useErr := useRecoverySigningKey(d, in.recoveryHandle, func(oldPrivKey *crypto.SigningPrivateKey) error {
 		oldPublicPEM, err := crypto.PublicKeyToPEM(oldPrivKey.Public())
 		if err != nil {
 			return errors.New("failed to render old public key: " + err.Error())

@@ -13,7 +13,6 @@
 package handlers
 
 import (
-	"encoding/base64"
 	"reflect"
 	"testing"
 	"time"
@@ -48,11 +47,13 @@ func seedPin(t *testing.T, store keychain.SecretStore, owner, account string, pi
 
 func wrapTo(deps Deps, wrapped string, peer trustKey, evidence *proto.KeyTransparencyEvidence) proto.BaseResponse {
 	return HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64:    wrapped,
-		OtherPublicKey:     peer.pair.PublicKey,
-		OwnerAccountID:     pinOwnerA,
-		OtherAccountID:     pinPeer,
-		EnrollmentEvidence: evidence,
+		WrappedForMeB64:             wrapped,
+		OtherPublicKey:              peer.pair.PublicKey,
+		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
+		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
+		OwnerAccountID:              pinOwnerA,
+		OtherAccountID:              pinPeer,
+		EnrollmentEvidence:          evidence,
 	})
 }
 
@@ -178,17 +179,13 @@ func TestWithoutATrustFileAnUnprovenPinWrapsAsBefore(t *testing.T) {
 // already proven. From an unproven pin it does not, and the wrap is refused
 // rather than treating the rotated key as proven.
 func TestAWitnessedRotationCarriesTheProofOnlyFromAProvenKey(t *testing.T) {
-	statement := signedRotationStatement(t)
+	statement, newPair := signedRotationStatement(t)
 	canonical, err := keytransparency.EncodeAccountKeyRotationStatement(statement)
 	if err != nil {
 		t.Fatal(err)
 	}
 	evidence, trust := signedStatementEvidence(t, canonical)
 	statement.TransparencyEvidence = &evidence
-	newPEM, err := base64.StdEncoding.DecodeString(statement.NewPublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	account := statement.AccountID
 
 	for _, proven := range []bool{true, false} {
@@ -204,11 +201,13 @@ func TestAWitnessedRotationCarriesTheProofOnlyFromAProvenKey(t *testing.T) {
 		seedPin(t, fixture.deps.Store, pinOwnerA, account, pin)
 		before := mustGetPin(t, fixture.deps, pinOwnerA, account)
 		resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-			WrappedForMeB64:    fixture.wrapped,
-			OtherPublicKey:     string(newPEM),
-			OwnerAccountID:     pinOwnerA,
-			OtherAccountID:     account,
-			RotationStatements: []proto.KeyRotationStatement{statement},
+			WrappedForMeB64:             fixture.wrapped,
+			OtherPublicKey:              newPair.PublicKey,
+			OtherEncryptionPublicKey:    encryptionPublicOf(newPair),
+			OtherEncryptionKeySignature: vouchFor(newPair, account),
+			OwnerAccountID:              pinOwnerA,
+			OtherAccountID:              account,
+			RotationStatements:          []proto.KeyRotationStatement{statement},
 		})
 		after := mustGetPin(t, fixture.deps, pinOwnerA, account)
 		if proven {

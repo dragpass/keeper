@@ -28,9 +28,6 @@ func TestEveryOtherActionRefusesAnOperatorRecoveryRequest(t *testing.T) {
 		"signchallengetoken": func(token string) proto.BaseResponse {
 			return HandleSignChallengeToken(s.deps, proto.SignChallengeTokenRequest{ChallengeToken: token, Signature: "sig"})
 		},
-		"generatekeypair": func(token string) proto.BaseResponse {
-			return HandleGenerateKeypair(s.deps, proto.GenerateKeypairRequest{ChallengeToken: token, Signature: "sig"})
-		},
 		"recovery_session_open": func(token string) proto.BaseResponse {
 			return HandleRecoverySessionOpen(s.deps, proto.RecoverySessionOpenRequest{ChallengeToken: token, Signature: "sig", WrappedKeeperB64: b64, WrapKeyB64: b64})
 		},

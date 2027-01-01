@@ -3,20 +3,33 @@ package handlers
 import (
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 const ownerlessArchiveSessionHeader = "dragpass-archive-session-v2 "
 const slotTestAccount = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
+// slotTestOwnerKeys is the signing pair of the account the session tests run
+// as, whichever account id the binding names.
+var slotTestOwnerKeys = sync.OnceValue(func() *crypto.KeyPair {
+	pair, err := crypto.GenerateRSAKeyPair()
+	if err != nil {
+		panic(err)
+	}
+	return pair
+})
+
 func setSlotTestOwner(t *testing.T, d Deps, account string) {
 	t.Helper()
 	if _, err := keychain.GetPublicKey(d.Store); err == keychain.ErrSecretNotFound {
-		if err := keychain.SavePublicKey(d.Store, "test account public key"); err != nil {
+		if err := testdouble.SaveActiveAccountKeys(d.Store, slotTestOwnerKeys(), account); err != nil {
 			t.Fatal(err)
 		}
 	}

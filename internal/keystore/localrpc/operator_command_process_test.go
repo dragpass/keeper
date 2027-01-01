@@ -50,7 +50,7 @@ func startOperatorProcess(t *testing.T) *operatorProcess {
 	}
 	store := testdouble.NewMemorySecretStore()
 	_, _, bindErr := keychain.SetAccountBinding(store, operatorTestAccount, "operator-alice", true)
-	if err := errors.Join(bindErr, keychain.SavePrivateKey(store, p.accountKey.PrivateKey), keychain.SavePublicKey(store, p.accountKey.PublicKey),
+	if err := errors.Join(bindErr, testdouble.SaveActiveAccountKeys(store, p.accountKey, operatorTestAccount),
 		keychain.SaveServerPublicKeyForVersion(store, 1, p.serverKey.PublicKey)); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func startOperatorProcess(t *testing.T) *operatorProcess {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.wrapped, err = crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, []byte(p.accountKey.PrivateKey)); err != nil {
+	if p.wrapped, err = crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, bundleOf(t, p.accountKey)); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("KEEPER_E2E_KEYRING_FILE", p.keyringFile)
@@ -269,7 +269,8 @@ func TestOperatorCommandChannelRecordsNoForeignKey(t *testing.T) {
 // the recovery key re-issue gives whoever holds the local secret, like any
 // paired App, the account key under a recovery key of its own choosing, and
 // with that key it can record a verifier of its own. A change that closes this
-// has to change this test and the document together.
+// has to change this test and the document together. Since lv289 the same
+// bundle also holds the account's encryption key.
 func TestKnownLimitLocalSecretHolderRecordsItsOwnVerifierThroughTheReissue(t *testing.T) {
 	p := startOperatorProcess(t)
 	token := p.open(t, operatorTestChallenge, "record", 10*time.Minute)
@@ -294,7 +295,11 @@ func TestKnownLimitLocalSecretHolderRecordsItsOwnVerifierThroughTheReissue(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	accountKey, err := crypto.ParsePrivateKey(string(opened))
+	signingKeyPEM, _, err := recoverykey.ParseBundle(opened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountKey, err := crypto.AccountSigningKey.ParsePrivate(string(signingKeyPEM))
 	if err != nil {
 		t.Fatal(err)
 	}
