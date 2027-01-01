@@ -62,14 +62,12 @@ func sessionCombineRequest(t *testing.T, orgID, sessionPub string, dek []byte) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	member, err := crypto.GenerateRSAKeyPair()
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The coordinator's own account, which needs no pin: the tests compare
+	// the whole keyring around a combine.
+	member := slotTestOwnerKeys()
 	req := proto.ArchiveQuorumCombineAndRewrapRequest{
 		WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrappedOld),
-		OwnerAccountID:   archivePinOwner,
-		Recipients:       namedRecipients(member),
+		Recipients:       exemptRecipients(member.PublicKey),
 		GrantContext:     gc,
 	}
 	for _, share := range shares {
