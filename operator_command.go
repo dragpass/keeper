@@ -36,6 +36,10 @@ const operatorRecoveryKeyTries = 5
 // terminalLineMax holds an RK24 with any separators a person would type.
 const terminalLineMax = 128
 
+// operatorExpiredWait is how long an expired command keeps the echo off and
+// waits for Enter, for a person who still types the key.
+const operatorExpiredWait = 30 * time.Second
+
 var (
 	errOperatorUsage = errors.New("usage: dragpass-keeper operator recovery-key\n" +
 		"It takes no arguments. Never put a recovery key on a command line; the command asks for it")
@@ -83,6 +87,7 @@ type operatorCommand struct {
 	out         io.Writer
 	interrupted <-chan os.Signal
 	now         func() time.Time
+	expiredWait time.Duration
 }
 
 // runOperatorCommand handles `dragpass-keeper operator recovery-key`.
@@ -121,7 +126,7 @@ func runOperatorCommand(args []string, out io.Writer) error {
 	signal.Notify(interrupted, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer signal.Stop(interrupted)
 	defer memguard.Purge()
-	command := &operatorCommand{keeper: keeper, terminal: terminal, out: out, interrupted: interrupted, now: time.Now}
+	command := &operatorCommand{keeper: keeper, terminal: terminal, out: out, interrupted: interrupted, now: time.Now, expiredWait: operatorExpiredWait}
 	return command.run()
 }
 
@@ -178,7 +183,11 @@ func (c *operatorCommand) answer(data proto.OperatorCommandReadData, request pro
 	}
 	fmt.Fprintln(c.out)
 	for try := 1; ; try++ {
-		line, err := c.wait(c.terminal.ReadLine("Recovery key (not shown as you type): ", true), deadline)
+		typed := c.terminal.ReadLine("Recovery key (not shown as you type): ", true)
+		line, err := c.wait(typed, deadline)
+		if errors.Is(err, errOperatorExpired) {
+			c.discardRest(typed)
+		}
 		// The typed line break is not echoed either.
 		fmt.Fprintln(c.out)
 		if err != nil {
@@ -218,6 +227,21 @@ func (c *operatorCommand) wait(typed <-chan terminalLine, deadline <-chan time.T
 		return terminalLine{}, errOperatorCancelled
 	case <-deadline:
 		return terminalLine{}, errOperatorExpired
+	}
+}
+
+// discardRest takes the rest of a key that was half typed when the request
+// expired. A command that ended at once would leave it to the shell, which
+// shows it and may keep it in its history.
+func (c *operatorCommand) discardRest(typed <-chan terminalLine) {
+	fmt.Fprint(c.out, "\n\nThe request has expired. Do not type the rest of the key. Press Enter.\n")
+	limit := time.NewTimer(c.expiredWait)
+	defer limit.Stop()
+	select {
+	case line := <-typed:
+		line.destroy()
+	case <-c.interrupted:
+	case <-limit.C:
 	}
 }
 

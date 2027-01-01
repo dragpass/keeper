@@ -169,20 +169,23 @@ func TestOperatorCommandCtrlCOnARealTerminal(t *testing.T) {
 	p.checkNoTrace(t, before, c.screen.String())
 }
 
-// The request runs out while the key is half typed: the command ends by
-// itself, and what was typed is dropped with it.
+// The request runs out while the key is half typed, and the person, who looks
+// at the paper and not at the screen, types on. The rest goes nowhere.
 func TestOperatorCommandExpiresOnARealTerminal(t *testing.T) {
 	p := startOperatorProcess(t)
-	p.open(t, operatorTestChallenge, "start", 4*time.Second)
-	c := startOnPTY(t, p.command(t))
-	c.waitFor(t, `Type "yes" to continue: `, 1)
-	c.typeText(t, "yes\n")
-	c.waitFor(t, keyPrompt, 1)
+	c := keyPromptOf(t, p, 4*time.Second)
 	c.typeText(t, operatorTestKey[:12])
+	c.waitFor(t, "request has expired", 1)
+	// Long enough for a command that ends at the expiry to be gone.
+	time.Sleep(300 * time.Millisecond)
+	c.typeText(t, operatorTestKey[12:]+"\n")
 	if code := c.wait(t); code != "1" {
 		t.Fatalf("expiry: exit status:\n%s", c.screen.String())
 	}
-	c.waitFor(t, "the request has expired", 1)
+	time.Sleep(200 * time.Millisecond)
+	if strings.Contains(c.screen.String(), operatorTestKey[12:]) {
+		t.Fatal("the rest of the key was echoed or read by the shell")
+	}
 	c.checkShellReadsOnlyWhatIsTypedNow(t)
 	if data := p.result(t, operatorTestChallenge); data["state"] != "expired" {
 		t.Fatalf("state = %v", data)

@@ -79,6 +79,7 @@ func (k *fakeKeeper) Cancel(challenge string) error {
 // waits for ever, like a person who does not type.
 type fakeTerminal struct {
 	lines    []string
+	late     chan terminalLine // what the last prompt without a line left answers
 	prompts  []string
 	hidden   []bool
 	given    []*memguard.LockedBuffer
@@ -93,6 +94,9 @@ func (f *fakeTerminal) ReadLine(prompt string, hidden bool) <-chan terminalLine 
 		f.onPrompt(len(f.prompts))
 	}
 	if len(f.lines) == 0 {
+		if f.late != nil {
+			return f.late
+		}
 		return result
 	}
 	line := f.lines[0]
@@ -131,6 +135,7 @@ func newCommandRun(t *testing.T, step string, lines ...string) *commandRun {
 	}
 	r.command = &operatorCommand{
 		keeper: r.keeper, terminal: r.terminal, out: r.out, interrupted: r.signals, now: func() time.Time { return r.now },
+		expiredWait: 50 * time.Millisecond,
 	}
 	return r
 }
@@ -431,6 +436,55 @@ func TestOperatorCommandExpiresWhileTyping(t *testing.T) {
 	if err := r.command.run(); !errors.Is(err, errOperatorExpired) || len(r.terminal.prompts) != 0 {
 		t.Fatalf("already expired: %v", err)
 	}
+}
+
+// A person who is still typing when the request expires types into the
+// command, which keeps the terminal until Enter, Ctrl+C or its limit.
+func TestOperatorCommandTakesTheRestOfTheKeyAfterTheExpiry(t *testing.T) {
+	start := func(t *testing.T) (*commandRun, chan error) {
+		r := newCommandRun(t, "start", "yes")
+		r.now = time.Unix(1_800_000_599, 900_000_000)
+		r.command.expiredWait = time.Hour
+		r.terminal.late = make(chan terminalLine)
+		ended := make(chan error, 1)
+		go func() { ended <- r.command.run() }()
+		return r, ended
+	}
+	check := func(t *testing.T, r *commandRun, ended chan error) {
+		t.Helper()
+		select {
+		case err := <-ended:
+			if !errors.Is(err, errOperatorExpired) || len(r.keeper.completed) != 0 {
+				t.Fatalf("err = %v", err)
+			}
+			if !strings.Contains(r.out.String(), "The request has expired. Do not type the rest of the key. Press Enter.") {
+				t.Fatalf("output:\n%s", r.out.String())
+			}
+			r.checkClean(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the command did not end")
+		}
+	}
+	stillWaits := func(t *testing.T, ended chan error) {
+		t.Helper()
+		select {
+		case <-ended:
+			t.Fatal("the command gave the terminal back while the key was being typed")
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+
+	r, ended := start(t)
+	stillWaits(t, ended)
+	rest := memguard.NewBuffer(terminalLineMax)
+	r.terminal.given = append(r.terminal.given, rest)
+	r.terminal.late <- terminalLine{buffer: rest, length: copy(rest.Bytes(), commandTestKey)}
+	check(t, r, ended)
+
+	r, ended = start(t)
+	stillWaits(t, ended)
+	r.signals <- os.Interrupt
+	check(t, r, ended)
 }
 
 func TestOperatorCommandWithoutAValidRequestAsksNothing(t *testing.T) {
