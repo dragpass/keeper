@@ -32,22 +32,22 @@ func HandleRecoverySign(d Deps, req proto.RecoverySignRequest) proto.BaseRespons
 		return errs.Response(err)
 	}
 
-	// Wraps the 4-step server signature verification into a single helper call.
-	if ok, resp := verifyServerSig(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "recovery sign"); !ok {
+	challenge, resp, ok := acceptAccountChallenge(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "recovery sign")
+	if !ok {
 		return resp
 	}
-	return signRecoveryChallenge(d, req.ChallengeToken, req.RecoveryHandle)
+	return signRecoveryChallenge(d, challenge, req.RecoveryHandle)
 }
 
-func signRecoveryChallenge(d Deps, challengeToken, recoveryHandle string) proto.BaseResponse {
+func signRecoveryChallenge(d Deps, challenge accountChallenge, recoveryHandle string) proto.BaseResponse {
 
 	var challengeSignatureBase64 string
 	useErr := useRecoverySigningKey(d, recoveryHandle, func(privKey *crypto.SigningPrivateKey) error {
-		sigBytes, err := crypto.SignData(privKey, challengeToken)
+		signature, err := challenge.signWith(privKey)
 		if err != nil {
 			return errors.New("failed to sign challenge token: " + err.Error())
 		}
-		challengeSignatureBase64 = base64.StdEncoding.EncodeToString(sigBytes)
+		challengeSignatureBase64 = signature
 		return nil
 	})
 	if useErr != nil {

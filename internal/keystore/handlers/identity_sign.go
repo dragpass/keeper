@@ -53,8 +53,8 @@ func HandleSignAliasWithTimestamp(d Deps, req proto.SignAliasWithTimestampReques
 func HandleSignChallengeToken(d Deps, req proto.SignChallengeTokenRequest) proto.BaseResponse {
 	d.Logger.Println("challenge token signing request processing...")
 
-	// Wraps the 4-step server signature verification into a single helper call.
-	if ok, resp := verifyServerSig(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "challenge token signing"); !ok {
+	challenge, resp, ok := acceptAccountChallenge(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "challenge token signing")
+	if !ok {
 		return resp
 	}
 
@@ -67,7 +67,7 @@ func HandleSignChallengeToken(d Deps, req proto.SignChallengeTokenRequest) proto
 	defer privKeyBuf.Destroy()
 
 	// Sign the challenge token using Helper's private key (from protected memory)
-	challengeSignatureBase64, err := signDataSecure(privKeyBuf, req.ChallengeToken)
+	challengeSignatureBase64, err := challenge.sign(privKeyBuf)
 	if err != nil {
 		d.Logger.Printf("challenge token signing error: failed to sign challenge token: %v", err)
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to sign challenge token: "+err.Error())

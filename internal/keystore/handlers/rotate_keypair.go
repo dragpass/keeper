@@ -38,8 +38,8 @@ func HandleRotateUserKeypairPrepare(d Deps, req proto.RotateUserKeypairPrepareRe
 		return errs.Response(err)
 	}
 
-	// Wraps the 4-step server signature verification into a single helper call.
-	if ok, resp := verifyServerSig(d, req.ChallengeToken, req.ServerSignature, req.ServerKeyVersion, "rotate keypair prepare"); !ok {
+	challenge, resp, ok := acceptAccountChallenge(d, req.ChallengeToken, req.ServerSignature, req.ServerKeyVersion, "rotate keypair prepare")
+	if !ok {
 		return resp
 	}
 
@@ -77,14 +77,14 @@ func HandleRotateUserKeypairPrepare(d Deps, req proto.RotateUserKeypairPrepareRe
 	}
 
 	// sign the challenge with ACTIVE (OLD) signing key (proves OLD ownership)
-	oldSigB64, err := signDataSecure(oldPrivBuf, req.ChallengeToken)
+	oldSigB64, err := challenge.sign(oldPrivBuf)
 	if err != nil {
 		dropPending()
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "old signature failed: "+err.Error())
 	}
 
 	// sign the challenge with NEW (pending) signing key (proves NEW ownership)
-	newSigB64, err := signDataSecure(keys.signingPrivate, req.ChallengeToken)
+	newSigB64, err := challenge.sign(keys.signingPrivate)
 	if err != nil {
 		dropPending()
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "new signature failed: "+err.Error())

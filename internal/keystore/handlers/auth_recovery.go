@@ -47,13 +47,14 @@ func HandleAuthRecoveryPrepare(d Deps, req proto.AuthRecoveryPrepareRequest) pro
 	if d.RecoveryKeySessions == nil || d.RecoverySessions == nil {
 		return errs.CodeResponse(errs.ErrCodeInternal, "recovery session store unavailable")
 	}
-	if ok, response := verifyServerSig(
+	challenge, response, ok := acceptAccountChallenge(
 		d,
 		req.ChallengeToken,
 		req.Signature,
 		req.ServerKeyVersion,
 		"app-first recovery prepare",
-	); !ok {
+	)
+	if !ok {
 		return response
 	}
 
@@ -88,7 +89,7 @@ func HandleAuthRecoveryPrepare(d Deps, req proto.AuthRecoveryPrepareRequest) pro
 		}
 	}()
 
-	signResponse := signRecoveryChallenge(d, req.ChallengeToken, openData.RecoveryHandle)
+	signResponse := signRecoveryChallenge(d, challenge, openData.RecoveryHandle)
 	if !signResponse.Success {
 		return signResponse
 	}

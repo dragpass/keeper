@@ -36,7 +36,9 @@ func HandleAuthLoginPendingSignAlias(d Deps, req proto.AuthLoginPendingSignAlias
 	payload := fmt.Sprintf("%s:%d", req.Alias, timestamp)
 	candidates := make([]proto.AuthLoginPendingCandidate, 0, len(staged))
 	for _, pair := range staged {
-		signature, response := signWithStagedKey(pair, payload)
+		signature, response := signWithStagedKey(pair, func(key *memguard.LockedBuffer) (string, error) {
+			return signDataSecure(key, payload)
+		})
 		if !response.Success {
 			return response
 		}
@@ -65,7 +67,8 @@ func HandleAuthLoginPendingSignChallenge(d Deps, req proto.AuthLoginPendingSignC
 	secure.WipeString(&req.Password)
 	defer passwordBuffer.Destroy()
 
-	if ok, resp := verifyServerSig(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "pending challenge signing"); !ok {
+	challenge, resp, ok := acceptAccountChallenge(d, req.ChallengeToken, req.Signature, req.ServerKeyVersion, "pending challenge signing")
+	if !ok {
 		return resp
 	}
 	binding := proto.LoginAccountKeyBinding(req.ChallengeToken, req.AccountKeyFingerprint)
@@ -101,17 +104,17 @@ func HandleAuthLoginPendingSignChallenge(d Deps, req proto.AuthLoginPendingSignC
 	}
 	secure.Zeroize(dek)
 
-	signature, response := signWithStagedKey(*match, req.ChallengeToken)
+	signature, response := signWithStagedKey(*match, challenge.sign)
 	if !response.Success {
 		return response
 	}
 	return proto.BaseResponse{Success: true, Data: proto.SignChallengeTokenResponseData{Signature: signature}}
 }
 
-func signWithStagedKey(pair keychain.StagedAccountKeypair, data string) (string, proto.BaseResponse) {
+func signWithStagedKey(pair keychain.StagedAccountKeypair, sign func(*memguard.LockedBuffer) (string, error)) (string, proto.BaseResponse) {
 	keyBuffer := memguard.NewBufferFromBytes([]byte(pair.SigningPrivateKey))
 	defer keyBuffer.Destroy()
-	signature, err := signDataSecure(keyBuffer, data)
+	signature, err := sign(keyBuffer)
 	if err != nil {
 		return "", errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to sign with the staged key")
 	}
