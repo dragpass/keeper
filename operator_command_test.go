@@ -358,7 +358,7 @@ func TestOperatorCommandRecordsOnlyTheAccountsOwnRecoveryKey(t *testing.T) {
 	}
 
 	// A wrapped key that is not the one the request names is not tried at all.
-	r = recordRun(t, commandTestKey, commandTestAlias, "yes", commandTestKey)
+	r = recordRun(t, commandTestKey, commandTestAlias, "yes", commandTestKey, "<eof>")
 	r.keeper.data.WrappedKeeperB64 = "AAAA" + r.keeper.data.WrappedKeeperB64
 	if err := r.command.run(); err == nil || len(r.terminal.prompts) != 0 {
 		t.Fatalf("another wrapped key: %v", err)

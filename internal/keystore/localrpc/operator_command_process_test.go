@@ -2,6 +2,7 @@ package localrpc
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -123,9 +124,13 @@ func (p *operatorProcess) result(t *testing.T, challenge string) map[string]any 
 	return response.Data.(map[string]any)
 }
 
+// command has a time limit, so a command that waits for a key it should have
+// refused to read fails its test instead of holding it.
 func (p *operatorProcess) command(t *testing.T, extraEnv ...string) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command(builtKeeper(t), "operator", "recovery-key")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, builtKeeper(t), "operator", "recovery-key")
 	cmd.Env = append(append([]string{}, p.env...), extraEnv...)
 	return cmd
 }
