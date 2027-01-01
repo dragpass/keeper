@@ -269,7 +269,8 @@ func TestOperatorCommandChannelRecordsNoForeignKey(t *testing.T) {
 // the recovery key re-issue gives whoever holds the local secret, like any
 // paired App, the account key under a recovery key of its own choosing, and
 // with that key it can record a verifier of its own. A change that closes this
-// has to change this test and the document together.
+// has to change this test and the document together. Since lv289 the same
+// bundle also holds the account's encryption key.
 func TestKnownLimitLocalSecretHolderRecordsItsOwnVerifierThroughTheReissue(t *testing.T) {
 	p := startOperatorProcess(t)
 	token := p.open(t, operatorTestChallenge, "record", 10*time.Minute)

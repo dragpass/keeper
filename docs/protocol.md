@@ -1027,8 +1027,9 @@ no such request is open.
 `dragpass.operatorrecoveryverifier|1|<challenge id>|<verifier_public_key>`
 (RSA-PSS, SHA-256, Base64). The signature binds the verifier to a holder of the
 account key. It does not prove that the account's recorded RK24 was typed,
-because `auth_recovery_reissue_prepare` gives a paired App the account key
-wrapped under a recovery key of the App's choosing (see the limit under
+because `auth_recovery_reissue_prepare` gives a paired App the account's
+signing key (with its encryption key) wrapped under a recovery key of the
+App's choosing (see the limit under
 "Operator command channel"). The command makes this signature with the account key it opened with the
 typed RK24, and only when that key has the fingerprint in the request. The
 running Keeper verifies it with the public key of the signed-in account and
@@ -4414,8 +4415,10 @@ Messaging frame or App route reaches them.
 The limit: the same local secret also yields the App pairing key. With it a
 process can open an App session and call `auth_recovery_reissue_prepare` with a
 recovery key of its own choosing; Keeper asks for no proof of the old one and
-answers with the account's private key wrapped under the new one. The process
-opens it, signs the statement for a verifier of its own and completes `record`.
+answers with the account's private keys, the signing key and the encryption
+key, wrapped together under the new one. The process opens the bundle, signs
+the statement for a verifier of its own with the signing key and completes
+`record`.
 So the recording step is not a defense against a process that holds the local
 secret, or against a compromised paired App. What protects the recording from
 them is outside Keeper: the server asks for the ceremony's two security key
