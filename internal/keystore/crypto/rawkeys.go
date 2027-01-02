@@ -42,6 +42,9 @@ var (
 // Algorithm is the label stored with a key of this role.
 func (r RawRole) Algorithm() Algorithm { return r.algorithm }
 
+// Accepts reports whether label is one a key of this role can have.
+func (r RawRole) Accepts(label string) bool { return label == string(r.algorithm) }
+
 // PublicKeySize, PrivateKeySize, SeedSize and SignatureSize are the lengths
 // in bytes of this role's values.
 func (r RawRole) PublicKeySize() int  { return ed25519.PublicKeySize }

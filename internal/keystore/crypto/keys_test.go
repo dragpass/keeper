@@ -155,3 +155,52 @@ func TestWipedPrivateKeyNoLongerSignsOrUnwraps(t *testing.T) {
 	var none *PrivateKey
 	none.Wipe()
 }
+
+func TestKnownWrapLabelIsExactlyTheTwoConstructions(t *testing.T) {
+	for _, label := range []string{"rsa-oaep-sha256-2048", "rsa-oaep-sha256-2048-aes-256-gcm"} {
+		if !KnownWrapLabel(label) {
+			t.Errorf("%q is unknown", label)
+		}
+	}
+	for _, label := range []string{"", "x", "RSA-OAEP-256", "rsa-oaep-sha256-2048 ", "rsa-pss-sha256", "ed25519"} {
+		if KnownWrapLabel(label) {
+			t.Errorf("%q is known", label)
+		}
+	}
+}
+
+// Every type a secret is wrapped to or opened with names the same label for
+// one key pair.
+func TestWrapAlgorithmComesFromTheKey(t *testing.T) {
+	pair, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := ParsePublicKey(pair.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := ParsePrivateKey(pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encryptionPublic, err := AccountEncryptionKey.ParsePublic(pair.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encryptionPrivate, err := AccountEncryptionKey.ParsePrivate(pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]Algorithm{
+		"public": Wrapper(public).WrapAlgorithm(), "private": Unwrapper(private).WrapAlgorithm(),
+		"encryption public": Wrapper(encryptionPublic).WrapAlgorithm(), "encryption private": Unwrapper(encryptionPrivate).WrapAlgorithm(),
+	} {
+		if got != RSAOAEPSHA256 {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if encryptionPublic.Algorithm() != encryptionPublic.WrapAlgorithm() || AccountEncryptionKey.Algorithm() != encryptionPublic.WrapAlgorithm() {
+		t.Error("an account encryption key's two labels differ")
+	}
+}

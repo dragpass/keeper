@@ -103,3 +103,16 @@ func TestRecoveryProofKeyFromSeedMatchesRFC8032(t *testing.T) {
 		t.Errorf("signature = %s", got)
 	}
 }
+
+func TestRawRoleAcceptsOnlyItsOwnLabel(t *testing.T) {
+	for _, role := range []RawRole{RequestKey, MLSLeafKey, ShareProofKey, RecoveryProofKey} {
+		if !role.Accepts("ed25519") {
+			t.Errorf("%s refuses its own label", role.name)
+		}
+		for _, label := range []string{"", "x", "Ed25519", string(RSAPSSSHA256), string(RSAOAEPSHA256)} {
+			if role.Accepts(label) {
+				t.Errorf("%s accepts %q", role.name, label)
+			}
+		}
+	}
+}

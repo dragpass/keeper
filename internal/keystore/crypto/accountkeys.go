@@ -14,7 +14,8 @@ import (
 )
 
 // Verifier checks signatures, Signer makes them, Wrapper encrypts to a key
-// and Unwrapper opens what was encrypted to it.
+// and Unwrapper opens what was encrypted to it. WrapAlgorithm is the label of
+// a wrap to the key; the "label" of Wrap and Unwrap is the OAEP context.
 type (
 	Verifier interface {
 		Verify(message, signature []byte) error
@@ -24,9 +25,11 @@ type (
 	}
 	Wrapper interface {
 		Wrap(plaintext, label []byte) ([]byte, error)
+		WrapAlgorithm() Algorithm
 	}
 	Unwrapper interface {
 		Unwrap(ciphertext, label []byte) ([]byte, error)
+		WrapAlgorithm() Algorithm
 	}
 )
 
@@ -83,6 +86,9 @@ func (k *EncryptionPublicKey) SPKIFingerprint() (string, error) { return k.key.S
 // that came with the key is compared with it and selects nothing.
 func (k *EncryptionPublicKey) Algorithm() Algorithm { return RSAOAEPSHA256 }
 
+// WrapAlgorithm is the label of a wrap to this key.
+func (k *EncryptionPublicKey) WrapAlgorithm() Algorithm { return k.key.WrapAlgorithm() }
+
 // Wrap encrypts plaintext to the key. label binds the ciphertext to a
 // context; nil is the empty label.
 func (k *EncryptionPublicKey) Wrap(plaintext, label []byte) ([]byte, error) {
@@ -108,6 +114,9 @@ func (k *SigningPrivateKey) Wipe() {
 func (k *EncryptionPrivateKey) Public() *EncryptionPublicKey {
 	return &EncryptionPublicKey{key: *k.key.Public()}
 }
+
+// WrapAlgorithm is the label of a wrap this key opens.
+func (k *EncryptionPrivateKey) WrapAlgorithm() Algorithm { return k.key.WrapAlgorithm() }
 
 // Unwrap decrypts a value wrapped to the key under label (nil is the empty
 // label).

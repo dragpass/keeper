@@ -39,7 +39,17 @@ const (
 	// because that is the value existing rows hold; the size a role accepts
 	// is the role's rule.
 	RSAOAEPSHA256 Algorithm = "rsa-oaep-sha256-2048"
+	// RSAOAEPSHA256AES256GCM is an AES-256-GCM ciphertext whose key is
+	// wrapped with RSA-OAEP and SHA-256 (hybrid.go).
+	RSAOAEPSHA256AES256GCM Algorithm = "rsa-oaep-sha256-2048-aes-256-gcm"
 )
+
+// KnownWrapLabel reports whether label names a construction a wrap can have.
+// A known label can still be another than the one of the key that is to open
+// the wrap (ErrWrapAlgorithm).
+func KnownWrapLabel(label string) bool {
+	return label == string(RSAOAEPSHA256) || label == string(RSAOAEPSHA256AES256GCM)
+}
 
 // ErrKeyParameters: the key's algorithm is accepted but its parameters (its
 // size) are not accepted for the role.
@@ -51,6 +61,10 @@ var ErrKeyAlgorithm = errors.New("not an RSA public key")
 // ErrSignatureAlgorithm: the label sent with a signature is not the scheme of
 // the key that is to verify it.
 var ErrSignatureAlgorithm = errors.New("signature algorithm is not the one of the signing key")
+
+// ErrWrapAlgorithm: the label sent with a wrap is a known one, but not the
+// construction of a wrap to the key that is to open it.
+var ErrWrapAlgorithm = errors.New("wrap algorithm is not the one of the opening key")
 
 // minKeyBits is the smallest RSA modulus any role accepts.
 const minKeyBits = 2048
@@ -110,6 +124,14 @@ func (k *PublicKey) VerifyLabeled(label string, message, signature []byte) error
 	return k.Verify(message, signature)
 }
 
+// WrapAlgorithm is the label of a wrap to this key. The key decides it: a
+// label that came with a wrap is compared with it and selects nothing.
+func (k *PublicKey) WrapAlgorithm() Algorithm { return RSAOAEPSHA256 }
+
+// EnvelopeAlgorithm is the label of a HybridWrap to this key, under the same
+// rule.
+func (k *PublicKey) EnvelopeAlgorithm() Algorithm { return RSAOAEPSHA256AES256GCM }
+
 // Wrap encrypts plaintext to the key. label binds the ciphertext to a
 // context; nil is the empty label.
 func (k *PublicKey) Wrap(plaintext, label []byte) ([]byte, error) {
@@ -134,6 +156,12 @@ func (k *PrivateKey) Sign(message []byte) ([]byte, error) {
 	}
 	return signature, nil
 }
+
+// WrapAlgorithm is the label of a wrap this key opens.
+func (k *PrivateKey) WrapAlgorithm() Algorithm { return k.Public().WrapAlgorithm() }
+
+// EnvelopeAlgorithm is the label of a HybridWrap this key opens.
+func (k *PrivateKey) EnvelopeAlgorithm() Algorithm { return k.Public().EnvelopeAlgorithm() }
 
 // Unwrap decrypts a value wrapped to the key under label (nil is the empty
 // label). A value wrapped under one label does not open under another.
