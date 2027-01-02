@@ -77,6 +77,8 @@ var msgTestServerKey = sync.OnceValue(func() *rsa.PrivateKey {
 // checks the canonical, which is the point — the signature has to be over the
 // bytes the handler built, not over whatever the test happened to sign.
 type msgTestVerifier struct {
+	// No labeled signature reaches this double; the embedded one refuses them.
+	testdouble.AlwaysFailVerifier
 	version uint
 	public  *rsa.PublicKey
 }

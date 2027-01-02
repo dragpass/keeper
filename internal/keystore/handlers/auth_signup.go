@@ -122,7 +122,7 @@ func HandleAuthSignupPrepare(d Deps, req proto.AuthSignupPrepareRequest) proto.B
 		PublicKey:              keys.signingPublicPEM,
 		EncryptionPublicKey:    keys.encryptionPublicPEM,
 		EncryptionKeySignature: keys.encryptionKeySignature,
-		EncryptionKeyAlg:       proto.AccountEncryptionKeyAlg,
+		EncryptionKeyAlg:       string(crypto.AccountEncryptionKey.Algorithm()),
 	}}
 }
 

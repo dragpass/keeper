@@ -47,7 +47,7 @@ func generateAccountKeys(accountID string) (*newAccountKeys, error) {
 		accountID,
 		crypto.AccountKeyFingerprint([]byte(keys.signingPublicPEM)),
 		crypto.AccountKeyFingerprint([]byte(keys.encryptionPublicPEM)),
-		proto.AccountEncryptionKeyAlg,
+		string(crypto.AccountEncryptionKey.Algorithm()),
 	))
 	if err != nil {
 		keys.destroy()

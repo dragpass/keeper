@@ -3,6 +3,7 @@ package keychain
 import (
 	"encoding/base64"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/dragpass/keeper/config"
@@ -28,7 +29,7 @@ func newTestAccountKeys(t *testing.T) AccountKeys {
 	}
 	signature, err := crypto.SignData(key, proto.AccountEncryptionKeyCanonical(accountKeysTestAccount,
 		crypto.AccountKeyFingerprint([]byte(signing.PublicKey)),
-		crypto.AccountKeyFingerprint([]byte(encryption.PublicKey)), proto.AccountEncryptionKeyAlg))
+		crypto.AccountKeyFingerprint([]byte(encryption.PublicKey)), string(crypto.AccountEncryptionKey.Algorithm())))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +318,7 @@ func TestStagingTakesOnlyAWholeSet(t *testing.T) {
 	}
 	fingerprint := crypto.AccountKeyFingerprint([]byte(good.SigningPublicKey))
 	signature, err := crypto.SignData(signer, proto.AccountEncryptionKeyCanonical(
-		good.AccountID, fingerprint, fingerprint, proto.AccountEncryptionKeyAlg))
+		good.AccountID, fingerprint, fingerprint, string(crypto.AccountEncryptionKey.Algorithm())))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,5 +420,43 @@ func TestASessionCodeThatPromotesARotationPromotesItsTransparencyEvent(t *testin
 	}
 	if known, err := HasKnownKeyTransparencyEvent(store, accountKeysTestAccount, statement); err != nil || !known {
 		t.Fatalf("the promoted rotation's event is not known: %t %v", known, err)
+	}
+}
+
+// The encryption key record stores the key's label, and a record with another
+// one is no record: the slot it is in is not usable.
+func TestEncryptionRecordLabelIsTheKeys(t *testing.T) {
+	keys, store := newTestAccountKeys(t), NewMemorySecretStore()
+	if err := activeAccountKeys.write(store, keys, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := StagePendingAccountKeys(store, newTestAccountKeys(t)); err != nil {
+		t.Fatal(err)
+	}
+	const label = `"alg":"rsa-oaep-sha256-2048"`
+	relabel := func(item, with string) {
+		t.Helper()
+		raw, err := store.Get(config.Service, item)
+		if err != nil || strings.Count(raw, label) != 1 {
+			t.Fatalf("%s does not store the label: %q (%v)", item, raw, err)
+		}
+		if err := store.Set(config.Service, item, strings.Replace(raw, label, with, 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	relabel(config.PendingDragPassKeeperEncryptionPublicKey, `"alg":"rsa-pss-sha256"`)
+	if _, ok, err := pendingAccountKeys.read(store); ok || err != nil {
+		t.Errorf("a staged slot with another label: ok=%t err=%v", ok, err)
+	}
+	if _, err := GetPendingPublicKeys(store); !errors.Is(err, ErrSecretNotFound) {
+		t.Errorf("staged public keys with another label: %v, want ErrSecretNotFound", err)
+	}
+	if signs, opens := activeUse(t, store, nil); signs != keys.SigningPrivateKey || opens != keys.EncryptionPrivateKey {
+		t.Error("the active keys are not usable before their record is relabeled")
+	}
+	relabel(config.DragPassKeeperEncryptionPublicKey, `"alg":"another"`)
+	if signs, opens := activeUse(t, store, ErrAccountKeyRotationPending); signs != "" || opens != "" {
+		t.Error("the active keys are usable with another label")
 	}
 }

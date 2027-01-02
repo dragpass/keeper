@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/keytransparency"
@@ -130,7 +131,7 @@ func HandleRotateUserKeypairPrepare(d Deps, req proto.RotateUserKeypairPrepareRe
 		NewPublicKey:              keys.signingPublicPEM,
 		NewEncryptionPublicKey:    keys.encryptionPublicPEM,
 		NewEncryptionKeySignature: keys.encryptionKeySignature,
-		NewEncryptionKeyAlg:       proto.AccountEncryptionKeyAlg,
+		NewEncryptionKeyAlg:       string(crypto.AccountEncryptionKey.Algorithm()),
 		OldSignature:              oldSigB64,
 		NewSignature:              newSigB64,
 		RotationStatement:         statement,

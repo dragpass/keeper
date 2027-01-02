@@ -17,13 +17,14 @@ func TestAccountEncryptionKeyCanonicalVector(t *testing.T) {
 	if got != want {
 		t.Fatalf("canonical = %q\nwant        %q", got, want)
 	}
-	if AccountEncryptionKeyAlg != "rsa-oaep-sha256-2048" {
-		t.Fatalf("label = %q", AccountEncryptionKeyAlg)
+	if label := crypto.AccountEncryptionKey.Algorithm(); label != "rsa-oaep-sha256-2048" {
+		t.Fatalf("label = %q", label)
 	}
 }
 
 func TestVerifyAccountEncryptionKey(t *testing.T) {
 	const account, otherAccount = "11111111-2222-4333-8444-555555555555", "11111111-2222-4333-8444-666666666666"
+	const label = "rsa-oaep-sha256-2048"
 	pair := func() *crypto.KeyPair {
 		kp, err := crypto.GenerateRSAKeyPair()
 		if err != nil {
@@ -44,9 +45,9 @@ func TestVerifyAccountEncryptionKey(t *testing.T) {
 		}
 		return base64.StdEncoding.EncodeToString(signature)
 	}
-	good := sign(signing, account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg)
+	good := sign(signing, account, signing.PublicKey, encryption.PublicKey, label)
 
-	key, err := VerifyAccountEncryptionKey(account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, good)
+	key, err := VerifyAccountEncryptionKey(account, signing.PublicKey, encryption.PublicKey, label, good)
 	if err != nil {
 		t.Fatalf("the right statement is refused: %v", err)
 	}
@@ -68,33 +69,33 @@ func TestVerifyAccountEncryptionKey(t *testing.T) {
 		t.Fatalf("the respelled PEM is another key (%v)", err)
 	}
 	cases := map[string]struct{ account, signing, encryption, alg, signature string }{
-		"signed by another key": {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg,
-			sign(otherSigning, account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg)},
-		"signed by the encryption key": {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg,
-			sign(encryption, account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg)},
-		"names another account": {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg,
-			sign(signing, otherAccount, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg)},
-		"names another signing key": {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg,
-			sign(signing, account, otherSigning.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg)},
-		"names another encryption key": {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg,
-			sign(signing, account, signing.PublicKey, otherEncryption.PublicKey, AccountEncryptionKeyAlg)},
-		"names another algorithm": {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg,
+		"signed by another key": {account, signing.PublicKey, encryption.PublicKey, label,
+			sign(otherSigning, account, signing.PublicKey, encryption.PublicKey, label)},
+		"signed by the encryption key": {account, signing.PublicKey, encryption.PublicKey, label,
+			sign(encryption, account, signing.PublicKey, encryption.PublicKey, label)},
+		"names another account": {account, signing.PublicKey, encryption.PublicKey, label,
+			sign(signing, otherAccount, signing.PublicKey, encryption.PublicKey, label)},
+		"names another signing key": {account, signing.PublicKey, encryption.PublicKey, label,
+			sign(signing, account, otherSigning.PublicKey, encryption.PublicKey, label)},
+		"names another encryption key": {account, signing.PublicKey, encryption.PublicKey, label,
+			sign(signing, account, signing.PublicKey, otherEncryption.PublicKey, label)},
+		"names another algorithm": {account, signing.PublicKey, encryption.PublicKey, label,
 			sign(signing, account, signing.PublicKey, encryption.PublicKey, "another")},
 		"presented with another algorithm": {account, signing.PublicKey, encryption.PublicKey, "another",
 			sign(signing, account, signing.PublicKey, encryption.PublicKey, "another")},
-		"presented with another signing key": {account, otherSigning.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, good},
-		"presented for another account":      {otherAccount, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, good},
-		"a swapped encryption key":           {account, signing.PublicKey, otherEncryption.PublicKey, AccountEncryptionKeyAlg, good},
-		"the PEM text changed":               {account, signing.PublicKey, encryption.PublicKey + "\n", AccountEncryptionKeyAlg, good},
-		"a tampered signature":               {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, string(tampered)},
-		"no signature":                       {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, ""},
-		"a signature that is not Base64":     {account, signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, "!"},
-		"no encryption key":                  {account, signing.PublicKey, "", AccountEncryptionKeyAlg, good},
-		"the signing key itself": {account, signing.PublicKey, signing.PublicKey, AccountEncryptionKeyAlg,
-			sign(signing, account, signing.PublicKey, signing.PublicKey, AccountEncryptionKeyAlg)},
-		"the signing key in another PEM spelling": {account, signing.PublicKey, respelled, AccountEncryptionKeyAlg,
-			sign(signing, account, signing.PublicKey, respelled, AccountEncryptionKeyAlg)},
-		"no account": {"", signing.PublicKey, encryption.PublicKey, AccountEncryptionKeyAlg, good},
+		"presented with another signing key": {account, otherSigning.PublicKey, encryption.PublicKey, label, good},
+		"presented for another account":      {otherAccount, signing.PublicKey, encryption.PublicKey, label, good},
+		"a swapped encryption key":           {account, signing.PublicKey, otherEncryption.PublicKey, label, good},
+		"the PEM text changed":               {account, signing.PublicKey, encryption.PublicKey + "\n", label, good},
+		"a tampered signature":               {account, signing.PublicKey, encryption.PublicKey, label, string(tampered)},
+		"no signature":                       {account, signing.PublicKey, encryption.PublicKey, label, ""},
+		"a signature that is not Base64":     {account, signing.PublicKey, encryption.PublicKey, label, "!"},
+		"no encryption key":                  {account, signing.PublicKey, "", label, good},
+		"the signing key itself": {account, signing.PublicKey, signing.PublicKey, label,
+			sign(signing, account, signing.PublicKey, signing.PublicKey, label)},
+		"the signing key in another PEM spelling": {account, signing.PublicKey, respelled, label,
+			sign(signing, account, signing.PublicKey, respelled, label)},
+		"no account": {"", signing.PublicKey, encryption.PublicKey, label, good},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

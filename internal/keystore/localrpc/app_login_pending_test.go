@@ -19,7 +19,10 @@ import (
 
 // exactServerVerifier accepts a server signature only for the token it was
 // made over, so a binding for one key or challenge does not pass for another.
-type exactServerVerifier struct{}
+type exactServerVerifier struct {
+	// No labeled signature reaches this double; the embedded one refuses them.
+	testdouble.AlwaysFailVerifier
+}
 
 func serverSig(token string) string { return "server-sig:" + token }
 

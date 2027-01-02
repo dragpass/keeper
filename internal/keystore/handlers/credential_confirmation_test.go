@@ -20,6 +20,7 @@ import (
 	"encoding/base64"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // confirmationRejectingVerifier accepts every server signature except one over
@@ -31,6 +32,13 @@ func (confirmationRejectingVerifier) Verify(token, _ string, _ uint) error {
 		return errors.New("server signature verification failed")
 	}
 	return nil
+}
+
+func (v confirmationRejectingVerifier) VerifyLabeled(token, sig string, version uint, label string) error {
+	if err := v.Verify(token, sig, version); err != nil {
+		return err
+	}
+	return testdouble.AlwaysOKVerifier{}.VerifyLabeled(token, sig, version, label)
 }
 
 type personalCredentialRig struct {
@@ -108,7 +116,7 @@ func (r personalCredentialRig) confirmation() *proto.CredentialExecutionConfirma
 		Expiry:           time.Now().UTC().Add(30 * time.Second).Format(time.RFC3339),
 		Signature:        "test-signature",
 		ServerKeyVersion: 1,
-		SignatureAlg:     credentialPolicySignatureAlg,
+		SignatureAlg:     credTestSignatureAlg,
 	}
 }
 

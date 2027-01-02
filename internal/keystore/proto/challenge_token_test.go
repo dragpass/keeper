@@ -80,7 +80,7 @@ func TestNoAccountStatementIsAChallenge(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, statement := range map[string]string{
-		"account encryption key": AccountEncryptionKeyCanonical(account, fingerprintA, fingerprintB, AccountEncryptionKeyAlg),
+		"account encryption key": AccountEncryptionKeyCanonical(account, fingerprintA, fingerprintB, string(crypto.AccountEncryptionKey.Algorithm())),
 		"key rotation":           KeyRotationCanonical(account, fingerprintA, fingerprintB, at, KeyRotationReasonVoluntary),
 		"key enrollment":         AccountKeyEnrollmentCanonical(account, fingerprintA),
 		"recovery key re-issue":  RecoveryKeyReissueCanonical(RecoveryKeyReissueRequest{ChallengeID: conversation, Basis: RecoveryKeyReissueBasisPassword, WrappedKeyHash: fingerprintA}, 1, "seed", "wrapped"),

@@ -3,6 +3,7 @@ package handlers
 import (
 	"github.com/awnumar/memguard"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/recoverykey"
@@ -126,7 +127,7 @@ func HandleAuthRecoveryPrepare(d Deps, req proto.AuthRecoveryPrepareRequest) pro
 		NewPublicKey:              keypairData.PublicKey,
 		NewEncryptionPublicKey:    keypairData.EncryptionPublicKey,
 		NewEncryptionKeySignature: keypairData.EncryptionKeySignature,
-		NewEncryptionKeyAlg:       proto.AccountEncryptionKeyAlg,
+		NewEncryptionKeyAlg:       string(crypto.AccountEncryptionKey.Algorithm()),
 		NewRecoveryAuthSeed:       newAuthSeed,
 		NewWrappedKeeper:          keypairData.WrappedKeeper,
 		NewRecoveryKeyVersion:     recoverykey.Version,

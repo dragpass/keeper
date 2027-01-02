@@ -384,6 +384,12 @@ func (v swapBeforeConsume) Verify(token, sigB64 string, version uint) error {
 	return err
 }
 
+func (v swapBeforeConsume) VerifyLabeled(token, sigB64 string, version uint, label string) error {
+	err := v.inner.VerifyLabeled(token, sigB64, version, label)
+	v.swap()
+	return err
+}
+
 // lv78 K2: prepare mints a challenge only for a call a decision could
 // admit: a protected action, for the signed-in account, while signed in.
 func TestPrepareRefusesACallNoDecisionCouldAdmit(t *testing.T) {

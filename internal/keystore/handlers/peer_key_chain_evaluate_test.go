@@ -513,7 +513,7 @@ func TestPeerKeyChainEvaluateRefusesAnEncryptionKeyNotVouchedFor(t *testing.T) {
 	old, peer, attacker := newTrustKey(t), newTrustKey(t), newTrustKey(t)
 	chain := []proto.KeyRotationStatement{statementFor(t, old, peer, pinPeer, proto.KeyRotationReasonVoluntary)}
 	fingerprint := crypto.AccountKeyFingerprint([]byte(peer.pair.PublicKey))
-	self := signTrust(t, peer.priv, proto.AccountEncryptionKeyCanonical(pinPeer, fingerprint, fingerprint, proto.AccountEncryptionKeyAlg))
+	self := signTrust(t, peer.priv, proto.AccountEncryptionKeyCanonical(pinPeer, fingerprint, fingerprint, string(crypto.AccountEncryptionKey.Algorithm())))
 	good := encryptionPublicOf(peer.pair)
 	for name, request := range map[string]proto.PeerKeyChainEvaluateRequest{
 		"another key's statement":     evaluateRequest(peer, encryptionPublicOf(attacker.pair), vouchFor(attacker.pair, pinPeer)),

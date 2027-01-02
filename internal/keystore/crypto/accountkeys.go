@@ -79,6 +79,10 @@ func (k *EncryptionPublicKey) IsSigningKey(signing *SigningPublicKey) bool {
 // SubjectPublicKeyInfo.
 func (k *EncryptionPublicKey) SPKIFingerprint() (string, error) { return k.key.SPKIFingerprint() }
 
+// Algorithm is the label of a wrap to this key. The key decides it: a label
+// that came with the key is compared with it and selects nothing.
+func (k *EncryptionPublicKey) Algorithm() Algorithm { return RSAOAEPSHA256 }
+
 // Wrap encrypts plaintext to the key. label binds the ciphertext to a
 // context; nil is the empty label.
 func (k *EncryptionPublicKey) Wrap(plaintext, label []byte) ([]byte, error) {
@@ -174,6 +178,12 @@ func (r encryptionRole) ParsePrivate(privateKeyPEM string) (*EncryptionPrivateKe
 	}
 	return &EncryptionPrivateKey{key: key}, nil
 }
+
+// Algorithm is the label of the keys Keeper generates for this role.
+func (r encryptionRole) Algorithm() Algorithm { return RSAOAEPSHA256 }
+
+// Accepts reports whether label is one a key of this role can have.
+func (r encryptionRole) Accepts(label string) bool { return label == string(r.Algorithm()) }
 
 // SamePrivateKey reports whether two PKCS#8 PEMs hold one key, whatever text
 // spells it. It takes bytes the caller wipes and wipes what it decodes.

@@ -9,6 +9,8 @@
 
 package proto
 
+import "github.com/dragpass/keeper/internal/keystore/crypto"
+
 // MLSLeafHandoverMaxSeconds mirrors chatstate.HandoverMaxSeconds (a test in
 // handlers keeps them equal): a handover is valid for at most 7 days after
 // its issued_at (lv97).
@@ -61,7 +63,7 @@ func (h MLSLeafHandover) Validate(field string) error {
 	if err != nil {
 		return err
 	}
-	if len(sig) != 64 {
+	if !crypto.MLSLeafKey.ValidSignature(sig) {
 		return newValidationError(field+".signature", "must be a 64-byte Ed25519 signature")
 	}
 	return nil

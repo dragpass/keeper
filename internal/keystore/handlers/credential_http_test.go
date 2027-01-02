@@ -45,6 +45,10 @@ import (
 
 const credTestAAD = "org_9|entry_3|credential|1|1"
 
+// credTestSignatureAlg is the label the server sends with a signed policy and
+// a confirmation, spelled out so that a change of the wire value fails here.
+const credTestSignatureAlg = "rsa-pss-sha256"
+
 func credTestPolicy(hosts, methods []string) proto.CredentialPolicy {
 	targetHost := ""
 	if len(hosts) > 0 {
@@ -68,7 +72,7 @@ func credTestPolicy(hosts, methods []string) proto.CredentialPolicy {
 		Expiry:              "2100-01-01T00:00:00Z",
 		Signature:           "test-signature",
 		ServerKeyVersion:    1,
-		SignatureAlg:        credentialPolicySignatureAlg,
+		SignatureAlg:        credTestSignatureAlg,
 	}
 }
 

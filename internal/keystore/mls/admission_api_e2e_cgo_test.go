@@ -246,3 +246,7 @@ func (keys admissionInteropKeys) Verify(data, signature string, version uint) er
 	}
 	return crypto.VerifySignature(cryptotest.Public(key), data, sig)
 }
+
+func (keys admissionInteropKeys) VerifyLabeled(string, string, uint, string) error {
+	return errors.New("no labeled signature is expected here")
+}
