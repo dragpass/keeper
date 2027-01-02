@@ -16,7 +16,7 @@ const (
 	accountEncryptionKeyStatementFieldCount = 6
 	accountKeyEnrollmentStatementFieldCount = 4
 	rotationStatementFieldCount             = 9
-	mlsLeafStatementFieldCount              = 9
+	mlsLeafStatementFieldCount              = 10
 )
 
 type VerifiedStatement struct {
@@ -122,15 +122,15 @@ func VerifyAccountStatement(statement []byte, expectedAccountID string) (Verifie
 		if len(fields) != mlsLeafStatementFieldCount {
 			return result, ErrInvalidCheckpoint
 		}
-		notBefore, beforeErr := strconv.ParseInt(fields[4], 10, 64)
-		notAfter, afterErr := strconv.ParseInt(fields[5], 10, 64)
+		notBefore, beforeErr := strconv.ParseInt(fields[5], 10, 64)
+		notAfter, afterErr := strconv.ParseInt(fields[6], 10, 64)
 		declaration := proto.MLSLeafDeclaration{
 			AccountID: fields[0], DeviceID: fields[1], SignatureKey: fields[2],
-			SignatureKeyFingerprint: fields[3], NotBefore: notBefore, NotAfter: notAfter,
-			Reason: fields[6], Signature: fields[7],
+			SignatureKeyAlg: fields[3], SignatureKeyFingerprint: fields[4], NotBefore: notBefore, NotAfter: notAfter,
+			Reason: fields[7], Signature: fields[8],
 		}
-		reencoded, encodeErr := EncodeMLSLeafBindingStatement(declaration, fields[8])
-		if beforeErr != nil || afterErr != nil || declaration.AccountID != expectedAccountID || encodeErr != nil || string(reencoded) != string(statement) || verifyLeafBinding(declaration, fields[8]) != nil {
+		reencoded, encodeErr := EncodeMLSLeafBindingStatement(declaration, fields[9])
+		if beforeErr != nil || afterErr != nil || declaration.AccountID != expectedAccountID || encodeErr != nil || string(reencoded) != string(statement) || verifyLeafBinding(declaration, fields[9]) != nil {
 			return result, ErrInvalidCheckpoint
 		}
 		result = VerifiedStatement{SourceType: StatementMLSLeafBinding, AccountID: declaration.AccountID, DeviceID: declaration.DeviceID, Fingerprint: declaration.SignatureKeyFingerprint, Reason: declaration.Reason}

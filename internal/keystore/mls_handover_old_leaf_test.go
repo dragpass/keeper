@@ -62,7 +62,7 @@ func newHandoverWorld(t *testing.T) *handoverWorld {
 	now := f.clock.Now().Unix()
 	decl := proto.MLSLeafDeclaration{
 		AccountID: onlineAccount, DeviceID: accountOnlineOtherDevice,
-		SignatureKey: base64.StdEncoding.EncodeToString(newPublic), SignatureKeyFingerprint: newFP,
+		SignatureKey: base64.StdEncoding.EncodeToString(newPublic), SignatureKeyAlg: "ed25519", SignatureKeyFingerprint: newFP,
 		NotBefore: now, NotAfter: now + 86400, Reason: proto.MLSLeafReasonRotate,
 	}
 	sig, err := keepercrypto.SignData(cryptotest.Private(accountKey), decl.Canonical())

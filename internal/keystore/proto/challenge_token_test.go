@@ -86,7 +86,7 @@ func TestNoAccountStatementIsAChallenge(t *testing.T) {
 		"recovery key re-issue":  RecoveryKeyReissueCanonical(1, "seed", "wrapped"),
 		"request key binding":    requestKeyBinding,
 		"operator verifier":      OperatorRecoveryVerifierCanonical(conversation, base64.StdEncoding.EncodeToString(requestKey)),
-		"mls leaf declaration":   MLSLeafCanonical(account, device, fingerprintA, at, at+1, MLSLeafReasonEnroll),
+		"mls leaf declaration":   MLSLeafCanonical(account, device, "ed25519", fingerprintA, at, at+1, MLSLeafReasonEnroll),
 		"mls rejoin": MLSRejoinStatementCanonical(MLSRejoinStatement{
 			ConversationID: conversation, AccountID: account, DeviceID: device, SignatureKeyFingerprint: fingerprintA, RequestedAt: at,
 		}),

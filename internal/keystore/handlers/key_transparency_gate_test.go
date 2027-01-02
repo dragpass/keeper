@@ -164,6 +164,7 @@ func TestVerifyMLSLeafTransparencyRequiresExactStatementProof(t *testing.T) {
 		AccountID:               "00000000-0000-4000-8000-000000000001",
 		DeviceID:                "00000000-0000-4000-8000-000000000002",
 		SignatureKey:            base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		SignatureKeyAlg:         "ed25519",
 		SignatureKeyFingerprint: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		NotBefore:               1700000000,
 		NotAfter:                1700003600,

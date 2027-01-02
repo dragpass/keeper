@@ -17,6 +17,8 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 )
 
 const (
@@ -24,10 +26,12 @@ const (
 	// any other `dragpass.` statement signed by the same account key.
 	MLSLeafCanonicalDomain = "dragpass.mls.leaf"
 
-	// Version 2 added not_after. A version 1 declaration is refused wherever
-	// one is met: it has no end, and a leaf key that never expires is what the
-	// validity window exists to rule out.
-	MLSLeafCanonicalVersion = 2
+	// Version 3 names the signature key's algorithm: the key is raw bytes that
+	// say nothing about themselves, and the declaration enters a log nobody
+	// can amend. A declaration of an earlier version is refused wherever one
+	// is met: without not_after it has no end, and without a label it vouches
+	// for bytes of an unknown kind.
+	MLSLeafCanonicalVersion = 3
 
 	// There is no revoke: a `rotate` declaration supersedes the previous one
 	// for the same device (M1.5). There is no renew either: re-declaring before
@@ -49,11 +53,13 @@ const (
 
 // MLSLeafDeclaration is the signed statement as it crosses the wire.
 // SignatureKey is the raw 32-byte Ed25519 public key in standard Base64, so the
-// fingerprint is recomputable from the declaration alone.
+// fingerprint is recomputable from the declaration alone. SignatureKeyAlg is its
+// label.
 type MLSLeafDeclaration struct {
 	AccountID               string `json:"account_id"`
 	DeviceID                string `json:"device_id"`
 	SignatureKey            string `json:"signature_key"`
+	SignatureKeyAlg         string `json:"signature_key_alg"`
 	SignatureKeyFingerprint string `json:"signature_key_fingerprint"`
 	NotBefore               int64  `json:"not_before"`
 	NotAfter                int64  `json:"not_after"`
@@ -62,18 +68,19 @@ type MLSLeafDeclaration struct {
 }
 
 func (d MLSLeafDeclaration) Canonical() string {
-	return MLSLeafCanonical(d.AccountID, d.DeviceID, d.SignatureKeyFingerprint, d.NotBefore, d.NotAfter, d.Reason)
+	return MLSLeafCanonical(d.AccountID, d.DeviceID, d.SignatureKeyAlg, d.SignatureKeyFingerprint, d.NotBefore, d.NotAfter, d.Reason)
 }
 
 // MLSLeafCanonical renders the signing string. ariadne pins the same bytes.
 //
-//	dragpass.mls.leaf|2|<account_id>|<device_id>|<signature_key_fingerprint>|<not_before_unix>|<not_after_unix>|<reason>
-func MLSLeafCanonical(accountID, deviceID, fingerprint string, notBefore, notAfter int64, reason string) string {
+//	dragpass.mls.leaf|3|<account_id>|<device_id>|<signature_key_alg>|<signature_key_fingerprint>|<not_before_unix>|<not_after_unix>|<reason>
+func MLSLeafCanonical(accountID, deviceID, alg, fingerprint string, notBefore, notAfter int64, reason string) string {
 	return strings.Join([]string{
 		MLSLeafCanonicalDomain,
 		strconv.Itoa(MLSLeafCanonicalVersion),
 		accountID,
 		deviceID,
+		alg,
 		fingerprint,
 		strconv.FormatInt(notBefore, 10),
 		strconv.FormatInt(notAfter, 10),
@@ -92,6 +99,9 @@ func (d MLSLeafDeclaration) Validate() error {
 	}
 	if err := requireString(d.SignatureKey, "leaf_declaration.signature_key"); err != nil {
 		return err
+	}
+	if !crypto.MLSLeafKey.Accepts(d.SignatureKeyAlg) {
+		return newValidationError("leaf_declaration.signature_key_alg", "is not an algorithm of an mls leaf key")
 	}
 	if err := requireKeyFingerprint(d.SignatureKeyFingerprint, "leaf_declaration.signature_key_fingerprint"); err != nil {
 		return err
@@ -386,7 +396,10 @@ const (
 	// (gate::LEAF_DECLARATION_EXTENSION) owns the number and says why.
 	MLSLeafExtensionType = 0xF0D0
 
-	MLSLeafExtensionVersion = 1
+	// MLSLeafExtensionVersion goes up with the declaration it embeds, so the
+	// extension of an earlier Keeper is another version and not one with a
+	// field missing.
+	MLSLeafExtensionVersion = 2
 
 	// MLSLeafExtensionMaxBytes bounds the payload before it is parsed. An
 	// RSA-4096 PEM is about 800 bytes and the declaration about 500, so this

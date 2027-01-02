@@ -42,6 +42,7 @@ type leafSpec struct {
 
 	declAccount, declDevice string
 	declKey                 ed25519.PublicKey
+	declAlg                 string
 	notBefore, notAfter     int64
 	reason                  string
 	signer                  trustKey // signs the declaration
@@ -56,7 +57,7 @@ func goodLeafSpec(t *testing.T, accountID, deviceID string, account trustKey) le
 	}
 	return leafSpec{
 		accountID: accountID, deviceID: deviceID, account: account, leafKey: pub,
-		declAccount: accountID, declDevice: deviceID, declKey: pub,
+		declAccount: accountID, declDevice: deviceID, declKey: pub, declAlg: "ed25519",
 		notBefore: verifyNB, notAfter: verifyNB + proto.MLSLeafMaxValiditySeconds,
 		reason: proto.MLSLeafReasonEnroll,
 		signer: account, carriedPEM: account.pair.PublicKey,
@@ -73,6 +74,7 @@ func (s leafSpec) declaration(t *testing.T) proto.MLSLeafDeclaration {
 		AccountID:               s.declAccount,
 		DeviceID:                s.declDevice,
 		SignatureKey:            base64.StdEncoding.EncodeToString(s.declKey),
+		SignatureKeyAlg:         s.declAlg,
 		SignatureKeyFingerprint: fp,
 		NotBefore:               s.notBefore,
 		NotAfter:                s.notAfter,
@@ -94,6 +96,20 @@ func (s leafSpec) leaf(t *testing.T) mls.Leaf {
 		Declaration:  payload,
 		Entering:     true,
 	}
+}
+
+// earlierLeafExtension is payload as a Keeper before the signature key had a
+// label wrote it: extension version 1 and no signature_key_alg.
+func earlierLeafExtension(t *testing.T, payload []byte) []byte {
+	t.Helper()
+	text := string(payload)
+	for _, change := range [][2]string{{`{"v":2,`, `{"v":1,`}, {`"signature_key_alg":"ed25519",`, ``}} {
+		if strings.Count(text, change[0]) != 1 {
+			t.Fatalf("the extension does not hold %s once", change[0])
+		}
+		text = strings.Replace(text, change[0], change[1], 1)
+	}
+	return []byte(text)
 }
 
 type verifyFixture struct {
@@ -206,8 +222,19 @@ func TestMLSLeafVerifier_RefusesEveryUntrustedLeafAndStagesNothing(t *testing.T)
 		"a credential that is not a device identity": {
 			leaf: func(l *mls.Leaf) { l.Identity = []byte("bob@device-1") }, reason: "not a dragpass device identity"},
 		"an empty extension": {leaf: func(l *mls.Leaf) { l.Declaration = []byte{} }, reason: "malformed"},
-		"an unknown field":   {leaf: appendToPayload(`,"pending":true`), reason: "malformed"},
-		"a duplicate key":    {leaf: appendToPayload(`,"v":1`), reason: "malformed"},
+		"an extension of an earlier Keeper": {leaf: func(l *mls.Leaf) {
+			l.Declaration = earlierLeafExtension(t, l.Declaration)
+		}, reason: "malformed"},
+		"the earlier extension version alone": {leaf: func(l *mls.Leaf) {
+			l.Declaration = []byte(strings.Replace(string(l.Declaration), `{"v":2,`, `{"v":1,`, 1))
+		}, reason: "malformed"},
+		"no signature key label": {leaf: func(l *mls.Leaf) {
+			l.Declaration = []byte(strings.Replace(string(l.Declaration), `"signature_key_alg":"ed25519",`, ``, 1))
+		}, reason: "malformed"},
+		"an empty signature key label": {spec: func(s *leafSpec) { s.declAlg = "" }, reason: "malformed"},
+		"another signature key label":  {spec: func(s *leafSpec) { s.declAlg = "rsa-pss-sha256" }, reason: "malformed"},
+		"an unknown field":             {leaf: appendToPayload(`,"pending":true`), reason: "malformed"},
+		"a duplicate key":              {leaf: appendToPayload(`,"v":1`), reason: "malformed"},
 		"an oversized extension": {leaf: func(l *mls.Leaf) {
 			l.Declaration = make([]byte, proto.MLSLeafExtensionMaxBytes+1)
 		}, reason: "malformed"},

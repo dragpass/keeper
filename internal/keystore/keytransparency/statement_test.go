@@ -41,6 +41,7 @@ func TestEncodeMLSLeafBindingStatementMatchesWireFixture(t *testing.T) {
 		AccountID:               "00000000-0000-4000-8000-000000000001",
 		DeviceID:                "00000000-0000-4000-8000-000000000002",
 		SignatureKey:            "c2lnLWtleQ==",
+		SignatureKeyAlg:         "ed25519",
 		SignatureKeyFingerprint: strings.Repeat("a", 64),
 		NotBefore:               1700000000,
 		NotAfter:                1702592000,
@@ -56,10 +57,19 @@ func TestEncodeMLSLeafBindingStatementMatchesWireFixture(t *testing.T) {
 		"MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAx|" +
 		"MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAy|" +
 		"YzJsbkxXdGxlUT09|" +
+		"ZWQyNTUxOQ|" +
 		"YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYQ|" +
 		"MTcwMDAwMDAwMA|MTcwMjU5MjAwMA|ZW5yb2xs|YzJsbkxXMXNjdz09|cGVt"
 	if string(got) != want {
 		t.Fatalf("statement = %q, want %q", got, want)
+	}
+	digest := sha256.Sum256(got)
+	if sum := hex.EncodeToString(digest[:]); len(got) != 314 || sum != "e6f78a9b69fb6eeca398e99d0bc9d119ce31a92417577fad414da0895f71ac0c" {
+		t.Fatalf("%d bytes with SHA-256 %s", len(got), sum)
+	}
+	declaration.SignatureKeyAlg = "rsa-pss-sha256"
+	if _, err := EncodeMLSLeafBindingStatement(declaration, "pem"); err == nil {
+		t.Fatal("a statement with another label was encoded")
 	}
 }
 

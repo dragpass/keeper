@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,7 +32,7 @@ func handoverSignRequest(t *testing.T, accountKey *crypto.KeyPair, oldFP string)
 	now := time.Now().Unix()
 	decl := proto.MLSLeafDeclaration{
 		AccountID: leafTestAccountID, DeviceID: handoverTestNewDevice,
-		SignatureKey: base64.StdEncoding.EncodeToString(public), SignatureKeyFingerprint: fp,
+		SignatureKey: base64.StdEncoding.EncodeToString(public), SignatureKeyAlg: "ed25519", SignatureKeyFingerprint: fp,
 		NotBefore: now, NotAfter: now + 86400, Reason: proto.MLSLeafReasonRotate,
 	}
 	priv, err := cryptotest.ParsePrivateKey(accountKey.PrivateKey)
@@ -127,5 +129,39 @@ func TestHandleMLSLeafHandoverSign_SignsASevenDayHandoverInsideTheRequestWindow(
 		if resp := HandleMLSLeafHandoverSign(deps, late); resp.Success || resp.ErrorCode != string(errs.ErrCodeChatMLSHandoverInvalid) {
 			t.Fatalf("%s: %+v", name, resp)
 		}
+	}
+}
+
+// A declaration without the label, or with another one, is not a declaration
+// this device can approve, whoever signed it.
+func TestHandleMLSLeafHandoverSign_RefusesAnUnlabelledDeclaration(t *testing.T) {
+	deps, _, store := newTestDeps(t)
+	_, accountKey := seedActiveKeypairForRotateTest(t, store)
+	named := seedHandoverActiveLeaf(t, store)
+	priv, err := cryptotest.ParsePrivateKey(accountKey.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"", "x", "rsa-pss-sha256"} {
+		req := handoverSignRequest(t, accountKey, named)
+		decl := &req.NewDeclaration
+		decl.SignatureKeyAlg = label
+		signed := decl.Canonical()
+		if label == "" {
+			// The text an earlier Keeper signed.
+			signed = strings.Join([]string{"dragpass.mls.leaf", "2", decl.AccountID, decl.DeviceID, decl.SignatureKeyFingerprint,
+				strconv.FormatInt(decl.NotBefore, 10), strconv.FormatInt(decl.NotAfter, 10), decl.Reason}, "|")
+		}
+		sig, err := crypto.SignData(cryptotest.Private(priv), signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decl.Signature = base64.StdEncoding.EncodeToString(sig)
+		if resp := HandleMLSLeafHandoverSign(deps, req); resp.Success || resp.Data != nil || resp.ErrorCode != string(errs.ErrCodeValidation) {
+			t.Errorf("label %q: %+v", label, resp)
+		}
+	}
+	if resp := HandleMLSLeafHandoverSign(deps, handoverSignRequest(t, accountKey, named)); !resp.Success {
+		t.Fatalf("a labelled declaration: %+v", resp)
 	}
 }

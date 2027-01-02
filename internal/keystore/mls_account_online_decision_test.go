@@ -60,7 +60,7 @@ func handoverRequest(newDevice, newFP string, expiresAt int64) json.RawMessage {
 		"account_id":                    onlineAccount,
 		"old_signature_key_fingerprint": accountOnlineOldFP,
 		"new_declaration": map[string]any{
-			"account_id": onlineAccount, "device_id": newDevice, "signature_key": "AA==",
+			"account_id": onlineAccount, "device_id": newDevice, "signature_key": "AA==", "signature_key_alg": "ed25519",
 			"signature_key_fingerprint": newFP, "not_before": 1, "not_after": 2,
 			"reason": "rotate", "signature": "AA==",
 		},

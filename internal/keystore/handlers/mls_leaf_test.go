@@ -255,6 +255,27 @@ func TestHandleMLSLeafDeclare_APendingEntryIsReturnedAndNothingIsMinted(t *testi
 	}
 }
 
+// A pending entry staged by a Keeper whose declarations had no label cannot be
+// promoted or returned: no server and no peer takes its declaration.
+func TestHandleMLSLeafDeclare_APendingEntryOfAnEarlierKeeperIsUnreadable(t *testing.T) {
+	deps, _, store := newTestDeps(t)
+	seedActiveKeypairForRotateTest(t, store)
+	declareLeaf(t, deps, leafDeclareRequest(proto.MLSLeafReasonEnroll))
+	pending := pendingLeafKey(t, store)
+	pending.Declaration = earlierLeafExtension(t, pending.Declaration)
+	if err := keychain.SaveMLSLeafPending(store, pending); err != nil {
+		t.Fatal(err)
+	}
+	before := leafSlots(t, store)
+	resp := HandleMLSLeafDeclare(deps, leafDeclareRequest(proto.MLSLeafReasonEnroll))
+	if resp.Success || resp.Data != nil || resp.ErrorCode != string(errs.ErrCodeStorageFailure) {
+		t.Fatalf("an earlier pending declaration: %+v", resp)
+	}
+	if leafSlots(t, store) != before {
+		t.Fatal("the refusal changed the slots")
+	}
+}
+
 // RSA-PSS signatures are randomized. A retry that re-signed would hand the
 // server a second declaration for the same key, which it refuses or, worse,
 // takes for a new one. The retry must carry the first signature's bytes.
@@ -960,6 +981,8 @@ func TestVerifyLeafDeclaration_RefusesEverySubstitution(t *testing.T) {
 		"A3 another account's decl":       {good, otherPub},
 		"account_id swapped":              {withAccount(good, "22222222-2222-4222-8222-222222222222"), accountPub},
 		"device_id swapped":               {withDevice(good, "55555555-5555-4555-8555-555555555555"), accountPub},
+		"signature key relabelled":        {withAlg(good, "rsa-pss-sha256"), accountPub},
+		"signature key label removed":     {withAlg(good, ""), accountPub},
 		"wrong fingerprint":               {withFingerprint(good, attackerFP), accountPub},
 		"tampered public key":             {withKey(good, attackerPub), accountPub},
 		"tampered key and fingerprint":    {withFingerprint(withKey(good, attackerPub), attackerFP), accountPub},
@@ -1008,6 +1031,11 @@ func withDevice(d proto.MLSLeafDeclaration, v string) proto.MLSLeafDeclaration {
 	return d
 }
 
+func withAlg(d proto.MLSLeafDeclaration, v string) proto.MLSLeafDeclaration {
+	d.SignatureKeyAlg = v
+	return d
+}
+
 func withFingerprint(d proto.MLSLeafDeclaration, v string) proto.MLSLeafDeclaration {
 	d.SignatureKeyFingerprint = v
 	return d
@@ -1037,10 +1065,19 @@ func withNotAfter(d proto.MLSLeafDeclaration, v int64) proto.MLSLeafDeclaration 
 	return d
 }
 
+// Keeper labels the key it mints.
+func TestHandleMLSLeafDeclare_LabelsTheKey(t *testing.T) {
+	deps, _, store := newTestDeps(t)
+	seedActiveKeypairForRotateTest(t, store)
+	if decl := declareLeaf(t, deps, leafDeclareRequest(proto.MLSLeafReasonEnroll)); decl.SignatureKeyAlg != "ed25519" {
+		t.Fatalf("signature_key_alg = %q", decl.SignatureKeyAlg)
+	}
+}
+
 // A signature over the literal ariadne pins must verify here, so a canonical
 // the two sides build differently cannot pass both suites.
 func TestVerifyLeafDeclaration_GoldenCanonicalRoundTrip(t *testing.T) {
-	const golden = "dragpass.mls.leaf|2|11111111-1111-4111-8111-111111111111|44444444-4444-4444-8444-444444444444|66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925|1788999000|1791591000|enroll"
+	const golden = "dragpass.mls.leaf|3|11111111-1111-4111-8111-111111111111|44444444-4444-4444-8444-444444444444|ed25519|66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925|1788999000|1791591000|enroll"
 	account, err := crypto.GenerateRSAKeyPair()
 	if err != nil {
 		t.Fatal(err)
@@ -1053,6 +1090,7 @@ func TestVerifyLeafDeclaration_GoldenCanonicalRoundTrip(t *testing.T) {
 		AccountID:               leafTestAccountID,
 		DeviceID:                leafTestDeviceID,
 		SignatureKey:            base64.StdEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize)),
+		SignatureKeyAlg:         "ed25519",
 		SignatureKeyFingerprint: "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",
 		NotBefore:               1788999000,
 		NotAfter:                1791591000,

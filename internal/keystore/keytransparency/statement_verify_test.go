@@ -259,7 +259,7 @@ func TestVerifyAccountStatementMLSLeaf(t *testing.T) {
 	}
 	declaration := proto.MLSLeafDeclaration{
 		AccountID: monitorAccountID, DeviceID: "00000000-0000-4000-8000-000000000002",
-		SignatureKey: leafKeyB64, SignatureKeyFingerprint: fingerprint,
+		SignatureKey: leafKeyB64, SignatureKeyAlg: "ed25519", SignatureKeyFingerprint: fingerprint,
 		NotBefore: 1700000000, NotAfter: 1702592000, Reason: proto.MLSLeafReasonEnroll,
 	}
 	declaration.Signature, err = signStatement(t, private, declaration.Canonical())
@@ -276,6 +276,34 @@ func TestVerifyAccountStatementMLSLeaf(t *testing.T) {
 	}
 	if verified.SourceType != StatementMLSLeafBinding || verified.DeviceID != declaration.DeviceID || verified.Fingerprint != fingerprint {
 		t.Fatalf("unexpected verified statement: %+v", verified)
+	}
+	// The nine fields an earlier Keeper wrote, and ten whose label is not a
+	// leaf key's, each with a signature that is good for its own declaration.
+	parts := strings.Split(string(canonical), "|")
+	replaced := func(signed string, label ...string) []byte {
+		signature, err := signStatement(t, private, signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := append([]string{}, parts[:6]...)
+		for _, l := range label {
+			out = append(out, base64.RawURLEncoding.EncodeToString([]byte(l)))
+		}
+		out = append(out, parts[7:]...)
+		out[len(out)-2] = base64.RawURLEncoding.EncodeToString([]byte(signature))
+		return []byte(strings.Join(out, "|"))
+	}
+	earlier := "dragpass.mls.leaf|2|" + declaration.AccountID + "|" + declaration.DeviceID + "|" + fingerprint + "|1700000000|1702592000|enroll"
+	if _, err := VerifyAccountStatement(replaced(earlier), monitorAccountID); !errors.Is(err, ErrInvalidCheckpoint) {
+		t.Fatalf("a nine-field statement: %v", err)
+	}
+	relabelled := declaration
+	relabelled.SignatureKeyAlg = "rsa-pss-sha256"
+	if _, err := VerifyAccountStatement(replaced(relabelled.Canonical(), relabelled.SignatureKeyAlg), monitorAccountID); !errors.Is(err, ErrInvalidCheckpoint) {
+		t.Fatalf("another label: %v", err)
+	}
+	if _, err := VerifyAccountStatement(replaced(declaration.Canonical(), "ed25519"), monitorAccountID); err != nil {
+		t.Fatalf("the same statement rebuilt with its label: %v", err)
 	}
 	declaration.Signature = base64.StdEncoding.EncodeToString([]byte("forged"))
 	forged, err := EncodeMLSLeafBindingStatement(declaration, accountKey.PublicKey)

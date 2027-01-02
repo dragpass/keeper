@@ -97,6 +97,7 @@ func EncodeMLSLeafBindingStatement(declaration proto.MLSLeafDeclaration, account
 	}
 	return EncodeStatement(StatementMLSLeafBinding,
 		[]byte(declaration.AccountID), []byte(declaration.DeviceID), []byte(declaration.SignatureKey),
+		[]byte(declaration.SignatureKeyAlg),
 		[]byte(declaration.SignatureKeyFingerprint), []byte(strconv.FormatInt(declaration.NotBefore, 10)),
 		[]byte(strconv.FormatInt(declaration.NotAfter, 10)), []byte(declaration.Reason),
 		[]byte(declaration.Signature), []byte(accountPublicKey),

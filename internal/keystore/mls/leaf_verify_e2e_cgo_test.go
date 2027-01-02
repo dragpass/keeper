@@ -190,6 +190,7 @@ func declarationFor(accountID, deviceID string, leafKey ed25519.PublicKey, notBe
 	return proto.MLSLeafDeclaration{
 		AccountID: accountID, DeviceID: deviceID,
 		SignatureKey:            base64.StdEncoding.EncodeToString(leafKey),
+		SignatureKeyAlg:         "ed25519",
 		SignatureKeyFingerprint: fp, NotBefore: notBefore, NotAfter: notBefore + proto.MLSLeafMaxValiditySeconds,
 		Reason: reason,
 	}

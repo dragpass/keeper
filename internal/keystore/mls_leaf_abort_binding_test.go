@@ -42,7 +42,7 @@ func (w *leafBindingWorld) leafRecord(t *testing.T, account, device string) (key
 	now := w.clock.Now().Unix()
 	decl := proto.MLSLeafDeclaration{
 		AccountID: account, DeviceID: device, SignatureKey: base64.StdEncoding.EncodeToString(public),
-		SignatureKeyFingerprint: fp, NotBefore: now, NotAfter: now + 86400, Reason: proto.MLSLeafReasonRotate,
+		SignatureKeyAlg: "ed25519", SignatureKeyFingerprint: fp, NotBefore: now, NotAfter: now + 86400, Reason: proto.MLSLeafReasonRotate,
 	}
 	priv, err := cryptotest.ParsePrivateKey(w.privatePEM)
 	if err != nil {

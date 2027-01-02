@@ -1,6 +1,9 @@
 package proto
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -13,7 +16,7 @@ const (
 	mlsLeafGoldenNotAfter    = 1791591000
 
 	// ariadne pins the same literals. Both sides sign and verify these bytes.
-	mlsLeafGoldenCanonical = "dragpass.mls.leaf|2|11111111-1111-4111-8111-111111111111|44444444-4444-4444-8444-444444444444|66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925|1788999000|1791591000|enroll"
+	mlsLeafGoldenCanonical = "dragpass.mls.leaf|3|11111111-1111-4111-8111-111111111111|44444444-4444-4444-8444-444444444444|ed25519|66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925|1788999000|1791591000|enroll"
 	mlsLeafGoldenAccepted  = "dragpass.mls.leaf.accepted|1|11111111-1111-4111-8111-111111111111|44444444-4444-4444-8444-444444444444|66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925|1788999000|1791591000"
 )
 
@@ -22,6 +25,7 @@ func goldenMLSLeafDeclaration() MLSLeafDeclaration {
 		AccountID:               mlsLeafGoldenAccountID,
 		DeviceID:                mlsLeafGoldenDeviceID,
 		SignatureKey:            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		SignatureKeyAlg:         "ed25519",
 		SignatureKeyFingerprint: mlsLeafGoldenFingerprint,
 		NotBefore:               mlsLeafGoldenNotBefore,
 		NotAfter:                mlsLeafGoldenNotAfter,
@@ -35,8 +39,11 @@ func TestMLSLeafCanonical_GoldenVector(t *testing.T) {
 	if got != mlsLeafGoldenCanonical {
 		t.Fatalf("canonical =\n%q\nwant\n%q", got, mlsLeafGoldenCanonical)
 	}
-	if n := strings.Count(got, "|"); n != 7 {
-		t.Fatalf("canonical has %d pipes, want 7", n)
+	if sum := sha256.Sum256([]byte(got)); len(got) != 195 || hex.EncodeToString(sum[:]) != "505fc71b63361699ed9329cefccaba6349c46edc7f9f3c5fcfad770e8b51ff8e" {
+		t.Fatalf("canonical is %d bytes with SHA-256 %x", len(got), sum)
+	}
+	if n := strings.Count(got, "|"); n != 8 {
+		t.Fatalf("canonical has %d pipes, want 8", n)
 	}
 	if strings.ContainsAny(got, "\r\n") {
 		t.Fatal("canonical contains a line break")
@@ -48,6 +55,7 @@ func TestMLSLeafCanonical_EveryFieldMoves(t *testing.T) {
 	mutations := map[string]func(*MLSLeafDeclaration){
 		"account_id":  func(d *MLSLeafDeclaration) { d.AccountID = "22222222-2222-4222-8222-222222222222" },
 		"device_id":   func(d *MLSLeafDeclaration) { d.DeviceID = "55555555-5555-4555-8555-555555555555" },
+		"label":       func(d *MLSLeafDeclaration) { d.SignatureKeyAlg = "ed448" },
 		"fingerprint": func(d *MLSLeafDeclaration) { d.SignatureKeyFingerprint = strings.Repeat("a", 64) },
 		"not_before":  func(d *MLSLeafDeclaration) { d.NotBefore++ },
 		"not_after":   func(d *MLSLeafDeclaration) { d.NotAfter-- },
@@ -62,7 +70,7 @@ func TestMLSLeafCanonical_EveryFieldMoves(t *testing.T) {
 	}
 	// The domain and version are constants rather than fields; a change to
 	// either must also move the bytes.
-	if !strings.HasPrefix(mlsLeafGoldenCanonical, MLSLeafCanonicalDomain+"|2|") {
+	if !strings.HasPrefix(mlsLeafGoldenCanonical, MLSLeafCanonicalDomain+"|3|") {
 		t.Fatal("domain or version slot moved")
 	}
 }
@@ -77,6 +85,43 @@ func TestMLSLeafDeclaration_ValidateRejectsUnknownReason(t *testing.T) {
 	}
 	if err := goldenMLSLeafDeclaration().Validate(); err != nil {
 		t.Fatalf("golden declaration rejected: %v", err)
+	}
+}
+
+// The label is required, and sits directly after the key it names.
+func TestMLSLeafDeclaration_NeedsTheSignatureKeyLabel(t *testing.T) {
+	for _, label := range []string{"", "x", "Ed25519", "rsa-pss-sha256", wrapLabel} {
+		d := goldenMLSLeafDeclaration()
+		d.SignatureKeyAlg = label
+		if err := d.Validate(); err == nil || !strings.HasPrefix(err.Error(), "leaf_declaration.signature_key_alg: ") {
+			t.Errorf("label %q: %v", label, err)
+		}
+	}
+	encoded, err := json.Marshal(goldenMLSLeafDeclaration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"account_id":"11111111-1111-4111-8111-111111111111","device_id":"44444444-4444-4444-8444-444444444444",` +
+		`"signature_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","signature_key_alg":"ed25519",` +
+		`"signature_key_fingerprint":"66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",` +
+		`"not_before":1788999000,"not_after":1791591000,"reason":"enroll","signature":"c2ln"}`
+	if string(encoded) != want {
+		t.Fatalf("declaration = %s", encoded)
+	}
+}
+
+func TestMLSLeafExtension_OnlyTheCurrentVersion(t *testing.T) {
+	encoded, err := EncodeMLSLeafExtension(goldenMLSLeafDeclaration(), "pem")
+	if err != nil || !strings.HasPrefix(string(encoded), `{"v":2,"declaration":{`) {
+		t.Fatalf("extension = %s (%v)", encoded, err)
+	}
+	for _, version := range []int{0, 1, 3} {
+		if err := (MLSLeafExtension{V: version, Declaration: goldenMLSLeafDeclaration(), AccountPublicKey: "pem"}).Validate(); err == nil {
+			t.Errorf("extension version %d accepted", version)
+		}
+	}
+	if err := (MLSLeafExtension{V: 2, Declaration: goldenMLSLeafDeclaration(), AccountPublicKey: "pem"}).Validate(); err != nil {
+		t.Errorf("the current version: %v", err)
 	}
 }
 

@@ -58,7 +58,7 @@ func TestLeafBindingInARealKeeper(t *testing.T) {
 	handover, _ := json.Marshal(map[string]any{
 		"account_id": rvAccount, "old_signature_key_fingerprint": first,
 		"new_declaration": map[string]any{
-			"account_id": rvAccount, "device_id": "d2222222-2222-4222-8222-222222222222", "signature_key": "AA==",
+			"account_id": rvAccount, "device_id": "d2222222-2222-4222-8222-222222222222", "signature_key": "AA==", "signature_key_alg": "ed25519",
 			"signature_key_fingerprint": strings.Repeat("ab", 32), "not_before": 1, "not_after": 2,
 			"reason": "rotate", "signature": "AA==",
 		},

@@ -153,6 +153,34 @@ func TestKeyTransparencyMonitorVerifiesAccountEnrollment(t *testing.T) {
 	}
 }
 
+// A leaf this Keeper declared is recognized by the statement it recorded when
+// it declared it, so the recorded and the logged text have to be one form.
+func TestKeyTransparencyMonitorKnowsItsOwnLeafBinding(t *testing.T) {
+	deps, _, store := newTestDeps(t)
+	accountPEM, _ := seedActiveKeypairForRotateTest(t, store)
+	decl := enrollLeaf(t, deps, leafDeclareRequest(proto.MLSLeafReasonEnroll))
+	statement, err := keytransparency.EncodeMLSLeafBindingStatement(decl, accountPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, trust := signedStatementEvidence(t, statement)
+	deps.KeyTransparency = keytransparency.Gate{Trust: trust}
+	response := HandleKeyTransparencyMonitor(deps, proto.KeyTransparencyMonitorRequest{
+		AccountID: decl.AccountID,
+		Events: []proto.KeyTransparencyMonitorEventRequest{{
+			EventID: "00000000-0000-4000-8000-000000000002", SourceType: keytransparency.StatementMLSLeafBinding, Evidence: evidence,
+		}},
+	})
+	if !response.Success {
+		t.Fatalf("monitor failed: %s (%s)", response.Error, response.ErrorCode)
+	}
+	event := response.Data.(proto.KeyTransparencyMonitorResponse).Events[0]
+	if event.SourceType != keytransparency.StatementMLSLeafBinding || event.DeviceID != decl.DeviceID ||
+		event.Fingerprint != decl.SignatureKeyFingerprint || event.Reason != decl.Reason || !event.KnownOnThisDevice {
+		t.Fatalf("unexpected leaf verdict: %+v", event)
+	}
+}
+
 // The enrollment of the key this Keeper holds is its own signup: the
 // statement carries that key's signature, which only a holder of the private
 // key can make. Signup stages no statement, so the digest record alone would
