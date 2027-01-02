@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	accountEncryptionKeyStatementFieldCount = 6
 	accountKeyEnrollmentStatementFieldCount = 4
 	rotationStatementFieldCount             = 9
 	mlsLeafStatementFieldCount              = 9
@@ -47,6 +48,26 @@ func VerifyAccountStatement(statement []byte, expectedAccountID string) (Verifie
 		fields[index] = string(decoded)
 	}
 	switch parts[2] {
+	case StatementAccountEncryptionKey:
+		if len(fields) != accountEncryptionKeyStatementFieldCount || fields[0] != expectedAccountID {
+			return result, ErrInvalidCheckpoint
+		}
+		signingFingerprint, encryptionFingerprint, alg := fields[1], fields[2], fields[3]
+		// One key never does both jobs, so the two fingerprints differ.
+		if !isLowerHexFingerprint(signingFingerprint) || !isLowerHexFingerprint(encryptionFingerprint) ||
+			signingFingerprint == encryptionFingerprint || !crypto.AccountEncryptionKey.Accepts(alg) ||
+			crypto.AccountKeyFingerprint([]byte(fields[4])) != signingFingerprint {
+			return result, ErrInvalidCheckpoint
+		}
+		canonical := proto.AccountEncryptionKeyCanonical(fields[0], signingFingerprint, encryptionFingerprint, alg)
+		if err := verifyAccountSignatureBytes(fields[4], []byte(fields[5]), canonical); err != nil {
+			return result, ErrInvalidCheckpoint
+		}
+		reencoded, err := EncodeAccountEncryptionKeyStatement(fields[0], signingFingerprint, encryptionFingerprint, alg, []byte(fields[4]), []byte(fields[5]))
+		if err != nil || string(reencoded) != string(statement) {
+			return result, ErrInvalidCheckpoint
+		}
+		result = VerifiedStatement{SourceType: StatementAccountEncryptionKey, AccountID: fields[0], Fingerprint: encryptionFingerprint, AccountKeyFingerprint: signingFingerprint, Reason: "enroll"}
 	case StatementAccountKeyEnrollment:
 		if len(fields) != accountKeyEnrollmentStatementFieldCount || fields[0] != expectedAccountID {
 			return result, ErrInvalidCheckpoint

@@ -1,6 +1,8 @@
 package keytransparency
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -58,5 +60,41 @@ func TestEncodeMLSLeafBindingStatementMatchesWireFixture(t *testing.T) {
 		"MTcwMDAwMDAwMA|MTcwMjU5MjAwMA|ZW5yb2xs|YzJsbkxXMXNjdz09|cGVt"
 	if string(got) != want {
 		t.Fatalf("statement = %q, want %q", got, want)
+	}
+}
+
+// The vector ariadne and dragpass test against as well. The last field is the
+// Base64url of the raw signature bytes, not of their Base64 text.
+func TestEncodeAccountEncryptionKeyStatementMatchesTheSharedVector(t *testing.T) {
+	got, err := EncodeAccountEncryptionKeyStatement("11111111-2222-4333-8444-555555555555",
+		strings.Repeat("a", 64), strings.Repeat("b", 64), "rsa-oaep-sha256-2048", []byte("pem\n"), []byte{0xfb, 0xff, 0x00})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "dragpass.kt.statement|1|account_encryption_key|" +
+		"MTExMTExMTEtMjIyMi00MzMzLTg0NDQtNTU1NTU1NTU1NTU1|" +
+		strings.Repeat("YWFh", 21) + "YQ|" + strings.Repeat("YmJi", 21) + "Yg|" +
+		"cnNhLW9hZXAtc2hhMjU2LTIwNDg|cGVtCg|-_8A"
+	if string(got) != want {
+		t.Fatalf("statement = %q, want %q", got, want)
+	}
+	digest := sha256.Sum256(got)
+	if sum := hex.EncodeToString(digest[:]); len(got) != 309 || sum != "85ed0899336749d3711d1a341267674de5198ee025dee670489ab51b9036c204" {
+		t.Fatalf("%d bytes with SHA-256 %s", len(got), sum)
+	}
+}
+
+func TestEncodeAccountEncryptionKeyStatementRefusesMalformedFields(t *testing.T) {
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for name, fields := range map[string][4]string{
+		"an uppercase signing fingerprint":     {strings.ToUpper(a), b, "label", "pem"},
+		"a short encryption fingerprint":       {a, b[1:], "label", "pem"},
+		"an encryption fingerprint not in hex": {a, strings.Repeat("z", 64), "label", "pem"},
+		"no label":                             {a, b, "", "pem"},
+		"no signing key":                       {a, b, "label", ""},
+	} {
+		if _, err := EncodeAccountEncryptionKeyStatement("account", fields[0], fields[1], fields[2], []byte(fields[3]), []byte("signature")); err == nil {
+			t.Errorf("%s was encoded", name)
+		}
 	}
 }

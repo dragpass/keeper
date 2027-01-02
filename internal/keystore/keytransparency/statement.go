@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	StatementAccountEncryptionKey    = "account_encryption_key"
 	StatementAccountKeyEnrollment    = "account_key_enrollment"
 	StatementAccountKeyRotation      = "account_key_rotation"
 	StatementDeviceRequestKeyBinding = "device_request_key_binding"
@@ -20,7 +21,7 @@ const (
 )
 
 func EncodeStatement(kind string, fields ...[]byte) ([]byte, error) {
-	if kind != StatementAccountKeyEnrollment && kind != StatementAccountKeyRotation && kind != StatementMLSLeafBinding && kind != StatementDeviceRequestKeyBinding {
+	if kind != StatementAccountEncryptionKey && kind != StatementAccountKeyEnrollment && kind != StatementAccountKeyRotation && kind != StatementMLSLeafBinding && kind != StatementDeviceRequestKeyBinding {
 		return nil, errors.New("unknown key transparency statement kind")
 	}
 	if len(fields) == 0 || len(fields) > 16 {
@@ -46,6 +47,24 @@ func EncodeAccountKeyEnrollmentStatement(accountID, fingerprint string, publicKe
 	}
 	return EncodeStatement(StatementAccountKeyEnrollment,
 		[]byte(accountID), []byte(fingerprint), publicKeyPEM, signature,
+	)
+}
+
+// EncodeAccountEncryptionKeyStatement is the log's record that an account's
+// signing key vouched for an encryption key. The first four fields are the
+// ones the signing key signed (proto.AccountEncryptionKeyCanonical). The
+// signing key is carried, as its exact PEM bytes, so that the signature can
+// still be verified after the account replaced it; the encryption key is not,
+// its fingerprint commits to it. signature is the raw signature.
+func EncodeAccountEncryptionKeyStatement(
+	accountID, signingFingerprint, encryptionFingerprint, alg string, signingPublicKeyPEM, signature []byte,
+) ([]byte, error) {
+	if !isLowerHexFingerprint(signingFingerprint) || !isLowerHexFingerprint(encryptionFingerprint) {
+		return nil, errors.New("invalid account key fingerprint")
+	}
+	return EncodeStatement(StatementAccountEncryptionKey,
+		[]byte(accountID), []byte(signingFingerprint), []byte(encryptionFingerprint), []byte(alg),
+		signingPublicKeyPEM, signature,
 	)
 }
 

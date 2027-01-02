@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 
@@ -69,6 +70,89 @@ func TestVerifyAccountStatementEnrollment(t *testing.T) {
 	}
 	if _, err := VerifyAccountStatement(keySwapped, monitorAccountID); err == nil {
 		t.Fatal("accepted a key that does not match the committed fingerprint")
+	}
+}
+
+func TestVerifyAccountStatementEncryptionKey(t *testing.T) {
+	signing, err := keepercrypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := keepercrypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := cryptotest.ParsePrivateKey(signing.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signingFP := keepercrypto.AccountKeyFingerprint([]byte(signing.PublicKey))
+	otherFP := keepercrypto.AccountKeyFingerprint([]byte(other.PublicKey))
+	encryptionFP := strings.Repeat("b", 64)
+	label := string(keepercrypto.AccountEncryptionKey.Algorithm())
+	// sign returns the raw signature of the signing key over the four fields,
+	// so that a case that fails does not fail on its signature.
+	sign := func(accountID, signingFP, encryptionFP, label string) string {
+		encoded, err := signStatement(t, private, proto.AccountEncryptionKeyCanonical(accountID, signingFP, encryptionFP, label))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	// join encodes the fields without the encoder's own checks.
+	join := func(fields ...string) []byte {
+		parts := []string{statementDomain, "1", StatementAccountEncryptionKey}
+		for _, field := range fields {
+			parts = append(parts, base64.RawURLEncoding.EncodeToString([]byte(field)))
+		}
+		return []byte(strings.Join(parts, "|"))
+	}
+
+	signature := sign(monitorAccountID, signingFP, encryptionFP, label)
+	statement, err := EncodeAccountEncryptionKeyStatement(monitorAccountID, signingFP, encryptionFP, label, []byte(signing.PublicKey), []byte(signature))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined := join(monitorAccountID, signingFP, encryptionFP, label, signing.PublicKey, signature); string(joined) != string(statement) {
+		t.Fatal("the test encodes the fields in another way than the encoder")
+	}
+	verified, err := VerifyAccountStatement(statement, monitorAccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := VerifiedStatement{
+		SourceType: StatementAccountEncryptionKey, AccountID: monitorAccountID, Fingerprint: encryptionFP,
+		AccountKeyFingerprint: signingFP, Reason: "enroll", Digest: verified.Digest,
+	}
+	if verified != want || verified.Digest == "" {
+		t.Fatalf("verdict = %+v, want %+v", verified, want)
+	}
+
+	const otherAccount = "00000000-0000-4000-8000-000000000002"
+	upper := strings.ToUpper(encryptionFP)
+	for name, refused := range map[string][]byte{
+		"another account":                      join(otherAccount, signingFP, encryptionFP, label, signing.PublicKey, sign(otherAccount, signingFP, encryptionFP, label)),
+		"five fields":                          join(monitorAccountID, signingFP, encryptionFP, label, signing.PublicKey),
+		"seven fields":                         join(monitorAccountID, signingFP, encryptionFP, label, signing.PublicKey, signature, "x"),
+		"an uppercase encryption fingerprint":  join(monitorAccountID, signingFP, upper, label, signing.PublicKey, sign(monitorAccountID, signingFP, upper, label)),
+		"a short encryption fingerprint":       join(monitorAccountID, signingFP, encryptionFP[1:], label, signing.PublicKey, sign(monitorAccountID, signingFP, encryptionFP[1:], label)),
+		"one key for both uses":                join(monitorAccountID, signingFP, signingFP, label, signing.PublicKey, sign(monitorAccountID, signingFP, signingFP, label)),
+		"another label":                        join(monitorAccountID, signingFP, encryptionFP, "rsa-pss-sha256", signing.PublicKey, sign(monitorAccountID, signingFP, encryptionFP, "rsa-pss-sha256")),
+		"a fingerprint of another signing key": join(monitorAccountID, otherFP, encryptionFP, label, signing.PublicKey, sign(monitorAccountID, otherFP, encryptionFP, label)),
+		"another signing key":                  join(monitorAccountID, otherFP, encryptionFP, label, other.PublicKey, sign(monitorAccountID, otherFP, encryptionFP, label)),
+		"a signature over other fields":        join(monitorAccountID, signingFP, encryptionFP, label, signing.PublicKey, sign(monitorAccountID, signingFP, strings.Repeat("c", 64), label)),
+		"a signature in Base64 text":           join(monitorAccountID, signingFP, encryptionFP, label, signing.PublicKey, base64.StdEncoding.EncodeToString([]byte(signature))),
+		"a padded field":                       []byte(string(statement) + "="),
+		"the fields under another kind":        []byte(strings.Replace(string(statement), StatementAccountEncryptionKey, StatementAccountKeyEnrollment, 1)),
+		"another version":                      []byte(strings.Replace(string(statement), "|1|", "|2|", 1)),
+	} {
+		if _, err := VerifyAccountStatement(refused, monitorAccountID); !errors.Is(err, ErrInvalidCheckpoint) {
+			t.Errorf("%s: %v, want ErrInvalidCheckpoint", name, err)
+		}
 	}
 }
 
