@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -233,6 +234,19 @@ func (f *auditFixture) memberRegrant(t *testing.T) proto.ArchiveUnwrapAndRewrapR
 	}
 }
 
+// regrantFromAccountSlot is memberRegrant for a grant an ownership handoff
+// left under this account's own archive key. The org slot holds another key.
+func (f *auditFixture) regrantFromAccountSlot(t *testing.T) proto.ArchiveUnwrapAndRewrapRequest {
+	t.Helper()
+	req := f.memberRegrant(t)
+	account := labelTestKeyPair(t)
+	if err := keychain.SaveAccountArchivePrivateKey(f.store, account.PrivateKey); err != nil {
+		t.Fatal(err)
+	}
+	req.WrappedForArchiveB64 = f.wrapToMe(t, account.PublicKey, legacyContext(f.v))
+	return req
+}
+
 func prepareMember(r proto.DEKRewrapForMemberRequest) proto.GroupRewrapPrepareRequest {
 	return proto.GroupRewrapPrepareRequest{Operation: r.Operation, SourceKind: r.SourceKind, Member: r}
 }
@@ -341,6 +355,16 @@ func TestUnknownWrapLabelConsumesNoChallenge(t *testing.T) {
 				return HandleArchiveUnwrapAndRewrap(f.deps, r)
 			}, func(data any) []string { return []string{data.(proto.ArchiveUnwrapAndRewrapResponseData).WrappingAlg} }, []string{wrapLabel}}
 		}},
+		{"archive_unwrap_and_rewrap from the account slot", true, func(t *testing.T) labelledAction {
+			f := newAuditFixture(t)
+			req := f.regrantFromAccountSlot(t)
+			req.Decision = f.authorizeRewrap(t, prepareRegrant(req))
+			return labelledAction{memory(f.store), wrapLabel, func(l string) proto.BaseResponse {
+				r := req
+				r.WrappingAlg = l
+				return HandleArchiveUnwrapAndRewrap(f.deps, r)
+			}, func(data any) []string { return []string{data.(proto.ArchiveUnwrapAndRewrapResponseData).WrappingAlg} }, []string{wrapLabel}}
+		}},
 		{"archive_quorum_combine_and_rewrap", true, func(t *testing.T) labelledAction {
 			return combineAction(t, func(r proto.ArchiveQuorumCombineAndRewrapRequest, l string) proto.ArchiveQuorumCombineAndRewrapRequest {
 				r.WrappingAlg = l
@@ -438,6 +462,16 @@ func TestAnotherKnownWrapLabelIsAWrapThatDoesNotOpen(t *testing.T) {
 		}
 		return "a pin"
 	}
+	openedSession := func(f *auditFixture, req proto.GroupSessionOpenRequest) outcome {
+		// The fixture holds a handle of its own.
+		before := f.deps.GroupSessions.Size()
+		r := HandleGroupSessionOpen(f.deps, req)
+		left := "no handle"
+		if f.deps.GroupSessions.Size() != before || r.Data != nil {
+			left = "a handle"
+		}
+		return outcome{r.ErrorCode, left}
+	}
 	consumed := func(again proto.BaseResponse) string { return "replay: " + again.ErrorCode }
 
 	for _, c := range []struct {
@@ -445,17 +479,17 @@ func TestAnotherKnownWrapLabelIsAWrapThatDoesNotOpen(t *testing.T) {
 		want outcome
 		run  func(t *testing.T, stale bool) outcome
 	}{
-		{"group_session_open, legacy", outcome{"crypto_failure", ""}, func(t *testing.T, stale bool) outcome {
+		{"group_session_open, legacy", outcome{"crypto_failure", "no handle"}, func(t *testing.T, stale bool) outcome {
 			f := newAuditFixture(t)
 			req := proto.GroupSessionOpenRequest{EncryptedGroupDEK: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)), WrappingAlg: wrapLabel, GrantContext: legacyContext(f.v)}
 			grant(&req.EncryptedGroupDEK, &req.WrappingAlg, stale)
-			return outcome{code: HandleGroupSessionOpen(f.deps, req).ErrorCode}
+			return openedSession(f, req)
 		}},
-		{"group_session_open, labelled policy", outcome{proto.GroupGrantPolicyMismatch, ""}, func(t *testing.T, stale bool) outcome {
+		{"group_session_open, labelled policy", outcome{proto.GroupGrantPolicyMismatch, "no handle"}, func(t *testing.T, stale bool) outcome {
 			f := newAuditFixture(t)
 			req := proto.GroupSessionOpenRequest{EncryptedGroupDEK: f.wrapToMe(t, f.pubPEM, f.gc), WrappingAlg: wrapLabel, GrantContext: f.gc}
 			grant(&req.EncryptedGroupDEK, &req.WrappingAlg, stale)
-			return outcome{code: HandleGroupSessionOpen(f.deps, req).ErrorCode}
+			return openedSession(f, req)
 		}},
 		{"dek_rewrap_with_old_key_to_self", outcome{"crypto_failure", ""}, func(t *testing.T, stale bool) outcome {
 			stage := newRecoveryStage(t, false)
@@ -512,6 +546,20 @@ func TestAnotherKnownWrapLabelIsAWrapThatDoesNotOpen(t *testing.T) {
 			}
 			return outcome{code, consumed(HandleArchiveUnwrapAndRewrap(f.deps, req)) + ", " + pinned(t, f, labelTestPeer) + left}
 		}},
+		{"archive_unwrap_and_rewrap with the account slot's own key", outcome{"crypto_failure", "account slot read"}, func(t *testing.T, stale bool) outcome {
+			f := newAuditFixture(t)
+			req := f.regrantFromAccountSlot(t)
+			grant(&req.WrappedForArchiveB64, &req.WrappingAlg, stale)
+			req.Decision = f.authorizeRewrap(t, prepareRegrant(req))
+			probe := &archivePrivateReadProbe{SecretStore: f.store}
+			f.deps.Store = probe
+			left := "account slot not read"
+			code := HandleArchiveUnwrapAndRewrap(f.deps, req).ErrorCode
+			if probe.reads == 1 {
+				left = "account slot read"
+			}
+			return outcome{code, left}
+		}},
 		{"archive_quorum_combine_and_rewrap old grant", outcome{"crypto_failure", "replay: not_found"}, func(t *testing.T, stale bool) outcome {
 			f, req := authorizedCombineFixture(t)
 			grant(&req.WrappedOldDEKB64, &req.WrappingAlg, stale)
@@ -526,12 +574,12 @@ func TestAnotherKnownWrapLabelIsAWrapThatDoesNotOpen(t *testing.T) {
 			code := HandleArchiveQuorumCombineAndRewrap(f.deps, req).ErrorCode
 			return outcome{code, consumed(HandleArchiveQuorumCombineAndRewrap(f.deps, req))}
 		}},
-		{"archive_quorum_combine_to_staged share", outcome{"not_found", "consumed"}, func(t *testing.T, stale bool) outcome {
+		{"archive_quorum_combine_to_staged share", outcome{"not_found", "consumed, session key read, store unchanged"}, func(t *testing.T, stale bool) outcome {
 			return rotationWithStaleLabel(t, func(r *proto.ArchiveRotationRequest) {
 				envelope(&r.Shares[1].WrappedKey, &r.Shares[1].WrappingAlg, stale)
 			})
 		}},
-		{"archive_quorum_combine_to_staged grant", outcome{"not_found", "consumed"}, func(t *testing.T, stale bool) outcome {
+		{"archive_quorum_combine_to_staged grant", outcome{"not_found", "consumed, session key read, store unchanged"}, func(t *testing.T, stale bool) outcome {
 			return rotationWithStaleLabel(t, func(r *proto.ArchiveRotationRequest) {
 				grant(&r.Grants[0].Wrapped, &r.Grants[0].WrappingAlg, stale)
 			})
@@ -552,7 +600,7 @@ func TestAnotherKnownWrapLabelIsAWrapThatDoesNotOpen(t *testing.T) {
 			code := HandleArchiveShareRewrap(f.deps, req).ErrorCode
 			return outcome{code, consumed(HandleArchiveShareRewrap(f.deps, req))}
 		}},
-		{"archive_share_rewrap requester proof", outcome{"not_found", "consumed, key read"}, func(t *testing.T, stale bool) outcome {
+		{"archive_share_rewrap requester proof", outcome{"not_found", "consumed, key read, store unchanged"}, func(t *testing.T, stale bool) outcome {
 			f, req, _ := authorizedArchiveShareFixture(t)
 			probe := &archivePrivateReadProbe{SecretStore: f.store}
 			f.deps.Store = probe
@@ -560,6 +608,7 @@ func TestAnotherKnownWrapLabelIsAWrapThatDoesNotOpen(t *testing.T) {
 			envelope(&proof.WrappedKey, &proof.WrappingAlg, stale)
 			req.Decision.RequesterProof = &proof
 			req.Decision.Signature = f.sign(t, proto.ArchiveShareDecisionCanonical(*req.Decision))
+			before := f.store.(*testdouble.MemorySecretStore).Snapshot()
 			code := HandleArchiveShareRewrap(f.deps, req).ErrorCode
 			left := "unused"
 			if _, found := f.deps.ArchiveShareChallenges.Peek(req.Decision.Challenge, f.deps.Now()); !found {
@@ -567,6 +616,11 @@ func TestAnotherKnownWrapLabelIsAWrapThatDoesNotOpen(t *testing.T) {
 			}
 			if probe.reads == 1 {
 				left += ", key read"
+			}
+			// A proof that opened leaves a log checkpoint behind even when a
+			// later check refuses it, so this is the refusal to open it.
+			if reflect.DeepEqual(before, f.store.(*testdouble.MemorySecretStore).Snapshot()) {
+				left += ", store unchanged"
 			}
 			return outcome{code, left}
 		}},
@@ -599,12 +653,73 @@ func rotationWithStaleLabel(t *testing.T, change func(*proto.ArchiveRotationRequ
 	rot.addGrant(t, c.f.archive)
 	change(&rot.req)
 	decision := rot.decision(t)
+	c.f.probe.private[config.OrgArchiveSessionPrivateKeyPrefix+c.split.OrgID] = true
+	c.f.resetProbe()
+	before := c.f.store.(*testdouble.MemorySecretStore).Snapshot()
 	r := rot.run(decision)
 	left := "unused"
 	if _, found := c.f.deps.ArchiveRotationChallenges.Peek(decision.Challenge, c.f.deps.Now()); !found {
 		left = "consumed"
 	}
+	if c.f.probe.privateReads > 0 {
+		left += ", session key read"
+	}
+	if reflect.DeepEqual(before, c.f.store.(*testdouble.MemorySecretStore).Snapshot()) {
+		left += ", store unchanged"
+	}
 	return struct{ code, left string }{r.ErrorCode, left}
+}
+
+// combine_to_staged answers every refusal after the challenge alike, so the
+// label as the reason is visible only where the share and the grant are
+// opened.
+func TestRotationRefusesAnotherLabelAsTheLabel(t *testing.T) {
+	session, source, target := labelTestKeyPair(t), labelTestKeyPair(t), labelTestKeyPair(t)
+	public := func(pair *crypto.KeyPair) *crypto.PublicKey {
+		key, err := crypto.ArchiveKey.ParsePublic(pair.PublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	split, err := crypto.SplitSecret([]byte(source.PrivateKey), 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := make([]proto.RotationShare, len(split))
+	for i, share := range split {
+		wrappedKey, ciphertext, err := crypto.HybridWrap(public(session), crypto.SerializeShare(share))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows[i] = proto.RotationShare{Index: int(share.X), WrappedKey: wrappedKey, Ciphertext: ciphertext, WrappingAlg: envelopeLabel}
+	}
+	spki, err := crypto.RewrapKeyFingerprint(source.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := reconstructRotationSource([]byte(session.PrivateKey), rows, spki)
+	if err != nil {
+		t.Fatalf("labelled shares: %v", err)
+	}
+	rows[1].WrappingAlg = wrapLabel
+	if _, err := reconstructRotationSource([]byte(session.PrivateKey), rows, spki); !errors.Is(err, crypto.ErrWrapAlgorithm) {
+		t.Errorf("a share with a grant's label: %v", err)
+	}
+
+	gc := sessionGrantContext(testOrgA)
+	wrapped, err := wrapGrant(public(source), sessionTestDEK(), gc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := proto.RotationGrant{GroupID: gc.GroupID, Version: gc.DekVersion, Policy: gc.Policy, Wrapped: base64.StdEncoding.EncodeToString(wrapped), WrappingAlg: wrapLabel}
+	if _, err := rotateOneGrant(private, public(target), testOrgA, grant); err != nil {
+		t.Fatalf("a labelled grant: %v", err)
+	}
+	grant.WrappingAlg = envelopeLabel
+	if _, err := rotateOneGrant(private, public(target), testOrgA, grant); !errors.Is(err, crypto.ErrWrapAlgorithm) {
+		t.Errorf("a grant with an envelope's label: %v", err)
+	}
 }
 
 // The server labelled the requester proof, so an unknown label there is not
