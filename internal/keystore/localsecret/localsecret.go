@@ -36,8 +36,9 @@ func (s Secret) AppPairingKey() []byte { return s.derive("dragpass-keeper-app-pa
 
 func (s Secret) NativeProxyKey() []byte { return s.derive("dragpass-keeper-native-proxy-v1") }
 
-// OperatorCommandKey opens the channel of the `operator recovery-key` command
-// only, so a browser's copy of the pairing key cannot answer its requests.
+// OperatorCommandKey opens the channel of the terminal commands `operator
+// recovery-key` and `account replace-recovery-key` only, so a browser's copy of
+// the pairing key cannot answer their requests.
 func (s Secret) OperatorCommandKey() []byte { return s.derive("dragpass-keeper-operator-command-v1") }
 
 // Equal reports whether two loaded secrets hold the same root.

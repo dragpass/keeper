@@ -1,0 +1,61 @@
+{
+  "description": "Recovery key re-issue, request version 1 and statement version 2. request = the one line the server signs; its fields are in the order of fields, and \"-\" stands for a field the basis does not have. wrapped_key_hash = hex SHA-256 of the Base64 text of the stored recovery_wrapped_keeper; password_wrap_hash = hex SHA-256 of the 76 raw bytes of encrypted_dek; expires - issued is at most 900. statement = what the account signing key signs, over new_version, hex SHA-256 of the Base64 text of new_auth_seed and hex SHA-256 of the Base64 text of new_wrapped_keeper. Every value is made up. ariadne carries the same file. Keeper: docs/protocol.md, \"Recovery key re-issue\".",
+  "wrapped_keeper_b64": "ZXhhbXBsZSByZWNvdmVyeV93cmFwcGVkX2tlZXBlciwgbm90IGEgcmVhbCBjaXBoZXJ0ZXh0",
+  "encrypted_dek_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKSw==",
+  "new_auth_seed_b64": "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoM=",
+  "new_wrapped_keeper_b64": "ZXhhbXBsZSBuZXcgcmVjb3Zlcnlfd3JhcHBlZF9rZWVwZXIsIG5vdCBhIHJlYWwgY2lwaGVydGV4dA==",
+  "new_version": 1,
+  "requests": [
+    {
+      "name": "recovery_key, current",
+      "fields": {
+        "challenge_id": "77777777-7777-4777-8777-777777777771",
+        "basis": "recovery_key",
+        "account_id": "11111111-1111-4111-8111-111111111111",
+        "account_key_fingerprint": "e763fc7fe2f8e2902ac37513679ef960d034f0f1d7f5c2c9826f5f10b602e1d1",
+        "bundle_key_fingerprint": "e763fc7fe2f8e2902ac37513679ef960d034f0f1d7f5c2c9826f5f10b602e1d1",
+        "wrapped_key_hash": "f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb",
+        "recovery_key_version": "1",
+        "password_wrap_hash": "-",
+        "issued": "1800000000",
+        "expires": "1800000900"
+      },
+      "request": "dragpass.recoverykeyreissuerequest|1|77777777-7777-4777-8777-777777777771|recovery_key|11111111-1111-4111-8111-111111111111|e763fc7fe2f8e2902ac37513679ef960d034f0f1d7f5c2c9826f5f10b602e1d1|e763fc7fe2f8e2902ac37513679ef960d034f0f1d7f5c2c9826f5f10b602e1d1|f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb|1|-|1800000000|1800000900",
+      "statement": "dragpass.recoverykeyreissue|2|77777777-7777-4777-8777-777777777771|recovery_key|1|6b6d4d0946b3d7ea2de9a6abd6136a4f3c2b17ae3e91fe586082ff65681ba373|89a57048b52422dc4771a89142ef575ff1eae0c23c0770269f6d4cd6dd919bcf|f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb"
+    },
+    {
+      "name": "recovery_key, rotated",
+      "fields": {
+        "challenge_id": "77777777-7777-4777-8777-777777777772",
+        "basis": "recovery_key",
+        "account_id": "11111111-1111-4111-8111-111111111111",
+        "account_key_fingerprint": "e763fc7fe2f8e2902ac37513679ef960d034f0f1d7f5c2c9826f5f10b602e1d1",
+        "bundle_key_fingerprint": "569a8780e38bbb3864bc65e66b4865eb587b2007b2f8ebc1f14aa6efbeccc448",
+        "wrapped_key_hash": "f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb",
+        "recovery_key_version": "1",
+        "password_wrap_hash": "-",
+        "issued": "1800000000",
+        "expires": "1800000900"
+      },
+      "request": "dragpass.recoverykeyreissuerequest|1|77777777-7777-4777-8777-777777777772|recovery_key|11111111-1111-4111-8111-111111111111|e763fc7fe2f8e2902ac37513679ef960d034f0f1d7f5c2c9826f5f10b602e1d1|569a8780e38bbb3864bc65e66b4865eb587b2007b2f8ebc1f14aa6efbeccc448|f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb|1|-|1800000000|1800000900",
+      "statement": "dragpass.recoverykeyreissue|2|77777777-7777-4777-8777-777777777772|recovery_key|1|6b6d4d0946b3d7ea2de9a6abd6136a4f3c2b17ae3e91fe586082ff65681ba373|89a57048b52422dc4771a89142ef575ff1eae0c23c0770269f6d4cd6dd919bcf|f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb"
+    },
+    {
+      "name": "password",
+      "fields": {
+        "challenge_id": "77777777-7777-4777-8777-777777777773",
+        "basis": "password",
+        "account_id": "11111111-1111-4111-8111-111111111111",
+        "account_key_fingerprint": "e763fc7fe2f8e2902ac37513679ef960d034f0f1d7f5c2c9826f5f10b602e1d1",
+        "bundle_key_fingerprint": "-",
+        "wrapped_key_hash": "f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb",
+        "recovery_key_version": "-",
+        "password_wrap_hash": "081f6c68899a48a1be455a55416104921d2fe4bdae696f4b72f9d9626a47915e",
+        "issued": "1800000000",
+        "expires": "1800000900"
+      },
+      "request": "dragpass.recoverykeyreissuerequest|1|77777777-7777-4777-8777-777777777773|password|11111111-1111-4111-8111-111111111111|e763fc7fe2f8e2902ac37513679ef960d034f0f1d7f5c2c9826f5f10b602e1d1|-|f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb|-|081f6c68899a48a1be455a55416104921d2fe4bdae696f4b72f9d9626a47915e|1800000000|1800000900",
+      "statement": "dragpass.recoverykeyreissue|2|77777777-7777-4777-8777-777777777773|password|1|6b6d4d0946b3d7ea2de9a6abd6136a4f3c2b17ae3e91fe586082ff65681ba373|89a57048b52422dc4771a89142ef575ff1eae0c23c0770269f6d4cd6dd919bcf|f256b97a937c6b94a09819db008d75d624894b7561f22947346290ec671f50cb"
+    }
+  ]
+}

@@ -13,14 +13,11 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
 
-// Every action that verifies a server-signed token its caller hands over,
-// with everything before that check valid. The verifier here accepts any
-// signature, so only the refusal of the prefix stands between a request of
-// the operator proof and, for example, an account key signature over it.
-func TestEveryOtherActionRefusesAnOperatorRecoveryRequest(t *testing.T) {
-	s := newOperatorStage(t)
+// serverTokenActions are the actions that verify a server-signed token their
+// caller hands over, each with everything before that check valid.
+func serverTokenActions(s *operatorStage) map[string]func(token string) proto.BaseResponse {
 	b64 := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	actions := map[string]func(token string) proto.BaseResponse{
+	return map[string]func(token string) proto.BaseResponse{
 		"verifyServerSig": func(token string) proto.BaseResponse {
 			_, response := verifyServerSig(s.deps, token, "sig", 1, "test")
 			return response
@@ -79,6 +76,15 @@ func TestEveryOtherActionRefusesAnOperatorRecoveryRequest(t *testing.T) {
 			})
 		},
 	}
+}
+
+// Every action that verifies a server-signed token its caller hands over,
+// with everything before that check valid. The verifier here accepts any
+// signature, so only the refusal of the prefix stands between a request of
+// the operator proof and, for example, an account key signature over it.
+func TestEveryOtherActionRefusesAnOperatorRecoveryRequest(t *testing.T) {
+	s := newOperatorStage(t)
+	actions := serverTokenActions(s)
 	for _, version := range []string{"1", "2"} {
 		request := strings.Replace(s.fields(t, "start").token(), "proof|1|", "proof|"+version+"|", 1)
 		for name, run := range actions {
@@ -100,7 +106,8 @@ func TestEveryOtherActionRefusesAnOperatorRecoveryRequest(t *testing.T) {
 // The other way past the prefix refusal would be a handler that hands the
 // verifier a token as its caller sent it. Every direct use of the verifier
 // must build what it verifies itself (a canonical with its own domain), and
-// only the operator proof may use the check without the refusal.
+// only the operator proof and the recovery key re-issue may use the check
+// without the refusal.
 func TestHandlersVerifyRawTokensOnlyThroughThePrefixRefusal(t *testing.T) {
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(".")
@@ -142,7 +149,7 @@ func TestHandlersVerifyRawTokensOnlyThroughThePrefixRefusal(t *testing.T) {
 	if direct < 10 {
 		t.Fatalf("found only %d uses of the verifier; the scan is broken", direct)
 	}
-	if len(unrefused) != 2 || unrefused["server_sig.go"] != 1 || unrefused["operator_recovery_proof.go"] != 1 {
+	if len(unrefused) != 3 || unrefused["server_sig.go"] != 1 || unrefused["operator_recovery_proof.go"] != 1 || unrefused["recovery_key_reissue.go"] != 1 {
 		t.Fatalf("the check without the refusal is used in %v", unrefused)
 	}
 }

@@ -18,11 +18,16 @@ func identityActions() map[string]action {
 		// RPC session. The Extension signs in with an active account key only.
 		proto.ActionAuthSignupPrepare:          wrap(handlers.HandleAuthSignupPrepare).appOnlyAction(),
 		proto.ActionAuthRecoveryReissuePrepare: wrap(handlers.HandleAuthRecoveryReissuePrepare).appOnlyAction(),
-		proto.ActionAuthRecoveryBegin:          wrap(handlers.HandleAuthRecoveryBegin).appOnlyAction(),
-		proto.ActionAuthRecoveryPrepare:        wrap(handlers.HandleAuthRecoveryPrepare).appOnlyAction(),
-		proto.ActionAuthRecoveryAbort:          wrap(handlers.HandleAuthRecoveryAbort).appOnlyAction(),
-		proto.ActionAuthSignupAbort:            wrap(handlers.HandleAuthSignupAbort).appOnlyAction(),
-		proto.ActionOrgEmergencySeedDerive:     wrap(handlers.HandleOrgEmergencySeedDerive).appOnlyAction(),
+		// the password confirmation of a reissue; the terminal command that
+		// answers it uses no action (keystore.App.HandleOperatorCommand)
+		proto.ActionAuthRecoveryReissueConfirmationOpen:   wrap(handlers.HandleAuthRecoveryReissueConfirmationOpen).appOnlyAction(),
+		proto.ActionAuthRecoveryReissueConfirmationResult: wrap(handlers.HandleAuthRecoveryReissueConfirmationResult).appOnlyAction(),
+
+		proto.ActionAuthRecoveryBegin:      wrap(handlers.HandleAuthRecoveryBegin).appOnlyAction(),
+		proto.ActionAuthRecoveryPrepare:    wrap(handlers.HandleAuthRecoveryPrepare).appOnlyAction(),
+		proto.ActionAuthRecoveryAbort:      wrap(handlers.HandleAuthRecoveryAbort).appOnlyAction(),
+		proto.ActionAuthSignupAbort:        wrap(handlers.HandleAuthSignupAbort).appOnlyAction(),
+		proto.ActionOrgEmergencySeedDerive: wrap(handlers.HandleOrgEmergencySeedDerive).appOnlyAction(),
 
 		proto.ActionAuthLoginPendingSignAlias:     wrap(handlers.HandleAuthLoginPendingSignAlias).appOnlyAction(),
 		proto.ActionAuthLoginPendingSignChallenge: wrap(handlers.HandleAuthLoginPendingSignChallenge).appOnlyAction(),

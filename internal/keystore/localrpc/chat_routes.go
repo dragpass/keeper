@@ -234,6 +234,8 @@ func runChatCapability(s *Server, request appRequest, _ any) (proto.BaseResponse
 		"hash":              data.Hash,
 		"chat_contract":     data.ChatContract,
 		"chat_capabilities": data.ChatCapabilities,
+		// The App's only capability answer, so what it asks for outside chat
+		// travels here too.
 	}}, nil
 }
 

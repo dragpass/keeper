@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
@@ -137,9 +138,13 @@ func TestHandleAuthRecoveryReissuePrepareKeepsRKOutOfResponse(t *testing.T) {
 	}
 	deps.Rand = bytes.NewReader(bytes.Repeat([]byte{0x05}, 128))
 
-	response := HandleAuthRecoveryReissuePrepare(deps, proto.AuthRecoveryReissuePrepareRequest{
-		Alias: "alice", RecoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ",
-	})
+	if _, _, err := keychain.SetAccountBinding(store, testdouble.AccountID, "alice", true); err != nil {
+		t.Fatal(err)
+	}
+	wrapped := bundleUnder(t, "TEST-KEYT-ESTK-EYTE-STKE-Y234", "alice", recoveryBundleOf(t, active))
+	request := recoveryBasisRequest(testdouble.AccountID, active, active, wrapped, "TEST-KEYT-ESTK-EYTE-STKE-Y234", time.Now().Unix())
+	request.NewRecoveryKey = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"
+	response := HandleAuthRecoveryReissuePrepare(deps, request)
 	if !response.Success {
 		t.Fatalf("HandleAuthRecoveryReissuePrepare: %s", response.Error)
 	}
@@ -163,7 +168,11 @@ func TestHandleAuthRecoveryReissuePrepareKeepsRKOutOfResponse(t *testing.T) {
 		string(encryptionKey) != testdouble.EncryptionPairOf(active.PublicKey).PrivateKey {
 		t.Fatalf("the recovery bundle does not hold the active private keys (%v)", err)
 	}
-	canonical := proto.RecoveryKeyReissueCanonical(data.RecoveryKeyVersion, data.RecoveryAuthSeed, data.RecoveryWrappedKeeper)
+	parsed, err := proto.ParseRecoveryKeyReissueRequest(request.ChallengeToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical := proto.RecoveryKeyReissueCanonical(parsed, data.RecoveryKeyVersion, data.RecoveryAuthSeed, data.RecoveryWrappedKeeper)
 	if err := verifyStatementSignature([]byte(active.PublicKey), data.KeyProofSignature, canonical); err != nil {
 		t.Fatalf("key proof does not verify against the wrapped key's public key: %v", err)
 	}
@@ -199,9 +208,13 @@ func TestHandleAuthRecoveryReissuePrepareRefusesWhileRotationPending(t *testing.
 		t.Fatal(err)
 	}
 
-	response := HandleAuthRecoveryReissuePrepare(deps, proto.AuthRecoveryReissuePrepareRequest{
-		Alias: "alice", RecoveryKey: "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ",
-	})
+	if _, _, err := keychain.SetAccountBinding(store, testdouble.AccountID, "alice", true); err != nil {
+		t.Fatal(err)
+	}
+	wrapped := bundleUnder(t, "TEST-KEYT-ESTK-EYTE-STKE-Y234", "alice", recoveryBundleOf(t, active))
+	request := recoveryBasisRequest(testdouble.AccountID, active, active, wrapped, "TEST-KEYT-ESTK-EYTE-STKE-Y234", time.Now().Unix())
+	request.NewRecoveryKey = "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"
+	response := HandleAuthRecoveryReissuePrepare(deps, request)
 	if response.Success || response.ErrorCode != "account_key_rotation_pending" {
 		t.Fatalf("response = %+v, want account_key_rotation_pending", response)
 	}

@@ -42,5 +42,6 @@ func refuseE2EEnvironment(environ []string) error {
 
 func configureE2E(*keystore.Deps) func(*keystore.App) { return nil }
 
-// openOperatorTerminal has one source in a release build: the terminal.
+// Both commands have one source in a release build: the terminal.
 func openOperatorTerminal() (operatorTerminal, error) { return openTTY(os.Stdin, os.Stdout) }
+func openPasswordTerminal() (operatorTerminal, error) { return openTTY(os.Stdin, os.Stdout) }

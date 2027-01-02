@@ -316,9 +316,12 @@ func TestPendingLoginPromotesOnlyThroughTheServersSessionCode(t *testing.T) {
 		// sign-in refuses and an RK24 reissue wraps the promoted key.
 		assertRefused(t, HandleAuthLoginPendingSignAlias(device.deps, proto.AuthLoginPendingSignAliasRequest{Alias: pendingAlias}),
 			errs.ErrCodeNotFound, stage+": pending alias after promotion")
-		reissue := HandleAuthRecoveryReissuePrepare(device.deps, proto.AuthRecoveryReissuePrepareRequest{
-			Alias: pendingAlias, RecoveryKey: stageNewRecovery,
-		})
+		if _, _, err := keychain.SetAccountBinding(device.store, testdouble.AccountID, pendingAlias, true); err != nil {
+			t.Fatal(err)
+		}
+		wrapped := bundleUnder(t, stageNewRecovery, pendingAlias, recoveryBundleOf(t, device.staged))
+		reissue := HandleAuthRecoveryReissuePrepare(device.deps,
+			recoveryBasisRequest(testdouble.AccountID, device.staged, device.staged, wrapped, stageNewRecovery, pendingNow))
 		if !reissue.Success {
 			t.Fatalf("%s: reissue after promotion: %s", stage, reissue.Error)
 		}

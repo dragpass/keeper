@@ -129,6 +129,12 @@ const (
 	// whether the password or a server signature was at fault.
 	ErrCodePasswordInvalid ErrorCode = "password_invalid"
 
+	// ErrCodeRecoveryKeyMismatch: the typed recovery key does not open the
+	// account's stored bundle, the bundle does not parse, or the keys inside
+	// are not the account's. One code for all three: which one it was is not
+	// said. Nothing was wrapped.
+	ErrCodeRecoveryKeyMismatch ErrorCode = "recovery_key_mismatch"
+
 	// ErrCodeSignupPending: a signup key is staged on this device and the
 	// prepare input is not the one that staged it (Q8). Nothing was written.
 	// The App signs in with the staged key, or aborts it once the server

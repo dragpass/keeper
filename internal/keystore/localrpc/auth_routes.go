@@ -50,6 +50,18 @@ var authLoginRoutes = map[string]appRoute{
 		action: proto.ActionAuthRecoveryReissuePrepare,
 		input:  func() any { return &proto.AuthRecoveryReissuePrepareRequest{} },
 	},
+	// A reissue without the current recovery key: the server's request goes
+	// in and the state of its confirmation comes back. The password is typed
+	// into `dragpass-keeper account replace-recovery-key`, and no route has a
+	// field for it.
+	"/v1/auth/recovery-key/confirmation/open": {
+		action: proto.ActionAuthRecoveryReissueConfirmationOpen,
+		input:  func() any { return &proto.RecoveryReissueConfirmationOpenRequest{} },
+	},
+	"/v1/auth/recovery-key/confirmation/result": {
+		action: proto.ActionAuthRecoveryReissueConfirmationResult,
+		input:  func() any { return &proto.RecoveryReissueConfirmationResultRequest{} },
+	},
 	"/v1/auth/signup/save-session-code": {
 		action: proto.ActionSaveSessionCode,
 		input:  func() any { return &proto.SaveSessionCodeRequest{} },

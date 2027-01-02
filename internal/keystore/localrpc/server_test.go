@@ -974,9 +974,10 @@ func TestAppSessionSealVectorsMatchTheApp(t *testing.T) {
 	}
 }
 
-// The App re-issues a lost RK24 (the old one is never shown again): Keeper
-// derives the new verifier seed and rewraps the active key, and the answer
-// carries neither the recovery key nor the private key.
+// The App re-issues an RK24 with the current one as the proof: Keeper derives
+// the new verifier seed and rewraps the active key, and the answer carries
+// neither recovery key nor the private key. The request without a proof is
+// refused.
 func TestLocalRPCReissuesTheRecoveryKeyThroughATypedRoute(t *testing.T) {
 	server := newTestServer(t)
 	pair, err := keepercrypto.GenerateRSAKeyPair()
@@ -986,10 +987,22 @@ func TestLocalRPCReissuesTheRecoveryKeyThroughATypedRoute(t *testing.T) {
 	if err := testdouble.SaveActiveAccountKeys(server.app.Store, pair, testdouble.AccountID); err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := keychain.SetAccountBinding(server.app.Store, testdouble.AccountID, "alice", true); err != nil {
+		t.Fatal(err)
+	}
+	server.app.ServerKeyVerifier = testdouble.AlwaysOKVerifier{}
 	session, csrf := openTestSession(t, server)
-	recoveryKey := "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"
-	response := localRequest(server, http.MethodPost, "/v1/auth/recovery-key/reissue-prepare",
+	recoveryKey, currentKey := "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ", "TEST-KEYT-ESTK-EYTE-STKE-Y234"
+	withoutProof := localRequest(server, http.MethodPost, "/v1/auth/recovery-key/reissue-prepare",
 		`{"alias":"alice","recovery_key":"`+recoveryKey+`"}`, session, csrf)
+	if withoutProof.Code != http.StatusBadRequest {
+		t.Fatalf("a re-issue without a proof: status=%d body=%s", withoutProof.Code, withoutProof.Body.String())
+	}
+	body, err := json.Marshal(reissueBody(t, pair.PublicKey, testdouble.AccountID, wrappedBundleOf(t, pair, currentKey, "alice"), currentKey, recoveryKey, server.app.Clock()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := localRequest(server, http.MethodPost, "/v1/auth/recovery-key/reissue-prepare", string(body), session, csrf)
 	if response.Code != http.StatusOK {
 		t.Fatalf("reissue status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -1005,11 +1018,11 @@ func TestLocalRPCReissuesTheRecoveryKeyThroughATypedRoute(t *testing.T) {
 		result.Data.Seed == "" || result.Data.Wrapped == "" || result.Data.Version == 0 {
 		t.Fatalf("reissue answer = %s (%v)", response.Body.String(), err)
 	}
-	if strings.Contains(response.Body.String(), recoveryKey) || strings.Contains(response.Body.String(), "PRIVATE KEY") {
+	if strings.Contains(response.Body.String(), recoveryKey) || strings.Contains(response.Body.String(), currentKey) || strings.Contains(response.Body.String(), "PRIVATE KEY") {
 		t.Fatalf("reissue answer leaks a secret: %s", response.Body.String())
 	}
 	unknown := localRequest(server, http.MethodPost, "/v1/auth/recovery-key/reissue-prepare",
-		`{"alias":"alice","recovery_key":"`+recoveryKey+`","action":"group_dek_export"}`, session, csrf)
+		strings.TrimSuffix(string(body), "}")+`,"action":"group_dek_export"}`, session, csrf)
 	if unknown.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field status=%d, want 400", unknown.Code)
 	}
