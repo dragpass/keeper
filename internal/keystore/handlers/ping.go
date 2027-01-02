@@ -24,6 +24,7 @@ func HandlePing(d Deps, req proto.PingRequest) proto.BaseResponse {
 			ChatCapabilities:     slices.Clone(proto.ChatCapabilities),
 			GroupCapabilities:    slices.Clone(proto.GroupCapabilities),
 			OperatorCapabilities: slices.Clone(proto.OperatorCapabilities),
+			RecoveryCapabilities: slices.Clone(proto.RecoveryCapabilities),
 			BinaryReplaced:       version.BinaryReplaced(),
 		},
 	}

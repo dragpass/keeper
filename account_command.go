@@ -57,9 +57,6 @@ func runAccountCommand(args []string, out io.Writer) error {
 }
 
 func (c *accountCommand) run() error {
-	if c.expiredWait > 0 {
-		return nil
-	}
 	data, err := c.keeper.ReadReissue()
 	var refusal *localrpc.OperatorCommandError
 	if errors.As(err, &refusal) && refusal.Code == "not_found" {

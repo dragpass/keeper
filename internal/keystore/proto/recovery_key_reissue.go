@@ -106,9 +106,6 @@ func ParseRecoveryKeyReissueRequest(token string) (RecoveryKeyReissueRequest, er
 }
 
 func (r RecoveryKeyReissueRequest) validate() error {
-	if r.Basis != "" {
-		return nil
-	}
 	if err := requireMessageUUID(r.ChallengeID, "challenge id"); err != nil {
 		return err
 	}
@@ -175,7 +172,7 @@ func PasswordWrapHash(encryptedDEKB64 string) (string, error) {
 func RecoveryKeyReissueCanonical(request RecoveryKeyReissueRequest, version uint, authSeed, wrappedKeeper string) string {
 	seed := sha256.Sum256([]byte(authSeed))
 	return strings.Join([]string{
-		"dragpass.recoverykeyreissue", "1", request.ChallengeID, request.Basis, strconv.FormatUint(uint64(version), 10),
+		"dragpass.recoverykeyreissue", "2", request.ChallengeID, request.Basis, strconv.FormatUint(uint64(version), 10),
 		hex.EncodeToString(seed[:]), RecoveryWrappedKeeperHash(wrappedKeeper), request.WrappedKeyHash,
 	}, "|")
 }

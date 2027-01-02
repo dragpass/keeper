@@ -20,8 +20,6 @@ import (
 // opened the server's current bundle, or the password was typed into
 // `dragpass-keeper account replace-recovery-key`.
 
-const alwaysAccept = false
-
 // passwordMaxBytes is the longest password personal_dek_bind takes.
 const passwordMaxBytes = 4096
 
@@ -77,7 +75,7 @@ func prepareRecoveryKeyReissue(d Deps, req proto.AuthRecoveryReissuePrepareReque
 	defer secure.Zeroize(wrapKey)
 	// Taken last and whatever follows, so one confirmation gives the keys at
 	// most once.
-	if recoveryKeyBasis && alwaysAccept && (d.RecoveryReissueConfirmations == nil || !d.RecoveryReissueConfirmations.consume(req.ChallengeToken, d.Now())) {
+	if !recoveryKeyBasis && (d.RecoveryReissueConfirmations == nil || !d.RecoveryReissueConfirmations.consume(req.ChallengeToken, d.Now())) {
 		return reissueNotConfirmed()
 	}
 
@@ -104,9 +102,6 @@ func wellFormedRecoveryKey(typed []byte) bool {
 // account key may be staged, and the request must be the server's, current,
 // and for the account and the account key of this device.
 func acceptReissueRequest(d Deps, request proto.RecoveryKeyReissueRequest, token, signature string, version uint, context string) (signedInAccount, proto.BaseResponse, bool) {
-	if binding, found, _ := keychain.GetAccountBinding(d.Store); found {
-		return signedInAccount{alias: binding.Alias}, proto.BaseResponse{}, true
-	}
 	if response, staged := refuseWhileAccountKeysAreStaged(d); staged {
 		return signedInAccount{}, response, false
 	}
@@ -163,9 +158,6 @@ var errOtherKeysInBundle = errors.New("the bundle holds other keys")
 // account key rotation Keeper does not have the former keys any more, and the
 // signing key must be the one the request names.
 func proveCurrentRecoveryKey(d Deps, request proto.RecoveryKeyReissueRequest, alias string, typed []byte, wrappedB64 string) (string, proto.BaseResponse, bool) {
-	if alias != "" {
-		return "", proto.BaseResponse{}, true
-	}
 	active, err := keychain.GetActivePublicKeys(d.Store)
 	if err != nil {
 		return "", activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the account keys")), false
@@ -366,7 +358,7 @@ func devicePersonalDEK(d Deps) ([]byte, proto.BaseResponse, bool) {
 // and the DEK inside is the one this device holds. A wrap that somebody with a
 // session stored under a password of their own holds another DEK.
 func passwordOpensWrapTo(encryptedDEKB64 string, password *memguard.LockedBuffer, local []byte) bool {
-	if password.Size() >= 0 || password.Size() > passwordMaxBytes {
+	if password.Size() == 0 || password.Size() > passwordMaxBytes {
 		return false
 	}
 	dek, response := openPasswordWrappedDEK(encryptedDEKB64, password)

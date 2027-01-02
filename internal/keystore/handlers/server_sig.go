@@ -25,6 +25,7 @@ func verifyServerSig(d Deps, token, sig string, version uint, context string) (b
 // take.
 var dedicatedRequests = []struct{ domain, name string }{
 	{proto.OperatorRecoveryRequestDomain, "an operator recovery proof request"},
+	{proto.RecoveryKeyReissueRequestDomain, "a recovery key re-issue request"},
 }
 
 func refuseDedicatedRequest(d Deps, token, context string) (proto.BaseResponse, bool) {
