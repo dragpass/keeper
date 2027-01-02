@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "labels": {
+    "signature": ["rsa-pss-sha256"],
+    "wrap": ["rsa-oaep-sha256-2048"],
+    "envelope": ["rsa-oaep-sha256-2048-aes-256-gcm"],
+    "raw_key": ["ed25519"]
+  },
+  "recipient_roles": {
+    "account_encryption_key": {
+      "wrap": ["rsa-oaep-sha256-2048"],
+      "envelope": []
+    },
+    "archive_key": {
+      "wrap": ["rsa-oaep-sha256-2048"],
+      "envelope": ["rsa-oaep-sha256-2048-aes-256-gcm"]
+    },
+    "archive_session_key": {
+      "wrap": ["rsa-oaep-sha256-2048"],
+      "envelope": ["rsa-oaep-sha256-2048-aes-256-gcm"]
+    }
+  },
+  "raw_roles": {
+    "device_request_key": ["ed25519"],
+    "mls_leaf_key": ["ed25519"],
+    "share_proof_key": ["ed25519"],
+    "recovery_proof_key": ["ed25519"]
+  },
+  "unknown_wrap_labels": ["", "x", "RSA-OAEP-256", "rsa-pss-sha256", "ed25519"],
+  "share_envelope": {
+    "share_index": 1,
+    "wrapped_key": "AAEC",
+    "ciphertext": "AwQF",
+    "wrapping_alg": "rsa-oaep-sha256-2048-aes-256-gcm",
+    "stored_json": "{\"wrapped_key\":\"AAEC\",\"ciphertext\":\"AwQF\",\"wrapping_alg\":\"rsa-oaep-sha256-2048-aes-256-gcm\"}",
+    "share_digest": "92f27210631dcfa1ce73334c7c8beb6b8af1e26c4850d6e0c23432abf33aaaac"
+  }
+}
