@@ -126,6 +126,10 @@ type DEKRewrapForMemberRequest struct {
 	// Absent means no rotation is claimed.
 	RotationStatements []KeyRotationStatement   `json:"rotation_statements,omitempty"`
 	EnrollmentEvidence *KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
+	// EncryptionKeyEvidence is the log proof of the statement for
+	// OtherEncryptionPublicKey, asked for with a Key Transparency trust file
+	// until the pin records one for this pair of keys.
+	EncryptionKeyEvidence *KeyTransparencyEvidence `json:"encryption_key_evidence,omitempty"`
 	// GrantContext (0.0.58, optional) is the context of wrapped_for_me_b64.
 	// The new wrap carries the same label: a rewrap cannot change a grant's
 	// policy, and there is no field to ask it to.
@@ -160,10 +164,16 @@ func (r DEKRewrapForMemberRequest) Validate() error {
 	if r.OtherAccountID == "" && r.EnrollmentEvidence != nil {
 		return newValidationError("enrollment_evidence", "requires other_account_id")
 	}
+	if r.OtherAccountID == "" && r.EncryptionKeyEvidence != nil {
+		return newValidationError("encryption_key_evidence", "requires other_account_id")
+	}
 	if err := validateGrantContext(r.GrantContext, "grant_context"); err != nil {
 		return err
 	}
-	return validateKeyTransparencyEvidence(r.EnrollmentEvidence, "enrollment_evidence")
+	if err := validateKeyTransparencyEvidence(r.EnrollmentEvidence, "enrollment_evidence"); err != nil {
+		return err
+	}
+	return validateKeyTransparencyEvidence(r.EncryptionKeyEvidence, "encryption_key_evidence")
 }
 
 type DEKRewrapForMemberResponseData struct {
@@ -235,6 +245,7 @@ type DEKRewrapRecipient struct {
 	EncryptionKeySignature string                   `json:"encryption_key_signature,omitempty"`
 	RotationStatements     []KeyRotationStatement   `json:"rotation_statements,omitempty"`
 	EnrollmentEvidence     *KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
+	EncryptionKeyEvidence  *KeyTransparencyEvidence `json:"encryption_key_evidence,omitempty"`
 	// OrgArchive marks the one recipient without an account that is the org
 	// archive key (server-supplied, not checked by Keeper). Every other
 	// recipient without an account must be this Keeper's own key.
@@ -292,10 +303,10 @@ func validateRewrapRecipients(recipients []DEKRewrapRecipient, ownerAccountID st
 		if recipient.OrgArchive {
 			archives++
 			if recipient.AccountID != "" || archives > 1 ||
-				len(recipient.RotationStatements) > 0 || recipient.EnrollmentEvidence != nil ||
+				len(recipient.RotationStatements) > 0 || recipient.EnrollmentEvidence != nil || recipient.EncryptionKeyEvidence != nil ||
 				recipient.EncryptionPublicKey != "" || recipient.EncryptionKeySignature != "" {
 				return newValidationError("recipients.org_archive",
-					"at most one recipient, with no account, chain, enrollment evidence or encryption key")
+					"at most one recipient, with no account, chain, log evidence or encryption key")
 			}
 		}
 		if recipient.AccountID == "" {
@@ -327,7 +338,13 @@ func validateRewrapRecipients(recipients []DEKRewrapRecipient, ownerAccountID st
 		if recipient.AccountID == "" && recipient.EnrollmentEvidence != nil {
 			return newValidationError("recipients.enrollment_evidence", "requires account_id")
 		}
+		if recipient.AccountID == "" && recipient.EncryptionKeyEvidence != nil {
+			return newValidationError("recipients.encryption_key_evidence", "requires account_id")
+		}
 		if err := validateKeyTransparencyEvidence(recipient.EnrollmentEvidence, "recipients.enrollment_evidence"); err != nil {
+			return err
+		}
+		if err := validateKeyTransparencyEvidence(recipient.EncryptionKeyEvidence, "recipients.encryption_key_evidence"); err != nil {
 			return err
 		}
 	}

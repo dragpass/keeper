@@ -91,7 +91,7 @@ func TestArchiveCombinePreparedSignedRoundTripAndReplay(t *testing.T) {
 	f, req := authorizedCombineFixture(t)
 	decision := *req.Decision
 	before := f.store.(*testdouble.MemorySecretStore).Snapshot()
-	for _, kind := range []string{"session", "share", "recipient", "signature", "operation"} {
+	for _, kind := range []string{"session", "share", "recipient", "encryption key evidence", "signature", "operation"} {
 		changed := req
 		altered := decision
 		changed.Decision = &altered
@@ -104,6 +104,9 @@ func TestArchiveCombinePreparedSignedRoundTripAndReplay(t *testing.T) {
 		case "recipient":
 			changed.Recipients = append([]proto.DEKRewrapRecipient(nil), req.Recipients...)
 			changed.Recipients[0].AccountID = "88888888-8888-4888-8888-888888888888"
+		case "encryption key evidence":
+			changed.Recipients = append([]proto.DEKRewrapRecipient(nil), req.Recipients...)
+			changed.Recipients[0].EncryptionKeyEvidence = &proto.KeyTransparencyEvidence{StatementB64: "AA=="}
 		case "signature":
 			altered.Signature = "AA=="
 		case "operation":

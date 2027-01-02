@@ -556,6 +556,7 @@ func archiveEmptyRoute(action string) appRoute {
 type appArchiveRewrap struct {
 	ArchiveRecipientAccountID       string                         `json:"archive_recipient_account_id,omitempty"`
 	EnrollmentEvidence              *proto.KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
+	EncryptionKeyEvidence           *proto.KeyTransparencyEvidence `json:"encryption_key_evidence,omitempty"`
 	Decision                        *proto.GroupRewrapDecision     `json:"decision,omitempty"`
 	OrgID                           string                         `json:"org_id,omitempty"`
 	WrappedForArchiveB64            string                         `json:"wrapped_for_archive_b64"`
@@ -583,13 +584,14 @@ func bindArchiveRewrap(s *Server, ctx context.Context, input any) (any, error) {
 	if targets != 1 ||
 		(!member && (in.RecipientEncryptionPublicKey != "" || in.RecipientEncryptionKeySignature != "")) ||
 		(member && (in.OwnerAccountID == "" || in.RecipientAccountID == "" || in.ArchiveRecipientAccountID != "")) ||
-		(handoff && (in.OwnerAccountID == "" || in.ArchiveRecipientAccountID == "" || in.RecipientAccountID != "" || len(in.RotationStatements) > 0 || in.EnrollmentEvidence != nil)) ||
-		(in.ToStagedArchiveKey && (in.OwnerAccountID == "" || in.RecipientAccountID != "" || in.ArchiveRecipientAccountID != "" || len(in.RotationStatements) > 0 || in.EnrollmentEvidence != nil)) {
+		(handoff && (in.OwnerAccountID == "" || in.ArchiveRecipientAccountID == "" || in.RecipientAccountID != "" || len(in.RotationStatements) > 0 || in.EnrollmentEvidence != nil || in.EncryptionKeyEvidence != nil)) ||
+		(in.ToStagedArchiveKey && (in.OwnerAccountID == "" || in.RecipientAccountID != "" || in.ArchiveRecipientAccountID != "" || len(in.RotationStatements) > 0 || in.EnrollmentEvidence != nil || in.EncryptionKeyEvidence != nil)) {
 		return nil, errAppRouteRefused
 	}
 	if member {
 		return proto.ArchiveUnwrapAndRewrapRequest{
 			Decision: in.Decision, EnrollmentEvidence: in.EnrollmentEvidence,
+			EncryptionKeyEvidence:           in.EncryptionKeyEvidence,
 			OrgID:                           in.OrgID,
 			WrappedForArchiveB64:            in.WrappedForArchiveB64,
 			RecipientPublicKey:              in.RecipientPublicKey,

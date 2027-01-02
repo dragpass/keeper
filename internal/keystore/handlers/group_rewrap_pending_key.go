@@ -15,7 +15,7 @@ func HandleDEKRewrapToPendingKey(d Deps, req proto.DEKRewrapForMemberRequest) pr
 	}
 	if req.Validate() != nil || d.Store == nil || req.OwnerAccountID != "" ||
 		req.OtherAccountID != "" || len(req.RotationStatements) != 0 ||
-		req.EnrollmentEvidence != nil || req.Decision != nil ||
+		req.EnrollmentEvidence != nil || req.EncryptionKeyEvidence != nil || req.Decision != nil ||
 		req.Operation != "" || req.SourceKind != "" {
 		return deny()
 	}

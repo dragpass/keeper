@@ -118,6 +118,15 @@ func TestAuthorizedManyRewrapRejectsChangedLateRecipientAndConsumesOnce(t *testi
 	if !reflect.DeepEqual(before, f.store.(*testdouble.MemorySecretStore).Snapshot()) {
 		t.Fatal("changed last recipient wrote a peer pin")
 	}
+	// The same recipient with a log proof the prepare did not see.
+	changed.Recipients[1] = req.Recipients[1]
+	changed.Recipients[1].EncryptionKeyEvidence = &proto.KeyTransparencyEvidence{StatementB64: "AA=="}
+	if resp := HandleAuthorizedDEKUnwrapAndRewrapForMany(f.deps, changed); resp.Success || resp.ErrorCode != "not_found" || resp.Data != nil {
+		t.Fatalf("changed encryption key evidence accepted: success=%t code=%s", resp.Success, resp.ErrorCode)
+	}
+	if !reflect.DeepEqual(before, f.store.(*testdouble.MemorySecretStore).Snapshot()) {
+		t.Fatal("changed encryption key evidence wrote a peer pin")
+	}
 	if resp := HandleAuthorizedDEKUnwrapAndRewrapForMany(f.deps, req); !resp.Success {
 		t.Fatalf("signed batch refused: %s", resp.ErrorCode)
 	}
@@ -281,6 +290,14 @@ func TestAuthorizedMemberRewrapUsesPreparedSignedDecisionOnce(t *testing.T) {
 	}
 	if !reflect.DeepEqual(before, f.store.(*testdouble.MemorySecretStore).Snapshot()) {
 		t.Fatal("changed recipient modified keychain before authorization")
+	}
+	changed = req
+	changed.EncryptionKeyEvidence = &proto.KeyTransparencyEvidence{StatementB64: "AA=="}
+	if resp := HandleAuthorizedDEKRewrapForMember(f.deps, changed); resp.Success || resp.ErrorCode != "not_found" {
+		t.Fatalf("changed encryption key evidence accepted: %t %s", resp.Success, resp.ErrorCode)
+	}
+	if !reflect.DeepEqual(before, f.store.(*testdouble.MemorySecretStore).Snapshot()) {
+		t.Fatal("changed encryption key evidence modified keychain before authorization")
 	}
 	if resp := HandleAuthorizedDEKRewrapForMember(f.deps, req); !resp.Success {
 		t.Fatalf("signed decision refused: %s", resp.ErrorCode)

@@ -19,6 +19,7 @@ func GroupRewrapMemberRequestDigest(req DEKRewrapForMemberRequest) ([32]byte, er
 		OtherAccountID              string                   `json:"other_account_id"`
 		RotationStatements          []KeyRotationStatement   `json:"rotation_statements"`
 		EnrollmentEvidence          *KeyTransparencyEvidence `json:"enrollment_evidence"`
+		EncryptionKeyEvidence       *KeyTransparencyEvidence `json:"encryption_key_evidence"`
 		GrantContext                *GrantContext            `json:"grant_context"`
 	}{
 		Domain:                      "dragpass:group-rewrap-member-request:v1",
@@ -30,6 +31,7 @@ func GroupRewrapMemberRequestDigest(req DEKRewrapForMemberRequest) ([32]byte, er
 		OtherAccountID:              req.OtherAccountID,
 		RotationStatements:          req.RotationStatements,
 		EnrollmentEvidence:          req.EnrollmentEvidence,
+		EncryptionKeyEvidence:       req.EncryptionKeyEvidence,
 		GrantContext:                req.GrantContext,
 	})
 	if err != nil {

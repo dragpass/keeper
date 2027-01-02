@@ -383,6 +383,75 @@ func TestAppGroupDEKRoutesTakeTheirOwnSizeCap(t *testing.T) {
 	}
 }
 
+// Every App route that names an account hands the log proof of its encryption
+// key to the action, and refuses one it would have to drop.
+func TestAppRoutesForwardEncryptionKeyEvidence(t *testing.T) {
+	server, _ := newChatTestServer(t)
+	store := server.app.Store
+	own := routeKeypair(t)
+	if err := testdouble.SaveActiveAccountKeys(store, own, routeOwner); err != nil {
+		t.Fatal(err)
+	}
+	if err := keychain.OrgArchiveStagingSlot(routeOwner).SavePublic(store, routeKeypair(t).PublicKey); err != nil {
+		t.Fatal(err)
+	}
+	evidence := &proto.KeyTransparencyEvidence{StatementB64: "c3RhdGVtZW50", InclusionProofB64: []string{}, ConsistencyProofB64: []string{}}
+	ctx := context.Background()
+
+	bound, err := bindMemberRewrap(server, ctx, &appMemberRewrap{OwnerAccountID: routeOwner, OtherAccountID: routePeer, EncryptionKeyEvidence: evidence})
+	if err != nil || bound.(proto.DEKRewrapForMemberRequest).EncryptionKeyEvidence != evidence {
+		t.Fatalf("member rewrap: %+v, %v", bound, err)
+	}
+	bound, err = bindManyRewrap(server, ctx, &appManyRewrap{OwnerAccountID: routeOwner,
+		Recipients: []appManyRecipient{{AccountID: routePeer, PublicKey: "peer", EncryptionKeyEvidence: evidence}}})
+	if err != nil || bound.(proto.DEKUnwrapAndRewrapForManyRequest).Recipients[0].EncryptionKeyEvidence != evidence {
+		t.Fatalf("many rewrap: %+v, %v", bound, err)
+	}
+	bound, err = bindQuorumCombine(server, ctx, &appQuorumCombine{OwnerAccountID: routeOwner,
+		Recipients: []proto.DEKRewrapRecipient{{AccountID: routePeer, EncryptionKeyEvidence: evidence}}})
+	if err != nil || bound.(proto.ArchiveQuorumCombineAndRewrapRequest).Recipients[0].EncryptionKeyEvidence != evidence {
+		t.Fatalf("quorum combine: %+v, %v", bound, err)
+	}
+	bound, err = bindArchiveRewrap(server, ctx, &appArchiveRewrap{
+		OwnerAccountID: routeOwner, RecipientAccountID: routePeer, RecipientPublicKey: "peer", EncryptionKeyEvidence: evidence,
+	})
+	if err != nil || bound.(proto.ArchiveUnwrapAndRewrapRequest).EncryptionKeyEvidence != evidence {
+		t.Fatalf("archive rewrap: %+v, %v", bound, err)
+	}
+
+	// No account, or a key that is no account's: nothing for the proof to be
+	// about. Each of these binds without it.
+	for name, bind := range map[string]func(*proto.KeyTransparencyEvidence) error{
+		"the org archive key": func(e *proto.KeyTransparencyEvidence) error {
+			_, err := bindManyRewrap(server, ctx, &appManyRewrap{OwnerAccountID: routeOwner,
+				Recipients: []appManyRecipient{{PublicKey: "archive", OrgArchive: true, EncryptionKeyEvidence: e}}})
+			return err
+		},
+		"the own key": func(e *proto.KeyTransparencyEvidence) error {
+			_, err := bindManyRewrap(server, ctx, &appManyRewrap{OwnerAccountID: routeOwner,
+				Recipients: []appManyRecipient{{PublicKey: own.PublicKey, EncryptionKeyEvidence: e}}})
+			return err
+		},
+		"a handoff": func(e *proto.KeyTransparencyEvidence) error {
+			_, err := bindArchiveRewrap(server, ctx, &appArchiveRewrap{OrgID: routeOwner, OwnerAccountID: routeOwner,
+				ArchiveRecipientAccountID: routePeer, AccountArchivePublicKey: "archive", EncryptionKeyEvidence: e})
+			return err
+		},
+		"an archive rotation": func(e *proto.KeyTransparencyEvidence) error {
+			_, err := bindArchiveRewrap(server, ctx, &appArchiveRewrap{OrgID: routeOwner, OwnerAccountID: routeOwner,
+				ToStagedArchiveKey: true, EncryptionKeyEvidence: e})
+			return err
+		},
+	} {
+		if err := bind(nil); err != nil {
+			t.Errorf("%s without evidence: %v", name, err)
+		}
+		if err := bind(evidence); !errors.Is(err, errAppRouteRefused) {
+			t.Errorf("%s with evidence: %v, want refused", name, err)
+		}
+	}
+}
+
 // The App's first pin of a peer under Key Transparency carries the peer's
 // enrollment proof; the pin-enforced App wraps must hand it to the handler
 // instead of refusing the body.

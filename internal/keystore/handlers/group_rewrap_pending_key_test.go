@@ -27,6 +27,11 @@ func TestPendingKeyRewrapRefusesCallerChosenTarget(t *testing.T) {
 		t.Fatal("active key accepted as rotation's pending target")
 	}
 	request.OtherPublicKey = pending.PublicKey
+	withEvidence := request
+	withEvidence.EncryptionKeyEvidence = &proto.KeyTransparencyEvidence{StatementB64: "AA=="}
+	if response := HandleDEKRewrapToPendingKey(f.deps, withEvidence); response.Success || response.ErrorCode != "not_found" {
+		t.Fatalf("a rewrap to the pending key took encryption key evidence: %+v", response)
+	}
 	response := HandleDEKRewrapToPendingKey(f.deps, request)
 	if !response.Success {
 		t.Fatalf("Keeper-held pending key refused: %s", response.ErrorCode)

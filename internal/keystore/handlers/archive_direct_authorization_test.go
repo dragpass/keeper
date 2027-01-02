@@ -71,13 +71,15 @@ func TestArchiveDirectPreparedSignedRoundTrip(t *testing.T) {
 	decision.Signature = f.sign(t, proto.GroupRewrapDecisionCanonical(decision))
 	req.Decision = &decision
 	before := f.store.(*testdouble.MemorySecretStore).Snapshot()
-	for _, kind := range []string{"recipient", "source", "signature", "operation"} {
+	for _, kind := range []string{"recipient", "encryption key evidence", "source", "signature", "operation"} {
 		changed := req
 		altered := decision
 		changed.Decision = &altered
 		switch kind {
 		case "recipient":
 			changed.RecipientAccountID = "88888888-8888-4888-8888-888888888888"
+		case "encryption key evidence":
+			changed.EncryptionKeyEvidence = &proto.KeyTransparencyEvidence{StatementB64: "AA=="}
 		case "source":
 			changed.WrappedForArchiveB64 = "AA=="
 		case "signature":

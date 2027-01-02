@@ -161,6 +161,7 @@ type ArchiveUnwrapAndRewrapRequest struct {
 	RecipientAccountID              string                   `json:"recipient_account_id,omitempty"`
 	RotationStatements              []KeyRotationStatement   `json:"rotation_statements,omitempty"`
 	EnrollmentEvidence              *KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
+	EncryptionKeyEvidence           *KeyTransparencyEvidence `json:"encryption_key_evidence,omitempty"`
 	// GrantContext (0.0.58, optional) is the context of the archive grant; the
 	// re-grant carries the same label.
 	GrantContext *GrantContext `json:"grant_context,omitempty"`
@@ -203,10 +204,16 @@ func (r ArchiveUnwrapAndRewrapRequest) Validate() error {
 	if r.RecipientAccountID == "" && r.EnrollmentEvidence != nil {
 		return newValidationError("enrollment_evidence", "must name the recipient account")
 	}
+	if r.RecipientAccountID == "" && r.EncryptionKeyEvidence != nil {
+		return newValidationError("encryption_key_evidence", "must name the recipient account")
+	}
 	if err := ValidateKeyRotationStatements(r.RotationStatements); err != nil {
 		return err
 	}
-	return validateKeyTransparencyEvidence(r.EnrollmentEvidence, "enrollment_evidence")
+	if err := validateKeyTransparencyEvidence(r.EnrollmentEvidence, "enrollment_evidence"); err != nil {
+		return err
+	}
+	return validateKeyTransparencyEvidence(r.EncryptionKeyEvidence, "encryption_key_evidence")
 }
 
 type ArchiveUnwrapAndRewrapResponseData struct {

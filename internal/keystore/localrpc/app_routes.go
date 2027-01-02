@@ -137,7 +137,9 @@ type appMemberRewrap struct {
 	// The peer's enrollment proof, which a first pin needs under Key
 	// Transparency (protocol.md, "First peer pin with Key Transparency").
 	EnrollmentEvidence *proto.KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
-	GrantContext       *proto.GrantContext            `json:"grant_context,omitempty"`
+	// The log proof of the peer's encryption key, under the same condition.
+	EncryptionKeyEvidence *proto.KeyTransparencyEvidence `json:"encryption_key_evidence,omitempty"`
+	GrantContext          *proto.GrantContext            `json:"grant_context,omitempty"`
 }
 
 type appManyRewrap struct {
@@ -165,6 +167,7 @@ type appManyRecipient struct {
 	EncryptionKeySignature string                         `json:"encryption_key_signature,omitempty"`
 	RotationStatements     []proto.KeyRotationStatement   `json:"rotation_statements,omitempty"`
 	EnrollmentEvidence     *proto.KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
+	EncryptionKeyEvidence  *proto.KeyTransparencyEvidence `json:"encryption_key_evidence,omitempty"`
 	OrgArchive             bool                           `json:"org_archive,omitempty"`
 }
 
@@ -194,6 +197,7 @@ func bindMemberRewrap(_ *Server, _ context.Context, input any) (any, error) {
 		OtherAccountID:              in.OtherAccountID,
 		RotationStatements:          in.RotationStatements,
 		EnrollmentEvidence:          in.EnrollmentEvidence,
+		EncryptionKeyEvidence:       in.EncryptionKeyEvidence,
 		GrantContext:                in.GrantContext,
 	}, nil
 }
@@ -214,7 +218,7 @@ func bindManyRewrap(s *Server, ctx context.Context, input any) (any, error) {
 			}
 		case recipient.OrgArchive:
 			archives++
-			if archives > 1 || len(recipient.RotationStatements) > 0 || recipient.EnrollmentEvidence != nil {
+			if archives > 1 || len(recipient.RotationStatements) > 0 || recipient.EnrollmentEvidence != nil || recipient.EncryptionKeyEvidence != nil {
 				return nil, errAppRouteRefused
 			}
 		default:
@@ -225,7 +229,7 @@ func bindManyRewrap(s *Server, ctx context.Context, input any) (any, error) {
 				}
 				own = key
 			}
-			if recipient.PublicKey != own || len(recipient.RotationStatements) > 0 || recipient.EnrollmentEvidence != nil {
+			if recipient.PublicKey != own || len(recipient.RotationStatements) > 0 || recipient.EnrollmentEvidence != nil || recipient.EncryptionKeyEvidence != nil {
 				return nil, errAppRouteRefused
 			}
 		}
@@ -236,6 +240,7 @@ func bindManyRewrap(s *Server, ctx context.Context, input any) (any, error) {
 			EncryptionKeySignature: recipient.EncryptionKeySignature,
 			RotationStatements:     recipient.RotationStatements,
 			EnrollmentEvidence:     recipient.EnrollmentEvidence,
+			EncryptionKeyEvidence:  recipient.EncryptionKeyEvidence,
 			OrgArchive:             recipient.OrgArchive,
 		})
 	}

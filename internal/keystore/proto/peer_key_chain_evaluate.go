@@ -25,10 +25,13 @@ type PeerKeyChainEvaluateRequest struct {
 	PublicKey           string                   `json:"public_key"`
 	RotationStatements  []KeyRotationStatement   `json:"rotation_statements,omitempty"`
 	EnrollmentEvidence  *KeyTransparencyEvidence `json:"enrollment_evidence,omitempty"`
+	// EncryptionKeyEvidence is the log proof of the statement below and goes
+	// with it only.
+	EncryptionKeyEvidence *KeyTransparencyEvidence `json:"encryption_key_evidence,omitempty"`
 
 	// The peer's encryption key (PEM) and the signing key's statement for it
-	// (Base64), both or neither. With them the evaluation also verifies the
-	// statement, as a wrap does.
+	// (Base64), both or neither. With them the evaluation also judges the
+	// encryption key, as a wrap does.
 	EncryptionPublicKey    string `json:"encryption_public_key,omitempty"`
 	EncryptionKeySignature string `json:"encryption_key_signature,omitempty"`
 }
@@ -51,10 +54,16 @@ func (r PeerKeyChainEvaluateRequest) Validate() error {
 	if r.EncryptionPublicKey != "" && r.EncryptionKeySignature == "" {
 		return newValidationError("encryption_key_signature", "is required with encryption_public_key")
 	}
+	if r.EncryptionPublicKey == "" && r.EncryptionKeyEvidence != nil {
+		return newValidationError("encryption_key_evidence", "requires encryption_public_key")
+	}
 	if err := ValidateKeyRotationStatements(r.RotationStatements); err != nil {
 		return err
 	}
-	return validateKeyTransparencyEvidence(r.EnrollmentEvidence, "enrollment_evidence")
+	if err := validateKeyTransparencyEvidence(r.EnrollmentEvidence, "enrollment_evidence"); err != nil {
+		return err
+	}
+	return validateKeyTransparencyEvidence(r.EncryptionKeyEvidence, "encryption_key_evidence")
 }
 
 // PeerKeyChainEvaluateResponseData is the verdict.
