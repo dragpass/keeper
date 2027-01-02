@@ -1,6 +1,6 @@
 // archive_split_journal.go — the durable record of an archive split.
 //
-// A split result carries every wrapped share (about 2.9 KB per recipient),
+// A split result carries every wrapped share (about 3 KB per recipient),
 // far over the smallest keychain value size the vendored go-keyring accepts
 // (keychain.ItemValueLimit). The record is therefore one small manifest item
 // plus the JSON encoding of the result cut into parts:
@@ -40,6 +40,7 @@ import (
 	"strings"
 
 	"github.com/dragpass/keeper/config"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
@@ -53,7 +54,7 @@ const (
 	// header (under 160 bytes) every part stays below keychain.ItemValueLimit.
 	archiveSplitPartBytes = 2048
 	// archiveSplitMaxParts bounds the part count read from a manifest. A
-	// split accepts at most 32 recipients, about 45 parts with RSA-2048
+	// split accepts at most 32 recipients, about 46 parts with RSA-2048
 	// recipient and archive keys; longer keys need more.
 	archiveSplitMaxParts   = 512
 	archiveSplitPartDomain = "dragpass.archive.split.part|1"
@@ -255,6 +256,13 @@ func readArchiveSplitResult(store keychain.SecretStore, slot keychain.ArchiveKey
 		result.KeyFingerprint != journal.KeyFingerprint || len(result.Shares) != journal.ShareCount ||
 		proto.ArchiveSplitSharesDigest(result.Shares) != journal.SharesDigest {
 		return none, errArchiveSplitJournalInconsistent
+	}
+	// A record of a Keeper that did not label its shares. The server refuses
+	// such a share, so the operation is cancelled and split again.
+	for _, share := range result.Shares {
+		if !crypto.KnownWrapLabel(share.WrappingAlg) || !crypto.ShareProofKey.Accepts(share.ProofKeyAlg) {
+			return none, errArchiveSplitJournalInconsistent
+		}
 	}
 	return result, nil
 }

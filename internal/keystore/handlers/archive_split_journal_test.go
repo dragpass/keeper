@@ -819,3 +819,46 @@ func TestArchiveSplitRetryRacingClosingActions(t *testing.T) {
 		}
 	}
 }
+
+// A prepared split whose stored shares have no label was written by another
+// Keeper build. It is not returned, and the operation can still be closed.
+func TestArchiveSplitRetryRefusesAnUnlabelledRecord(t *testing.T) {
+	for name, strip := range map[string]func(*proto.WrappedShare){
+		"no wrapping_alg":      func(s *proto.WrappedShare) { s.WrappingAlg = "" },
+		"no proof_key_alg":     func(s *proto.WrappedShare) { s.ProofKeyAlg = "" },
+		"unknown wrapping_alg": func(s *proto.WrappedShare) { s.WrappingAlg = "x" },
+	} {
+		for _, kind := range splitKinds() {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				c := newSplitCase(t, kind, 3)
+				split := c.split(t)
+				if !split.Success {
+					t.Fatal(split.ErrorCode)
+				}
+				result := split.Data.(proto.ArchiveKeySplitResponseData)
+				result.Shares = append([]proto.WrappedShare(nil), result.Shares...)
+				strip(&result.Shares[2])
+				journal, _, err := loadArchiveSplitJournal(c.f.store, c.slot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !deleteArchiveSplitJournal(c.f.store, c.slot, journal.PartCount) {
+					t.Fatal("the record was not removed")
+				}
+				if err := recordArchiveSplitPreparation(c.f.store, c.slot, journal, result); err != nil {
+					t.Fatal(err)
+				}
+				before := c.f.store.(*testdouble.MemorySecretStore).Snapshot()
+				if r := c.split(t); r.Success || r.Data != nil || r.ErrorCode != string(errs.ErrCodeNotFound) {
+					t.Fatalf("an unlabelled record answered %+v", r)
+				}
+				if !reflect.DeepEqual(before, c.f.store.(*testdouble.MemorySecretStore).Snapshot()) {
+					t.Fatal("the refusal changed the record")
+				}
+				if r := c.abandon(t); !r.Success {
+					t.Fatalf("the operation cannot be closed: %s %s", r.ErrorCode, r.Error)
+				}
+			})
+		}
+	}
+}
