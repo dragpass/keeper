@@ -26,7 +26,10 @@ const (
 // exactTokenVerifier stands in for the server key: a signature is valid only
 // for the one token it was made for, so a binding signed for one challenge or
 // one key does not pass for another.
-type exactTokenVerifier struct{}
+type exactTokenVerifier struct {
+	// No labeled signature reaches this double; the embedded one refuses them.
+	testdouble.AlwaysFailVerifier
+}
 
 func serverSigned(token string) string { return "server-sig:" + token }
 

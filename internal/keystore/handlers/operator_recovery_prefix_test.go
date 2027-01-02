@@ -126,7 +126,7 @@ func TestHandlersVerifyRawTokensOnlyThroughThePrefixRefusal(t *testing.T) {
 				unrefused[name]++
 			}
 			method, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || method.Sel.Name != "Verify" || len(call.Args) != 3 {
+			if !ok || !(method.Sel.Name == "Verify" && len(call.Args) == 3 || method.Sel.Name == "VerifyLabeled" && len(call.Args) == 4) {
 				return true
 			}
 			if receiver, ok := method.X.(*ast.SelectorExpr); !ok || receiver.Sel.Name != "ServerKeyVerifier" {

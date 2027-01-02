@@ -115,6 +115,18 @@ func TestAlwaysOKVerifier_AcceptsAnyInput(t *testing.T) {
 	}
 }
 
+// It passes every signature but not every label, so a handler test still sees
+// a wrong label refused.
+func TestAlwaysOKVerifier_LabelIsAServerKeysScheme(t *testing.T) {
+	v := AlwaysOKVerifier{}
+	if err := v.VerifyLabeled("token", "sig", 1, "rsa-pss-sha256"); err != nil {
+		t.Errorf("a server key's label: %v", err)
+	}
+	if err := v.VerifyLabeled("token", "sig", 1, "rsa-pkcs1-sha256"); err == nil {
+		t.Error("another label was accepted")
+	}
+}
+
 func TestAlwaysFailVerifier_DefaultErrorMessage(t *testing.T) {
 	v := AlwaysFailVerifier{}
 	err := v.Verify("any", "any", 0)

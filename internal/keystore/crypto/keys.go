@@ -48,6 +48,10 @@ var ErrKeyParameters = errors.New("public key size is not accepted for this use"
 // ErrKeyAlgorithm: the key is of an algorithm no role accepts.
 var ErrKeyAlgorithm = errors.New("not an RSA public key")
 
+// ErrSignatureAlgorithm: the label sent with a signature is not the scheme of
+// the key that is to verify it.
+var ErrSignatureAlgorithm = errors.New("signature algorithm is not the one of the signing key")
+
 // minKeyBits is the smallest RSA modulus any role accepts.
 const minKeyBits = 2048
 
@@ -90,6 +94,20 @@ func (k *PublicKey) Verify(message, signature []byte) error {
 		return fmt.Errorf("signature verification failed: %v", err)
 	}
 	return nil
+}
+
+// SignatureAlgorithm is the one scheme this key signs with. The key decides
+// it: a label next to a signature is compared with it and selects nothing.
+func (k *PublicKey) SignatureAlgorithm() Algorithm { return RSAPSSSHA256 }
+
+// VerifyLabeled is Verify for a signature that came with a label. A label
+// other than the key's own scheme is ErrSignatureAlgorithm, whether or not
+// the signature verifies.
+func (k *PublicKey) VerifyLabeled(label string, message, signature []byte) error {
+	if label != string(k.SignatureAlgorithm()) {
+		return ErrSignatureAlgorithm
+	}
+	return k.Verify(message, signature)
 }
 
 // Wrap encrypts plaintext to the key. label binds the ciphertext to a
@@ -189,6 +207,13 @@ func (r PEMRole) ParsePublic(publicKeyPEM string) (*PublicKey, error) {
 		return nil, ErrKeyParameters
 	}
 	return &PublicKey{rsa: key}, nil
+}
+
+// SealedSize is the length in bytes of a value wrapped to the key Keeper
+// generates for this role. A role that also takes larger keys made elsewhere
+// has longer values for those (PublicKey.SealedSize).
+func (r PEMRole) SealedSize() int {
+	return max(r.exactBits, minKeyBits) / 8
 }
 
 func (r PEMRole) acceptsBits(bits int) bool {

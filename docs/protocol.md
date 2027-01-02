@@ -1397,7 +1397,16 @@ SHA-256 of IV || ciphertext of the sealed payload the server released with
 the policy (lv84; required), and `<body>` is the field list from
 `entry_id` through `expiry` plus the optional query-template and exec blocks
 (`canonicalCredentialPolicyBody`). ariadne builds the same bytes; both
-repositories assert the same literal on a shared fixture. Both sinks compare
+repositories assert the same literal on a shared fixture.
+
+`policy.signature_alg` is outside the signing input. It must be the signature
+scheme of the server key `policy.server_key_version` names (`rsa-pss-sha256`
+for an RSA key): that key decides how the signature is verified, and any other
+value is `validation_error`. The same holds for the execution confirmation's
+`signature_alg` and its own `server_key_version`, refused with
+`credential_confirmation_invalid`.
+
+Both sinks compare
 SHA-256(IV || ciphertext) of the request with `payload_sha256` after the
 request matches the policy and before the nonce is spent, and refuse a
 mismatch with `crypto_failure` ("sealed payload is not the one the signed

@@ -20,6 +20,10 @@ import (
 //     failed:" etc.) so external regression patterns do not break.
 type ServerKeyVerifier interface {
 	Verify(token string, sigB64 string, serverKeyVersion uint) error
+	// VerifyLabeled is Verify for a signature that came with an algorithm
+	// label. A label other than the scheme of the key serverKeyVersion
+	// resolves to is crypto.ErrSignatureAlgorithm.
+	VerifyLabeled(token string, sigB64 string, serverKeyVersion uint, label string) error
 }
 
 // DefaultServerKeyVerifier reads versioned keys from the secret store and
@@ -35,9 +39,16 @@ func NewDefaultServerKeyVerifier(store keychain.SecretStore) DefaultServerKeyVer
 }
 
 func (v DefaultServerKeyVerifier) Verify(token string, sigB64 string, serverKeyVersion uint) error {
-	now := time.Now
+	return VerifyServerSig(v.Store, token, sigB64, serverKeyVersion, v.now())
+}
+
+func (v DefaultServerKeyVerifier) VerifyLabeled(token string, sigB64 string, serverKeyVersion uint, label string) error {
+	return VerifyLabeledServerSig(v.Store, token, sigB64, serverKeyVersion, label, v.now())
+}
+
+func (v DefaultServerKeyVerifier) now() time.Time {
 	if v.Now != nil {
-		now = v.Now
+		return v.Now()
 	}
-	return VerifyServerSig(v.Store, token, sigB64, serverKeyVersion, now())
+	return time.Now()
 }

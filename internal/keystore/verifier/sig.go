@@ -31,6 +31,23 @@ import (
 //
 // Wrapped via %w so errors.Is/As can inspect the inner error.
 func VerifyServerSig(store keychain.SecretStore, token string, sigB64 string, serverKeyVersion uint, now time.Time) error {
+	return verifyWithServerKey(store, serverKeyVersion, now, token, sigB64, (*crypto.PublicKey).Verify)
+}
+
+// VerifyLabeledServerSig is VerifyServerSig for a signature that came with an
+// algorithm label. The label is compared with the scheme of the key that
+// server_key_version resolved to, in the same resolution the signature is
+// verified with; another one is crypto.ErrSignatureAlgorithm.
+func VerifyLabeledServerSig(store keychain.SecretStore, token, sigB64 string, serverKeyVersion uint, label string, now time.Time) error {
+	return verifyWithServerKey(store, serverKeyVersion, now, token, sigB64,
+		func(key *crypto.PublicKey, message, signature []byte) error {
+			return key.VerifyLabeled(label, message, signature)
+		})
+}
+
+func verifyWithServerKey(store keychain.SecretStore, serverKeyVersion uint, now time.Time, token, sigB64 string,
+	verify func(key *crypto.PublicKey, message, signature []byte) error,
+) error {
 	pem, err := keychain.ResolveServerPublicKey(store, serverKeyVersion, now)
 	if err != nil {
 		return fmt.Errorf("failed to get server public key: %w", err)
@@ -43,7 +60,7 @@ func VerifyServerSig(store keychain.SecretStore, token string, sigB64 string, se
 	if err != nil {
 		return fmt.Errorf("failed to decode signature: %w", err)
 	}
-	if err := crypto.VerifySignature(pub, token, sigBytes); err != nil {
+	if err := verify(pub, []byte(token), sigBytes); err != nil {
 		return fmt.Errorf("server signature verification failed: %w", err)
 	}
 	return nil

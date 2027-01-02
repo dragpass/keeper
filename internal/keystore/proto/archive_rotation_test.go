@@ -19,6 +19,14 @@ func TestArchiveRotationWireVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, size := range []int{0, 255, 257, 384} {
+		other := r
+		other.Grants = []RotationGrant{r.Grants[0]}
+		other.Grants[0].Wrapped = base64.StdEncoding.EncodeToString(make([]byte, size))
+		if _, err := other.Commitment(account, strings.Repeat("2", 64)); err == nil {
+			t.Errorf("a grant of %d bytes was accepted", size)
+		}
+	}
 	if d.GrantsDigest != "bf90a5272636e084da5b9f1d85ba146354c52453ffdc59b4de34ba316b88cbd1" || d.SharesDigest != "9e6955eaab4c14dc07920627ff32598734ff3be2ea84dacc2fa2dcb67afe183f" || d.RequestDigest != "1d2345cfafb9c19303ae5b74a399314e66cd24f519a8ae782119d919685bce6e" {
 		t.Fatal("request digest vector differs")
 	}

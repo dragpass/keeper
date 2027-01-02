@@ -15,6 +15,7 @@ import (
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/mls/mlsadversary"
 	"github.com/dragpass/keeper/internal/keystore/proto"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 // room is Alice, Bob and Carol at epoch 2: Alice created the conversation
@@ -297,7 +298,11 @@ func TestMLSAuthority_ALostRaceReportsWhatTheWinnerDid(t *testing.T) {
 
 // refusesSignature accepts every signature but one, so a test can tamper with
 // one statement while the permit beside it still verifies.
-type refusesSignature struct{ bad string }
+type refusesSignature struct {
+	// No labeled signature reaches this double; the embedded one refuses them.
+	testdouble.AlwaysFailVerifier
+	bad string
+}
 
 func (r refusesSignature) Verify(_ string, sigB64 string, _ uint) error {
 	if sigB64 == base64.StdEncoding.EncodeToString([]byte(r.bad)) {

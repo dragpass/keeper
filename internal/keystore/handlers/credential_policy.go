@@ -3,6 +3,7 @@ package handlers
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -10,11 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 )
-
-const credentialPolicySignatureAlg = "rsa-pss-sha256"
 
 // credentialPolicyCanonicalPrefix opens every version 3 canonical. The version
 // is in the prefix (and a version 1 canonical started with an entry UUID), so
@@ -180,9 +180,6 @@ func verifyCredentialPolicy(d Deps, aad []byte, p proto.CredentialPolicy) (bool,
 		return false, errs.CodeResponse(errs.ErrCodeValidation,
 			"policy.payload_sha256 must be 64 lowercase hex characters")
 	}
-	if p.SignatureAlg != credentialPolicySignatureAlg {
-		return false, errs.CodeResponse(errs.ErrCodeValidation, "unsupported credential policy signature algorithm")
-	}
 	expires, err := time.Parse(time.RFC3339, p.Expiry)
 	if err != nil {
 		return false, errs.CodeResponse(errs.ErrCodeValidation, "credential policy expiry is invalid")
@@ -193,7 +190,18 @@ func verifyCredentialPolicy(d Deps, aad []byte, p proto.CredentialPolicy) (bool,
 	if err := validateCredentialPolicyBinding(aad, p); err != nil {
 		return false, errs.CodeResponse(errs.ErrCodeCryptoFailure, err.Error())
 	}
-	return verifyServerSig(d, canonicalCredentialPolicy(p), p.Signature, p.ServerKeyVersion, "credential policy")
+	// The server key decides the algorithm. signature_alg is outside the signed
+	// bytes, so it is only compared with that key's scheme.
+	err = d.ServerKeyVerifier.VerifyLabeled(canonicalCredentialPolicy(p), p.Signature, p.ServerKeyVersion, p.SignatureAlg)
+	if errors.Is(err, crypto.ErrSignatureAlgorithm) {
+		return false, errs.CodeResponse(errs.ErrCodeValidation, "unsupported credential policy signature algorithm")
+	}
+	if err != nil {
+		d.Logger.Printf("credential policy server signature verification error: %v", err)
+		return false, errs.CodeResponse(errs.ErrCodeCryptoFailure, err.Error())
+	}
+	d.Logger.Println("credential policy server signature verification successful")
+	return true, proto.BaseResponse{}
 }
 
 // isCredentialBodyDigest accepts "" (no body) or a lowercase hex SHA-256.

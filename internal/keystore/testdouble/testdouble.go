@@ -16,6 +16,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 )
 
@@ -163,6 +164,15 @@ func (AlwaysOKVerifier) Verify(token string, sigB64 string, serverKeyVersion uin
 	return nil
 }
 
+// VerifyLabeled refuses a label that is not the scheme of a server key:
+// every signature is good, and the key that made it is still a real one.
+func (AlwaysOKVerifier) VerifyLabeled(token string, sigB64 string, serverKeyVersion uint, label string) error {
+	if label != string(crypto.RSAPSSSHA256) {
+		return crypto.ErrSignatureAlgorithm
+	}
+	return nil
+}
+
 // AlwaysFailVerifier returns the same error for every input, to assert what a
 // handler does when verify fails.
 type AlwaysFailVerifier struct {
@@ -174,4 +184,8 @@ func (v AlwaysFailVerifier) Verify(token string, sigB64 string, serverKeyVersion
 		return errors.New("server signature verification failed: stub")
 	}
 	return v.Err
+}
+
+func (v AlwaysFailVerifier) VerifyLabeled(token string, sigB64 string, serverKeyVersion uint, label string) error {
+	return v.Verify(token, sigB64, serverKeyVersion)
 }
