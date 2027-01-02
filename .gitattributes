@@ -1,0 +1,3 @@
+# Its SHA-256 is pinned by a test and shared with ariadne, so a Windows
+# checkout must not change its line ends.
+internal/keystore/testdata/recovery-key-reissue-v2.json -text
