@@ -786,7 +786,19 @@ promotion that stopped anywhere is repeated from it with the same result.
 Every read of an active private key checks that the stored statement verifies
 under the active signing key and that the private key is the other half of its
 public key. Every read of an active key for use, as a wrap target too, also
-checks that no staged slot is partly copied. While a promotion is unfinished:
+checks that no promotion is unfinished.
+
+A promotion is unfinished from the moment its record is written until the last
+of the four items is copied. Keeper tells it by the staged slot: the slot is
+complete, the active items are not all its own, and either some of them are or
+the record names exactly its account, signing key and encryption key. So the
+stop between the record and the first copy counts too. The active items are
+then still the whole earlier pair, but the server has accepted the staged one,
+so they are refused like the mixed ones after it. Keys that are only staged
+have no record: they can be dropped, and the active keys stay usable. A record
+whose pair is active, or whose pair is not staged, makes nothing unfinished.
+
+While a promotion is unfinished:
 
 - uses of the active keys answer `account_key_staged` when a recovery is
   staged and `account_key_rotation_pending` otherwise (the login alias answers
@@ -796,7 +808,13 @@ checks that no staged slot is partly copied. While a promotion is unfinished:
   then the only complete set (another signup is `signup_pending`);
 - the pending sign-in (`auth_login_pending_sign_alias`,
   `auth_login_pending_sign_challenge`) works with the staged keys;
-- a repeated `rotate_user_keypair_promote` or `savesessioncode` finishes it.
+- a repeated `rotate_user_keypair_promote` or `savesessioncode` finishes it;
+- a recovery can still be staged and accepted over an unfinished rotation or
+  signup. Once the recovered keys are active, the superseded staged slot is
+  dropped.
+
+A staged slot that is already wholly active, left by a crash before it was
+deleted, is dropped before the next promotion copies anything.
 
 The record holds no key material. One is kept for every generation, also after
 the keys were replaced and after `reset_device_identity`, because
@@ -4689,7 +4707,10 @@ statement verified and the key was not a second one under the same signing key:
 
 1. The pin records a proof for exactly this signing key and encryption key: it
    is accepted and the request's evidence is not read. This also holds while
-   the trust file is unusable, as it does for the signing key.
+   the trust file is unusable and after the trust configuration changed, as it
+   does for the signing key in a wrap. `peer_key_chain_evaluate` with
+   `require_transparency` proves the signing key again under the current
+   configuration, but accepts the recorded proof of the pair.
 2. The trust file is unusable: `key_transparency_trust_invalid`.
 3. Otherwise `encryption_key_evidence`, the same structure as
    `enrollment_evidence`, has to prove the leaf Keeper rebuilds from the

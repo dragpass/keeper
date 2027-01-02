@@ -410,6 +410,32 @@ func TestAnUnusableTrustFileRefusesOnlyAnUnprovenEncryptionKey(t *testing.T) {
 	}
 }
 
+// A recorded proof of the pair outlives a change of the trust configuration,
+// as the signing key's does for a wrap. require_transparency proves the
+// signing key again under the new one and takes the recorded proof of the pair.
+func TestAnEncryptionKeyProofOutlivesATrustConfigurationChange(t *testing.T) {
+	peer := newTrustKey(t)
+	proofs, trust := signedAccountEvidence(t, enrollmentStatementFor(t, peer, pinPeer), encryptionKeyStatementFor(t, peer.pair, pinPeer))
+	fixture := newWrapFixture(t)
+	fixture.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
+	if response := wrapWithProofs(fixture.deps, fixture.wrapped, peer, &proofs[0], &proofs[1]); !response.Success {
+		t.Fatalf("the first wrap: %s (%s)", response.Error, response.ErrorCode)
+	}
+	changed := *trust
+	changed.ConfigDigest = "another-test-trust-config"
+	fixture.deps.KeyTransparency = keytransparency.Gate{Trust: &changed}
+	if response := wrapTo(fixture.deps, fixture.wrapped, peer, nil); !response.Success {
+		t.Fatalf("a wrap under the changed configuration: %s (%s)", response.Error, response.ErrorCode)
+	}
+	request := evaluateRequest(peer, encryptionPublicOf(peer.pair), vouchFor(peer.pair, pinPeer))
+	request.RequireTransparency = true
+	assertRefused(t, HandlePeerKeyChainEvaluate(fixture.deps, request), errs.ErrCodeKeyTransparencyUnverified, "the signing key without a new proof")
+	request.EnrollmentEvidence = &proofs[0]
+	if data := evaluateData(t, HandlePeerKeyChainEvaluate(fixture.deps, request)); !data.TransparencyVerified {
+		t.Fatalf("evaluate = %+v", data)
+	}
+}
+
 // A second encryption key is refused as one before its proof is looked at,
 // however valid that is.
 func TestASecondEncryptionKeyIsRefusedWithAValidProof(t *testing.T) {
