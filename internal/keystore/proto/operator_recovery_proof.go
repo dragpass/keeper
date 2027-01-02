@@ -203,10 +203,10 @@ func OperatorRecoveryWrappedKeyHash(wrappedKeeperB64 string) string {
 
 // OperatorRecoveryVerifierCanonical is what the account key signs in the
 // record step. It binds the verifier to a holder of the account key. It does
-// not prove that the account's recorded RK24 was typed: the RK24 re-issue
-// action gives a paired App the account's signing key (with its encryption
-// key) wrapped under a recovery key of the App's choosing. publicKeyB64 is the
-// standard Base64 of the raw key.
+// not prove that the account's recorded RK24 was typed: with the current RK24,
+// or the password and the local secret, a re-issue gives the account's keys
+// under a recovery key of the caller's choosing. publicKeyB64 is the standard
+// Base64 of the raw key.
 func OperatorRecoveryVerifierCanonical(challengeID, publicKeyB64 string) string {
 	return operatorRecoveryVerifierPrefix + challengeID + "|" + publicKeyB64
 }
