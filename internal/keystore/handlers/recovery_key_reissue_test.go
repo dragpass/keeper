@@ -91,6 +91,8 @@ type reissueStage struct {
 	pair         *crypto.KeyPair
 	wrapped      string
 	encryptedDEK string
+	dek          []byte
+	commitment   string
 }
 
 // readRecorder remembers which items were read.
@@ -133,13 +135,22 @@ func newReissueStage(t *testing.T) *reissueStage {
 	}
 	data := dek.Data.(proto.DEKGenerateAndWrapDualResponseData)
 	s.encryptedDEK = data.PasswordWrappedDEKB64
+	var openErr error
+	s.dek, openErr = unwrapDeviceWrappedDEK(bytes.Repeat([]byte{0x31}, 32), data.DeviceWrappedDEKB64)
+	s.commitment = keychain.PersonalDEKCommitment(testdouble.AccountID, s.dek)
 	_, _, bindErr := keychain.SetAccountBinding(store, testdouble.AccountID, reissueAlias, true)
-	if err := errors.Join(bindErr, keychain.SavePersonalDeviceWrappedDEK(store, data.DeviceWrappedDEKB64),
+	if err := errors.Join(openErr, bindErr, testdouble.SavePersonalDEKCommitment(store, testdouble.AccountID, s.dek), keychain.SavePersonalDeviceWrappedDEK(store, data.DeviceWrappedDEKB64),
 		testdouble.SaveActiveAccountKeys(store, s.pair, testdouble.AccountID)); err != nil {
 		t.Fatal(err)
 	}
-	s.wrapped = bundleUnder(t, reissueOldKey, reissueAlias, recoveryBundleOf(t, s.pair))
+	s.wrapped = bundleUnder(t, reissueOldKey, reissueAlias, s.bundle(t, s.pair))
 	return s
+}
+
+// bundle is the plaintext a recovery bundle of this account has.
+func (s *reissueStage) bundle(t *testing.T, signing *crypto.KeyPair) string {
+	t.Helper()
+	return recoveryBundleWith(t, signing, s.commitment)
 }
 
 func (s *reissueStage) withKey() proto.AuthRecoveryReissuePrepareRequest {
@@ -253,7 +264,7 @@ func (s *reissueStage) wantReissued(t *testing.T, name string, active *crypto.Ke
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(opened) != recoveryBundleOf(t, active) || data.RecoveryAuthSeed != seed {
+	if string(opened) != s.bundle(t, active) || data.RecoveryAuthSeed != seed {
 		t.Fatalf("%s: the new bundle is not the active keys under the new recovery key", name)
 	}
 	request, err := proto.ParseRecoveryKeyReissueRequest(token)
@@ -308,11 +319,11 @@ func TestReissueWithoutProofReadsNoAccountKey(t *testing.T) {
 			f.wrapped, r.WrappedKeeperB64 = proto.RecoveryWrappedKeeperHash(wrapped), wrapped
 		})
 	}
-	encryptionOfAnother, err := recoverykey.BuildBundle([]byte(s.pair.PrivateKey), []byte(testdouble.EncryptionPairOf(other.PublicKey).PrivateKey))
+	encryptionOfAnother, err := recoverykey.BuildBundle([]byte(s.pair.PrivateKey), []byte(testdouble.EncryptionPairOf(other.PublicKey).PrivateKey), s.commitment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	signingOfAnother, err := recoverykey.BuildBundle([]byte(other.PrivateKey), []byte(testdouble.EncryptionPairOf(s.pair.PublicKey).PrivateKey))
+	signingOfAnother, err := recoverykey.BuildBundle([]byte(other.PrivateKey), []byte(testdouble.EncryptionPairOf(s.pair.PublicKey).PrivateKey), s.commitment)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,13 +345,13 @@ func TestReissueWithoutProofReadsNoAccountKey(t *testing.T) {
 			f.accountKey, f.bundleKey = stagedFingerprint(other), stagedFingerprint(other)
 		})},
 		{"a bundle that does not match the hash", errs.ErrCodeValidation, edit(func(_ *reissueFields, r *request) {
-			r.WrappedKeeperB64 = bundleUnder(t, reissueOldKey, reissueAlias, recoveryBundleOf(t, s.pair))
+			r.WrappedKeeperB64 = bundleUnder(t, reissueOldKey, reissueAlias, s.bundle(t, s.pair))
 		})},
 		{"a short new key", errs.ErrCodeValidation, edit(func(_ *reissueFields, r *request) { r.NewRecoveryKey = "ZYXW" })},
 		{"a new key with another alphabet", errs.ErrCodeValidation, edit(func(_ *reissueFields, r *request) { r.NewRecoveryKey = strings.Repeat("0", 24) })},
 		{"a short current key", errs.ErrCodeValidation, edit(func(_ *reissueFields, r *request) { r.CurrentRecoveryKey = "TEST" })},
 		{"a wrong current key", errs.ErrCodeRecoveryKeyMismatch, edit(func(_ *reissueFields, r *request) { r.CurrentRecoveryKey = "TEST-KEYT-ESTK-EYTE-STKE-Y235" })},
-		{"other keys under a key of the caller's choice", errs.ErrCodeRecoveryKeyMismatch, signedFor(bundleUnder(t, reissueOldKey, reissueAlias, recoveryBundleOf(t, attackerPair)))},
+		{"other keys under a key of the caller's choice", errs.ErrCodeRecoveryKeyMismatch, signedFor(bundleUnder(t, reissueOldKey, reissueAlias, s.bundle(t, attackerPair)))},
 		{"only the signing key", errs.ErrCodeRecoveryKeyMismatch, signedFor(bundleUnder(t, reissueOldKey, reissueAlias, string(encryptionOfAnother)))},
 		{"only the encryption key", errs.ErrCodeRecoveryKeyMismatch, signedFor(bundleUnder(t, reissueOldKey, reissueAlias, string(signingOfAnother)))},
 		{"the signing key alone as PEM", errs.ErrCodeRecoveryKeyMismatch, signedFor(bundleUnder(t, reissueOldKey, reissueAlias, s.pair.PrivateKey))},
@@ -501,7 +512,7 @@ func TestReissueConfirmationEndsAfterFiveWrongPasswords(t *testing.T) {
 }
 
 // Somebody with a session can store a wrap of their own. Their password opens
-// it, but the DEK inside is not the one this device holds.
+// it, but the DEK inside is not the account's.
 func TestReissueConfirmationRefusesAWrapOfAnotherDEK(t *testing.T) {
 	s := newReissueStage(t)
 	s.encryptedDEK = passwordWrappedDEK(t, "password of a thief")
@@ -599,7 +610,7 @@ func TestReissueConfirmationReadFailureCostsNoTry(t *testing.T) {
 	s := newReissueStage(t)
 	f := s.passwordFields(t, reissueChallenge)
 	s.open(t, f)
-	for _, item := range []string{config.PersonalDeviceWrappedDEK, config.DeviceKey, config.DragPassKeeperPublicKey} {
+	for _, item := range []string{config.PersonalDEKCommitment, config.DragPassKeeperPublicKey} {
 		s.reads.fail = item
 		s.wantRefused(t, item, errs.ErrCodeStorageFailure, func() proto.BaseResponse { return s.confirm(f.challenge, reissuePassword) })
 	}

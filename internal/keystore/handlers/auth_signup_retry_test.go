@@ -100,7 +100,7 @@ func TestAuthSignupPrepareRetryWithTheSameInputAnswersForTheStagedKey(t *testing
 	if err != nil || !present {
 		t.Fatalf("staged signup: %t %v", present, err)
 	}
-	signingKey, encryptionKey, err := recoverykey.ParseBundle(unwrapped)
+	signingKey, encryptionKey, _, err := recoverykey.ParseBundle(unwrapped)
 	if err != nil || string(signingKey) != stagedKeys.SigningPrivateKey || string(encryptionKey) != stagedKeys.EncryptionPrivateKey {
 		t.Fatal("the retry's recovery bundle does not hold the staged private keys")
 	}

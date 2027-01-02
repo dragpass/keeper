@@ -30,6 +30,11 @@ func (a *App) HandleOperatorCommand(ctx context.Context, msg []byte) proto.BaseR
 
 func runCommand[T any](a *App, ctx context.Context, msg []byte, handle func(handlers.Deps, T) proto.BaseResponse) proto.BaseResponse {
 	var request T
+	// The handler wipes what it takes over; a message refused before it gets
+	// there has a typed password in it all the same.
+	if typed, ok := any(&request).(interface{ Wipe() }); ok {
+		_ = typed
+	}
 	decoder := json.NewDecoder(bytes.NewReader(msg))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF {

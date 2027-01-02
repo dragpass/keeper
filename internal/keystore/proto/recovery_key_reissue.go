@@ -307,6 +307,9 @@ type AccountCommandRequest struct {
 	Password    []byte `json:"password_b64,omitempty"`
 }
 
+// Wipe clears the typed password.
+func (r *AccountCommandRequest) Wipe() { clear(r.Password) }
+
 // IsAccountCommandOp tells this command's messages from the operator command's.
 func IsAccountCommandOp(op string) bool {
 	switch op {
@@ -319,6 +322,9 @@ func IsAccountCommandOp(op string) bool {
 type AccountCommandReissueReadData struct {
 	ChallengeToken string `json:"challenge_token"`
 	Alias          string `json:"alias"`
+	// ReplacedOpenedAt is when the request that this one replaced was opened
+	// (Unix seconds), absent when it replaced none.
+	ReplacedOpenedAt int64 `json:"replaced_opened_at,omitempty"`
 }
 
 // AccountCommandReissueConfirmData answers every checked password. A wrong one

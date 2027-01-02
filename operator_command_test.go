@@ -325,7 +325,7 @@ func TestOperatorCommandKeepsAWrongKeyLocalAndEndsAfterFive(t *testing.T) {
 // signing pair is given.
 func accountBundle(t *testing.T, signing *crypto.KeyPair) []byte {
 	t.Helper()
-	bundle, err := recoverykey.BuildBundle([]byte(signing.PrivateKey), []byte(testdouble.EncryptionPairOf(signing.PublicKey).PrivateKey))
+	bundle, err := recoverykey.BuildBundle([]byte(signing.PrivateKey), []byte(testdouble.EncryptionPairOf(signing.PublicKey).PrivateKey), testdouble.DEKCommitment)
 	if err != nil {
 		t.Fatal(err)
 	}

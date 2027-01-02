@@ -59,13 +59,18 @@ func prepareRecoveryKeyReissue(d Deps, req proto.AuthRecoveryReissuePrepareReque
 		return response
 	}
 
-	var currentAuthSeed string
+	var currentAuthSeed, dekCommitment string
 	if recoveryKeyBasis {
 		if proto.RecoveryWrappedKeeperHash(req.WrappedKeeperB64) != request.WrappedKeyHash {
 			return errs.CodeResponse(errs.ErrCodeValidation, "wrapped_keeper_b64: is not the wrapped key the request names")
 		}
-		if currentAuthSeed, response, ok = proveCurrentRecoveryKey(d, request, account.alias, currentKey, req.WrappedKeeperB64); !ok {
+		if currentAuthSeed, dekCommitment, response, ok = proveCurrentRecoveryKey(d, request, account.alias, currentKey, req.WrappedKeeperB64); !ok {
 			return response
+		}
+	} else {
+		var err error
+		if dekCommitment, err = keychain.GetPersonalDEKCommitment(d.Store, request.AccountID); err != nil {
+			return dekCommitmentUnavailable()
 		}
 	}
 	authSeed, wrapKey, err := recoverykey.Derive(newKey, account.alias, recoverykey.Version)
@@ -79,7 +84,7 @@ func prepareRecoveryKeyReissue(d Deps, req proto.AuthRecoveryReissuePrepareReque
 		return reissueNotConfirmed()
 	}
 
-	wrappedKeeper, keyProof, response := wrapActiveKeysWithProof(d, request, wrapKey, authSeed, recoverykey.Version)
+	wrappedKeeper, keyProof, response := wrapActiveKeysWithProof(d, request, wrapKey, authSeed, recoverykey.Version, dekCommitment)
 	if !response.Success {
 		return response
 	}
@@ -127,8 +132,9 @@ func refuseWhileAccountKeysAreStaged(d Deps) (proto.BaseResponse, bool) {
 	// sign-in promotes it, and only then is there an active key to wrap. A
 	// rotation the server may already have completed: the active key may be the
 	// account's previous key, and the App resumes or drops the rotation first.
-	// Both use one staging area; the active public key tells them apart, so
-	// that this reads no active private key.
+	// Both use one staging area. The DEK a signup stages tells them apart: it
+	// stays until the promotion is finished, while the active public key is
+	// already there when a promotion stopped before its last item.
 	_, err := keychain.GetPendingPrivateKey(d.Store)
 	if errors.Is(err, keychain.ErrSecretNotFound) {
 		return proto.BaseResponse{}, false
@@ -141,7 +147,7 @@ func refuseWhileAccountKeysAreStaged(d Deps) (proto.BaseResponse, bool) {
 		return errs.CodeResponse(errs.ErrCodeAccountKeyStaged, "a signup is not complete on this device"), true
 	}
 	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the account key"), true
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the signup state"), true
 	}
 	return errs.CodeResponse(errs.ErrCodeAccountKeyRotationPending, "a key rotation is not complete on this device"), true
 }
@@ -149,7 +155,8 @@ func refuseWhileAccountKeysAreStaged(d Deps) (proto.BaseResponse, bool) {
 var errOtherKeysInBundle = errors.New("the bundle holds other keys")
 
 // proveCurrentRecoveryKey opens the stored bundle with the typed RK24 and
-// returns that key's auth seed. The server's signature names the bundle; the
+// returns that key's auth seed and the bundle's personal DEK commitment, which
+// the new bundle carries on. The server's signature names the bundle; the
 // keys inside are compared as well, so a caller that wrapped a bundle of its
 // own gets nothing even with a request signed for it.
 //
@@ -157,29 +164,29 @@ var errOtherKeysInBundle = errors.New("the bundle holds other keys")
 // takes a private key only when it belongs to its public half. After an
 // account key rotation Keeper does not have the former keys any more, and the
 // signing key must be the one the request names.
-func proveCurrentRecoveryKey(d Deps, request proto.RecoveryKeyReissueRequest, alias string, typed []byte, wrappedB64 string) (string, proto.BaseResponse, bool) {
+func proveCurrentRecoveryKey(d Deps, request proto.RecoveryKeyReissueRequest, alias string, typed []byte, wrappedB64 string) (authSeed, dekCommitment string, response proto.BaseResponse, ok bool) {
 	active, err := keychain.GetActivePublicKeys(d.Store)
 	if err != nil {
-		return "", activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the account keys")), false
+		return "", "", activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the account keys")), false
 	}
 	mismatch := errs.CodeResponse(errs.ErrCodeRecoveryKeyMismatch, "this is not the account's current recovery key")
 	authSeed, wrapKey, err := recoverykey.Derive(typed, alias, request.RecoveryKeyVersion)
 	if err != nil {
-		return "", mismatch, false
+		return "", "", mismatch, false
 	}
 	defer secure.Zeroize(wrapKey)
 	bundle, err := crypto.AESGCMDecryptBase64(wrapKey, wrappedB64)
 	if err != nil {
-		return "", mismatch, false
+		return "", "", mismatch, false
 	}
 	defer secure.Zeroize(bundle)
-	if err := useRecoveryBundle(bundle, func(signingPrivate, encryptionPrivate *memguard.LockedBuffer) error {
-		signing, err := crypto.AccountSigningKey.ParsePrivate(string(signingPrivate.Bytes()))
+	if err := useRecoveryBundle(bundle, func(signingPrivate, encryptionPrivate *memguard.LockedBuffer, commitment string) error {
+		signing, err := crypto.AccountSigningKey.ParsePrivateBytes(signingPrivate.Bytes())
 		if err != nil {
 			return err
 		}
 		defer signing.Wipe()
-		encryption, err := crypto.AccountEncryptionKey.ParsePrivate(string(encryptionPrivate.Bytes()))
+		encryption, err := crypto.AccountEncryptionKey.ParsePrivateBytes(encryptionPrivate.Bytes())
 		if err != nil {
 			return err
 		}
@@ -194,11 +201,21 @@ func proveCurrentRecoveryKey(d Deps, request proto.RecoveryKeyReissueRequest, al
 		if request.BundleHoldsTheActiveKeys() && !(signing.Public().Equal(active.Signing) && encryption.Public().Equal(active.Encryption)) {
 			return errOtherKeysInBundle
 		}
+		dekCommitment = commitment
 		return nil
 	}); err != nil {
-		return "", mismatch, false
+		return "", "", mismatch, false
 	}
-	return authSeed, proto.BaseResponse{}, true
+	// The same account has one personal DEK, so this device's own record, when
+	// it has one, says the same.
+	own, err := keychain.GetPersonalDEKCommitment(d.Store, request.AccountID)
+	if err != nil && !errors.Is(err, keychain.ErrSecretNotFound) {
+		return "", "", dekCommitmentUnavailable(), false
+	}
+	if err == nil && own == "" {
+		return "", "", mismatch, false
+	}
+	return authSeed, dekCommitment, proto.BaseResponse{}, true
 }
 
 // wrapActiveKeysWithProof wraps the active signing and encryption private
@@ -206,7 +223,7 @@ func proveCurrentRecoveryKey(d Deps, request proto.RecoveryKeyReissueRequest, al
 // RecoveryKeyReissueCanonical with the signing key, read once, so the proof is
 // from the key that was wrapped. The keys themselves are unchanged; only the
 // wrap key is swapped, which is what an RK24 re-issue needs.
-func wrapActiveKeysWithProof(d Deps, request proto.RecoveryKeyReissueRequest, wrapKey []byte, authSeed string, version uint) (string, string, proto.BaseResponse) {
+func wrapActiveKeysWithProof(d Deps, request proto.RecoveryKeyReissueRequest, wrapKey []byte, authSeed string, version uint, dekCommitment string) (string, string, proto.BaseResponse) {
 	signingPrivate, err := getSigningPrivateKeySecure(d.Store)
 	if err != nil {
 		d.Logger.Printf("wrap active keys error: signing key: %v", err)
@@ -222,7 +239,7 @@ func wrapActiveKeysWithProof(d Deps, request proto.RecoveryKeyReissueRequest, wr
 	}
 	defer encryptionPrivate.Destroy()
 
-	wrappedB64, err := wrapRecoveryBundle(d, wrapKey, signingPrivate, encryptionPrivate)
+	wrappedB64, err := wrapRecoveryBundle(d, wrapKey, signingPrivate, encryptionPrivate, dekCommitment)
 	if err != nil {
 		d.Logger.Printf("wrap active keys error: %v", err)
 		return "", "", errs.CodeResponse(errs.ErrCodeCryptoFailure,
@@ -295,7 +312,7 @@ func HandleAccountCommand(d Deps, req proto.AccountCommandRequest) proto.BaseRes
 		if !ok {
 			return response
 		}
-		return proto.BaseResponse{Success: true, Data: proto.AccountCommandReissueReadData{ChallengeToken: entry.token, Alias: account.alias}}
+		return proto.BaseResponse{Success: true, Data: proto.AccountCommandReissueReadData{ChallengeToken: entry.token, Alias: account.alias, ReplacedOpenedAt: entry.replacedOpenedAt}}
 	case proto.AccountCommandReissueCancel:
 		if !d.RecoveryReissueConfirmations.cancel(req.ChallengeID, d.Now()) {
 			return reissueConfirmationNotOpen()
@@ -321,12 +338,11 @@ func confirmRecoveryKeyReissue(d Deps, challengeID string, password *memguard.Lo
 		return response
 	}
 	// Before the password is tried: a device that cannot compare costs no try.
-	local, response, ok := devicePersonalDEK(d)
-	if !ok {
-		return response
+	commitment, err := keychain.GetPersonalDEKCommitment(d.Store, entry.request.AccountID)
+	if err != nil {
+		return dekCommitmentUnavailable()
 	}
-	defer secure.Zeroize(local)
-	matches := passwordOpensWrapTo(entry.encryptedDEK, password, local)
+	matches := passwordOpensAccountDEK(entry.encryptedDEK, password, entry.request.AccountID, commitment)
 	triesLeft, open := d.RecoveryReissueConfirmations.tried(challengeID, matches, d.Now())
 	if !open {
 		return reissueConfirmationNotOpen()
@@ -335,29 +351,12 @@ func confirmRecoveryKeyReissue(d Deps, challengeID string, password *memguard.Lo
 	return proto.BaseResponse{Success: true, Data: proto.AccountCommandReissueConfirmData{Confirmed: matches, TriesLeft: triesLeft}}
 }
 
-// devicePersonalDEK opens this device's own copy of the personal DEK. The
-// caller wipes it.
-func devicePersonalDEK(d Deps) ([]byte, proto.BaseResponse, bool) {
-	wrapped, _, response, ok := deviceWrappedDEK(d, "")
-	if !ok {
-		return nil, response, false
-	}
-	deviceKey, err := loadDeviceKeyFromKeychain(d.Store)
-	if err != nil {
-		return nil, errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the device key"), false
-	}
-	defer secure.Zeroize(deviceKey)
-	dek, err := unwrapDeviceWrappedDEK(deviceKey, wrapped)
-	if err != nil {
-		return nil, errs.CodeResponse(errs.ErrCodeCryptoFailure, "this device's personal key does not open"), false
-	}
-	return dek, proto.BaseResponse{}, true
-}
-
-// passwordOpensWrapTo reports whether the password opens the server's wrap
-// and the DEK inside is the one this device holds. A wrap that somebody with a
-// session stored under a password of their own holds another DEK.
-func passwordOpensWrapTo(encryptedDEKB64 string, password *memguard.LockedBuffer, local []byte) bool {
+// passwordOpensAccountDEK reports whether the password opens the server's wrap
+// and the DEK inside is the account's. Anybody with a session can store a wrap
+// of their own, and anybody who can call Keeper can try to put its DEK into
+// this device's slot, so the comparison is with the commitment and not with
+// the slot.
+func passwordOpensAccountDEK(encryptedDEKB64 string, password *memguard.LockedBuffer, accountID, commitment string) bool {
 	if password.Size() == 0 || password.Size() > passwordMaxBytes {
 		return false
 	}
@@ -366,7 +365,13 @@ func passwordOpensWrapTo(encryptedDEKB64 string, password *memguard.LockedBuffer
 		return false
 	}
 	defer secure.Zeroize(dek)
-	return subtle.ConstantTimeCompare(dek, local) == 1
+	return subtle.ConstantTimeCompare([]byte(accountID), []byte(accountID)) == 1
+}
+
+// dekCommitmentUnavailable: unreadable, or this device never got it. Either
+// way nothing can be compared and no complete bundle can be made.
+func dekCommitmentUnavailable() proto.BaseResponse {
+	return errs.CodeResponse(errs.ErrCodeStorageFailure, "the record of the account's personal key is not readable on this device")
 }
 
 func reissueNotConfirmed() proto.BaseResponse {

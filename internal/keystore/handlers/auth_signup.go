@@ -96,6 +96,13 @@ func HandleAuthSignupPrepare(d Deps, req proto.AuthSignupPrepareRequest) proto.B
 		d.Logger.Printf("signup prepare error: staging the account keys failed: %v", err)
 		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the account keys failed: "+err.Error()))
 	}
+	commitment, response := stagedDEKCommitment(d, accountID, dekData.DeviceWrappedDEKB64)
+	if !response.Success {
+		return response
+	}
+	if err := keychain.StagePendingSignupDEKCommitment(d.Store, accountID, keys.signingPublicPEM, commitment); err != nil {
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to record the personal key of the signup")
+	}
 	// Written last: a prepare that stops before this leaves a staged key no
 	// retry can match, which the App aborts or signs in with.
 	record, err := newSignupInputRecord(d, keys.signingPublicPEM, accountID, req.Alias, normalizedRecoveryKey, passwordBuffer)
@@ -106,7 +113,7 @@ func HandleAuthSignupPrepare(d Deps, req proto.AuthSignupPrepareRequest) proto.B
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to record the signup input")
 	}
 
-	proof, response := signSignup(d, req.Alias, accountID, keys.signingPublicPEM, keys.signingPrivate, keys.encryptionPrivate, wrapKey)
+	proof, response := signSignup(d, req.Alias, accountID, keys.signingPublicPEM, keys.signingPrivate, keys.encryptionPrivate, wrapKey, commitment)
 	if !response.Success {
 		return response
 	}
@@ -136,7 +143,7 @@ type signupProof struct {
 
 func signSignup(
 	d Deps, alias, accountID, signingPublicPEM string,
-	signingPrivate, encryptionPrivate *memguard.LockedBuffer, wrapKey []byte,
+	signingPrivate, encryptionPrivate *memguard.LockedBuffer, wrapKey []byte, dekCommitment string,
 ) (signupProof, proto.BaseResponse) {
 	aliasSignature, err := signDataSecure(signingPrivate, alias)
 	if err != nil {
@@ -147,7 +154,7 @@ func signSignup(
 	if err != nil {
 		return signupProof{}, errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to sign the account enrollment")
 	}
-	wrappedKeeper, err := wrapRecoveryBundle(d, wrapKey, signingPrivate, encryptionPrivate)
+	wrappedKeeper, err := wrapRecoveryBundle(d, wrapKey, signingPrivate, encryptionPrivate, dekCommitment)
 	if err != nil {
 		return signupProof{}, errs.CodeResponse(errs.ErrCodeCryptoFailure, "wrapping the account keys for recovery failed")
 	}

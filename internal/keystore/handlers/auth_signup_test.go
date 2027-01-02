@@ -162,7 +162,7 @@ func TestHandleAuthRecoveryReissuePrepareKeepsRKOutOfResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decrypt wrapped keeper: %v", err)
 	}
-	signingKey, encryptionKey, err := recoverykey.ParseBundle(decrypted)
+	signingKey, encryptionKey, _, err := recoverykey.ParseBundle(decrypted)
 	secure.Zeroize(decrypted)
 	if err != nil || string(signingKey) != activePEM ||
 		string(encryptionKey) != testdouble.EncryptionPairOf(active.PublicKey).PrivateKey {

@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 )
 
@@ -74,7 +75,10 @@ func ParsePrivateKey(privateKeyPEM string) (*PrivateKey, error) {
 	return ParsePrivateKeyDER(block.Bytes)
 }
 
-// ParsePrivateKeyDER parses a PKCS#8 private key. The caller owns der and
+var errPrimeCount = errors.New("an RSA private key must have exactly two primes")
+
+// ParsePrivateKeyDER parses a PKCS#8 private key. Whoever presents a key that
+// parses holds the private half of its Public(). The caller owns der and
 // wipes it.
 func ParsePrivateKeyDER(der []byte) (*PrivateKey, error) {
 	privateKeyInterface, err := x509.ParsePKCS8PrivateKey(der)
@@ -85,6 +89,12 @@ func ParsePrivateKeyDER(der []byte) (*PrivateKey, error) {
 	privateKey, ok := privateKeyInterface.(*rsa.PrivateKey)
 	if !ok {
 		return nil, fmt.Errorf("not an RSA private key")
+	}
+	// Go checks that the primes belong to the modulus only for two of them.
+	// With more, anybody can write a "private key" around a public key they
+	// know, and its public half equals the real one. Validate passes it too.
+	if len(privateKey.Primes) < 2 {
+		return nil, errPrimeCount
 	}
 
 	return &PrivateKey{rsa: privateKey}, nil

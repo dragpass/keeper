@@ -18,6 +18,10 @@ type reissueConfirmation struct {
 	encryptedDEK string
 	state        string
 	triesLeft    int
+	openedAt     time.Time
+	// replacedOpenedAt is when the request this one took the place of was
+	// opened, in Unix seconds; 0 when nothing was open.
+	replacedOpenedAt int64
 }
 
 // RecoveryReissueConfirmationStore keeps at most one request, in memory only,
@@ -37,7 +41,9 @@ func NewRecoveryReissueConfirmationStore() *RecoveryReissueConfirmationStore {
 
 func (c *reissueConfirmation) expires() time.Time { return time.Unix(c.request.ExpiresAt, 0) }
 
-// open makes the request the waiting one. The latest wins. Opening the current
+// open makes the request the waiting one. The latest wins, as on the server,
+// where a new challenge ends the one before; the entry remembers that it
+// replaced one, which the command says. Opening the current
 // one again changes nothing, its tries included.
 func (s *RecoveryReissueConfirmationStore) open(token string, request proto.RecoveryKeyReissueRequest, encryptedDEK string, now time.Time) error {
 	s.mu.Lock()
@@ -50,6 +56,8 @@ func (s *RecoveryReissueConfirmationStore) open(token string, request proto.Reco
 	if _, used := s.spent[request.ChallengeID]; used {
 		return errReissueRequestUsed
 	}
+	var replaced int64
+	s.expireLocked(now)
 	if s.current != nil {
 		if s.current.token == token {
 			return nil
@@ -58,10 +66,14 @@ func (s *RecoveryReissueConfirmationStore) open(token string, request proto.Reco
 		if s.current.request.ChallengeID == request.ChallengeID {
 			return errReissueRequestUsed
 		}
+		if s.current.state == proto.RecoveryReissueStateWaiting || s.current.state == proto.RecoveryReissueStateConfirmed {
+			replaced = 0
+		}
 	}
 	s.current = &reissueConfirmation{
 		token: token, request: request, encryptedDEK: encryptedDEK,
 		state: proto.RecoveryReissueStateWaiting, triesLeft: proto.RecoveryReissueConfirmationTries,
+		openedAt: now, replacedOpenedAt: replaced,
 	}
 	return nil
 }

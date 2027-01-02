@@ -249,7 +249,7 @@ func openAccountKey(wrapKey []byte, wrappedKeeperB64 string) ([]byte, error) {
 // signingKeyOfBundle wipes bundle. The caller wipes the PEM it returns.
 func signingKeyOfBundle(bundle []byte) ([]byte, error) {
 	defer secure.Zeroize(bundle)
-	signingKey, encryptionKey, err := recoverykey.ParseBundle(bundle)
+	signingKey, encryptionKey, _, err := recoverykey.ParseBundle(bundle)
 	secure.Zeroize(encryptionKey)
 	return signingKey, err
 }

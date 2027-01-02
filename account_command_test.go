@@ -156,6 +156,9 @@ account. Continue only if you started this in the DragPass app yourself.
 
 Nobody from DragPass will ask you to run this command.
 
+Request code: 7777-7777
+Continue only if the DragPass app shows the same request code.
+
 
 
 That is not the DragPass password of this account. Tries left: 4.
@@ -173,6 +176,27 @@ you must save it there before 08:15.
 		t.Errorf("%d passwords checked, %d cancelled", len(r.keeper.typed), len(r.keeper.cancelled))
 	}
 	r.checkClean(t, nil)
+}
+
+// A request that took the place of another one says so before the code.
+func TestAccountCommandSaysThatTheRequestReplacedAnother(t *testing.T) {
+	utcClock(t)
+	r := newAccountRun(t, "no")
+	r.keeper.data.ReplacedOpenedAt = 1_799_999_700
+	if err := r.command.run(); !errors.Is(err, errAccountCancelled) {
+		t.Fatal(err)
+	}
+	const want = `Nobody from DragPass will ask you to run this command.
+
+This request replaced another one, opened at 07:55. If you did not start
+twice, somebody else did: answer no.
+
+Request code: 7777-7777
+Continue only if the DragPass app shows the same request code.
+`
+	if !strings.Contains(r.out.String(), want) {
+		t.Errorf("output:\n%s", r.out.String())
+	}
 }
 
 // What the person types is the password, spaces included; only the line break

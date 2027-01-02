@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -15,9 +16,11 @@ import (
 	"time"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/localsecret"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/recoverykey"
+	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
 const (
@@ -49,9 +52,38 @@ func startReissueProcess(t *testing.T) *reissueProcess {
 	if response, err := native.Forward([]byte(`{"action":"device_key_ensure"}`)); err != nil || !response.Success {
 		t.Fatalf("device key: %+v %v", response, err)
 	}
-	p.encryptedDEK = passwordWrap(t, reissueTestPassword, bytes.Repeat([]byte{0x22}, 32))
+	// What the account's signup or recovery left here.
+	dek := bytes.Repeat([]byte{0x22}, 32)
+	p.editKeyring(t, func(store keychain.SecretStore) error {
+		return testdouble.SavePersonalDEKCommitment(store, operatorTestAccount, dek)
+	})
+	p.encryptedDEK = passwordWrap(t, reissueTestPassword, dek)
 	p.call(t, "/v1/auth/login/restore-device-master", map[string]any{"password": reissueTestPassword, "encrypted_dek_b64": p.encryptedDEK})
 	return p
+}
+
+// editKeyring writes items to the keyring file, which the running Keeper reads
+// at every access.
+func (p *reissueProcess) editKeyring(t *testing.T, edit func(keychain.SecretStore) error) {
+	t.Helper()
+	store := testdouble.NewMemorySecretStore()
+	if err := edit(store); err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]string{}
+	if err := json.Unmarshal(p.keyring(t), &entries); err != nil {
+		t.Fatal(err)
+	}
+	for item, value := range store.Snapshot() {
+		entries[item] = value
+	}
+	raw, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.keyringFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (p *reissueProcess) call(t *testing.T, path string, body any) map[string]any {
@@ -123,7 +155,9 @@ func (p *reissueProcess) openReissued(t *testing.T, data map[string]any) *crypto
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(opened, bundleOf(t, p.accountKey)) {
+	// Either bundle carries on the commitment of the one it came from.
+	signing, encryption, _, err := recoverykey.ParseBundle(opened)
+	if err != nil || string(signing) != p.accountKey.PrivateKey || string(encryption) != encryptionOf(p.accountKey.PublicKey).PrivateKey {
 		t.Fatal("the new bundle does not hold the account's keys")
 	}
 	accountKey, err := crypto.AccountSigningKey.ParsePrivate(p.accountKey.PrivateKey)
@@ -234,6 +268,61 @@ func TestLocalSecretHolderGetsNoAccountKeyThroughTheReissue(t *testing.T) {
 		t.Fatalf("state = %v", got["state"])
 	}
 	p.checkNoSecretLeft(t, before, "")
+}
+
+// The same attacker brings a password of its own: it stores a wrap of a DEK it
+// made on the server, which takes any wrap from a session and signs a request
+// for it once the wrap is old enough, and tries to make that DEK this
+// device's.
+func TestLocalSecretHolderCannotBringItsOwnPassword(t *testing.T) {
+	p := startReissueProcess(t)
+	before := p.keyring(t)
+	const password = "a password of the attacker"
+	ownDEK := bytes.Repeat([]byte{0x66}, 32)
+	ownWrap := passwordWrap(t, password, ownDEK)
+	p.refused(t, "/v1/auth/login/restore-device-master", map[string]any{"password": password, "encrypted_dek_b64": ownWrap}, "crypto_failure")
+	p.refused(t, "/v1/auth/password/rewrap", map[string]any{"password": password, "encrypted_dek_b64": ownWrap, "new_password": "another of its passwords"}, "crypto_failure")
+
+	request := p.signed(t, reissueTestChallenge, ownWrap)
+	p.call(t, "/v1/auth/recovery-key/confirmation/open", with(request, map[string]any{"encrypted_dek_b64": ownWrap}))
+	channel, err := DialOperatorCommand(p.address, p.secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := channel.ConfirmReissue(reissueTestChallenge, []byte(password)); err != nil || data.Confirmed {
+		t.Errorf("its own password: %+v %v", data, err)
+	}
+	p.refused(t, "/v1/auth/recovery-key/reissue-prepare", with(request, map[string]any{"new_recovery_key": reissueTestNewKey}), "not_found")
+	p.checkNoSecretLeft(t, before, "")
+
+	// The person's own password change still works.
+	changed := p.call(t, "/v1/auth/password/rewrap", map[string]any{"password": reissueTestPassword, "encrypted_dek_b64": p.encryptedDEK, "new_password": "a new password of the person"})
+	dek, err := openPasswordWrap(t, "a new password of the person", changed["encrypted_dek_b64"].(string))
+	if err != nil || !bytes.Equal(dek, bytes.Repeat([]byte{0x22}, 32)) {
+		t.Fatalf("the person's password change: %v", err)
+	}
+}
+
+// dek_rotate_to_new_password wraps the device's DEK for a new password without
+// asking for the old one. Alone it would give a holder of a session a wrap of
+// the true DEK under a password of its own, which every comparison of the DEK
+// passes, so the App reaches it only behind the old password.
+func TestNoAppRouteWrapsThePersonalDEKWithoutTheOldPassword(t *testing.T) {
+	for path, route := range appRoutes {
+		if route.action == proto.ActionDEKRotateToNewPassword {
+			t.Errorf("%s runs %s alone", path, route.action)
+		}
+	}
+	server := newTestServer(t)
+	session, csrf := openTestSession(t, server)
+	for _, body := range []map[string]any{
+		{"new_password": "a password of the attacker"},
+		{"password": "", "encrypted_dek_b64": "", "new_password": "a password of the attacker"},
+	} {
+		if code, result, text := callRoute(t, server, session, csrf, "/v1/auth/password/rewrap", body); code == 200 && result.Success {
+			t.Errorf("a rewrap without the old password: %s", text)
+		}
+	}
 }
 
 // A KNOWN LIMIT, not a goal (docs/protocol.md, "Recovery key re-issue"):

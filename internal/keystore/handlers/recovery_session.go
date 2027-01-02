@@ -70,7 +70,7 @@ func openRecoverySessionWithWrapKey(d Deps, wrappedKeeperB64 string, wrapKey *me
 }
 
 func checkRecoveryBundle(bundle []byte) error {
-	return useRecoveryBundle(bundle, func(signingPrivate, encryptionPrivate *memguard.LockedBuffer) error {
+	return useRecoveryBundle(bundle, func(signingPrivate, encryptionPrivate *memguard.LockedBuffer, _ string) error {
 		signingKey, err := crypto.AccountSigningKey.ParsePrivate(string(signingPrivate.Bytes()))
 		if err != nil {
 			return err

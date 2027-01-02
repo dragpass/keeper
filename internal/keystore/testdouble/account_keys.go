@@ -2,6 +2,7 @@ package testdouble
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"sync"
 
 	"github.com/dragpass/keeper/config"
@@ -12,6 +13,10 @@ import (
 
 // AccountID is the account of a fixture that does not care which one it is.
 const AccountID = "11111111-2222-4333-8444-555555555555"
+
+// DEKCommitment is the personal DEK commitment in the recovery bundle of a
+// fixture that does not care which DEK the account has.
+const DEKCommitment = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 
 var (
 	encryptionPairsMu sync.Mutex
@@ -86,6 +91,16 @@ func ActiveAccountKeyItems(signing *crypto.KeyPair, accountID string) map[string
 		items[name] = value
 	}
 	return items
+}
+
+// SavePersonalDEKCommitment gives store what a finished signup or recovery
+// leaves for the account's personal DEK.
+func SavePersonalDEKCommitment(store keychain.SecretStore, accountID string, dek []byte) error {
+	value, err := json.Marshal(map[string]any{"v": 1, "account_id": accountID, "commitment": keychain.PersonalDEKCommitment(accountID, dek)})
+	if err != nil {
+		return err
+	}
+	return store.Set(config.Service, config.PersonalDEKCommitment, string(value))
 }
 
 // SaveActiveAccountKeys makes the account's keys the active ones of store.

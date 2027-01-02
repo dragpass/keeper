@@ -26,7 +26,7 @@ var (
 	errAccountCancelled    = errors.New("cancelled. Your recovery key was not replaced; start again in the DragPass app if you need to")
 	errAccountExpired      = errors.New("the request has expired. Your recovery key was not replaced; start again in the DragPass app")
 	errAccountTooManyTries = errors.New("five passwords did not match. The request was cancelled and your recovery key was not replaced; " +
-		"start again in the DragPass app")
+		"start again in the DragPass app. A password longer than one line of this terminal takes (1,024 bytes on macOS) cannot be typed here")
 )
 
 type accountKeeper interface {
@@ -82,7 +82,7 @@ func (c *accountCommand) run() error {
 	defer deadline.Stop()
 	defer c.terminal.Restore()
 
-	err = c.answer(data.Alias, request, deadline.C)
+	err = c.answer(data, request, deadline.C)
 	if err != nil {
 		// Any end but these two leaves the request open, or confirmed when the
 		// person pressed Ctrl+C during the check.
@@ -96,12 +96,12 @@ func (c *accountCommand) run() error {
 	return nil
 }
 
-func (c *accountCommand) answer(alias string, request proto.RecoveryKeyReissueRequest, deadline <-chan time.Time) error {
+func (c *accountCommand) answer(data proto.AccountCommandReissueReadData, request proto.RecoveryKeyReissueRequest, deadline <-chan time.Time) error {
 	session := commandSession{
 		out: c.out, interrupted: c.interrupted, now: func() time.Time { return c.now() }, expiredWait: c.expiredWait,
 		typing: "the password", cancelled: errAccountCancelled, expired: errAccountExpired,
 	}
-	fmt.Fprint(c.out, accountRequestText(alias, request))
+	fmt.Fprint(c.out, accountRequestText(data, request))
 	line, err := session.wait(c.terminal.ReadLine(`Type "yes" to continue: `, false), deadline)
 	if err != nil {
 		return err
@@ -149,7 +149,12 @@ func (c *accountCommand) answer(alias string, request proto.RecoveryKeyReissueRe
 // The account id comes from the signed request. The alias is the one of this
 // device's sign-in, which Keeper stores only as lowercase letters, digits and
 // . _ -, so neither can move the cursor.
-func accountRequestText(alias string, r proto.RecoveryKeyReissueRequest) string {
+func accountRequestText(data proto.AccountCommandReissueReadData, r proto.RecoveryKeyReissueRequest) string {
+	replaced := ""
+	if data.ReplacedOpenedAt != 0 {
+		replaced = fmt.Sprintf("This request replaced another one, opened at %s. If you did not start\n"+
+			"twice, somebody else did: answer no.\n\n", operatorClock(time.Unix(data.ReplacedOpenedAt, 0)))
+	}
 	return fmt.Sprintf(`DragPass Keeper: replace your recovery key without the current one
 
   Account   %s (%s...)
@@ -161,5 +166,5 @@ account. Continue only if you started this in the DragPass app yourself.
 
 Nobody from DragPass will ask you to run this command.
 
-`, alias, r.AccountID[:4], operatorClock(time.Unix(r.ExpiresAt, 0)))
+%.0s%.0s`, data.Alias, r.AccountID[:4], operatorClock(time.Unix(r.ExpiresAt, 0)), replaced, operatorRequestCode(r.ChallengeID))
 }
