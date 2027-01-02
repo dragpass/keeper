@@ -49,12 +49,13 @@ func MLSHandoverOnlineTarget(takeover, oldFingerprint, newDevice, newFingerprint
 
 // activeLeafFingerprint is the fingerprint of this device's active leaf for
 // account and device, read under the leaf lock. ok is false when there is
-// none, it is unreadable, or it belongs to another account or device.
+// none, it is unreadable, its declaration is of an earlier version, or it
+// belongs to another account or device.
 func activeLeafFingerprint(store keychain.SecretStore, account, device string) (fingerprint string, ok bool) {
 	_ = keychain.WithMLSLeafLock(store, func() error {
 		active, found, err := keychain.GetMLSLeafKey(store)
 		defer secure.Zeroize(active.SecretKey)
-		if err != nil || !found || active.AccountID != account || active.DeviceID != device {
+		if err != nil || !found || active.HasEarlierDeclaration() || active.AccountID != account || active.DeviceID != device {
 			return nil
 		}
 		fingerprint, err = keepercrypto.MLSLeafSignatureKeyFingerprint(active.PublicKey)

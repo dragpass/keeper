@@ -328,7 +328,7 @@ func HandleMLSDeviceRevokeSign(d Deps, req proto.MLSDeviceRevokeSignRequest) pro
 // name.
 func requireOwnAccount(d Deps, accountID string) (proto.BaseResponse, bool) {
 	key, found, err := keychain.GetMLSLeafKey(d.Store)
-	if err != nil || !found {
+	if err != nil || !found || key.HasEarlierDeclaration() {
 		return errs.CodeResponse(errs.ErrCodeChatMLSFailed,
 			"no active mls leaf key; this device cannot sign for its account"), false
 	}

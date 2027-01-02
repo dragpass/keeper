@@ -518,3 +518,32 @@ func TestHandoverDecisionAdmitsOnlyTheStoredRequestsContent(t *testing.T) {
 		})
 	}
 }
+
+// A leaf of an earlier declaration version signs no handover, so its
+// challenge is refused as on a device without a leaf.
+func TestHandoverOnADeviceWithAnEarlierLeafIsRefusedAsWithoutOne(t *testing.T) {
+	call := accountCalls()["mls_leaf_handover_sign"]
+	prepare := func(f *onlineFixture) proto.BaseResponse {
+		return f.app.PrepareMLSAccountOnline(context.Background(), "", proto.MLSAccountOnlinePrepareRequest{
+			Action: call.action, Request: call.request, TokenID: onlineToken,
+			SessionIssuedAtNanos: onlineSession, TakeoverRequestID: call.takeover,
+		})
+	}
+	f := newOnlineFixture(t)
+	without := prepare(f)
+	ensureActiveLeaf(t, f.store)
+	if r := prepare(f); !r.Success {
+		t.Fatalf("with a current leaf: %+v", r)
+	}
+	leaf, _, err := keychain.GetMLSLeafKey(f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf.Declaration = []byte(`{"v":1,"declaration":{"account_id":"a"},"account_public_key":"pem"}`)
+	if err := keychain.SaveMLSLeafKey(f.store, leaf); err != nil {
+		t.Fatal(err)
+	}
+	if r := prepare(f); r.Success || r.ErrorCode != without.ErrorCode || r.Error != without.Error || without.ErrorCode != ErrCodeChatOnlineDecisionRefused {
+		t.Fatalf("with an earlier leaf: %+v, without one: %+v", r, without)
+	}
+}

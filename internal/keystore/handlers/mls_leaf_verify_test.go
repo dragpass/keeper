@@ -46,6 +46,7 @@ type leafSpec struct {
 	notBefore, notAfter     int64
 	reason                  string
 	signer                  trustKey // signs the declaration
+	signVersionTwo          bool     // over the text without the label
 	carriedPEM              string   // the account key the extension carries
 }
 
@@ -80,7 +81,11 @@ func (s leafSpec) declaration(t *testing.T) proto.MLSLeafDeclaration {
 		NotAfter:                s.notAfter,
 		Reason:                  s.reason,
 	}
-	d.Signature = signTrust(t, s.signer.priv, d.Canonical())
+	signed := d.Canonical()
+	if s.signVersionTwo {
+		signed = versionTwoLeafCanonical(d)
+	}
+	d.Signature = signTrust(t, s.signer.priv, signed)
 	return d
 }
 
@@ -232,9 +237,11 @@ func TestMLSLeafVerifier_RefusesEveryUntrustedLeafAndStagesNothing(t *testing.T)
 			l.Declaration = []byte(strings.Replace(string(l.Declaration), `"signature_key_alg":"ed25519",`, ``, 1))
 		}, reason: "malformed"},
 		"an empty signature key label": {spec: func(s *leafSpec) { s.declAlg = "" }, reason: "malformed"},
-		"another signature key label":  {spec: func(s *leafSpec) { s.declAlg = "rsa-pss-sha256" }, reason: "malformed"},
-		"an unknown field":             {leaf: appendToPayload(`,"pending":true`), reason: "malformed"},
-		"a duplicate key":              {leaf: appendToPayload(`,"v":1`), reason: "malformed"},
+		"a label the signature does not cover": {spec: func(s *leafSpec) { s.signVersionTwo = true },
+			reason: "signature does not verify"},
+		"another signature key label": {spec: func(s *leafSpec) { s.declAlg = "rsa-pss-sha256" }, reason: "malformed"},
+		"an unknown field":            {leaf: appendToPayload(`,"pending":true`), reason: "malformed"},
+		"a duplicate key":             {leaf: appendToPayload(`,"v":1`), reason: "malformed"},
 		"an oversized extension": {leaf: func(l *mls.Leaf) {
 			l.Declaration = make([]byte, proto.MLSLeafExtensionMaxBytes+1)
 		}, reason: "malformed"},

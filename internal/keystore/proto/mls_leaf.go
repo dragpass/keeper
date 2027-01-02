@@ -13,8 +13,10 @@
 package proto
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"strconv"
 	"strings"
 
@@ -442,6 +444,32 @@ func EncodeMLSLeafExtension(decl MLSLeafDeclaration, accountPublicKeyPEM string)
 		return nil, errors.New("mls leaf declaration extension exceeds its size bound")
 	}
 	return encoded, nil
+}
+
+// IsEarlierMLSLeafExtension reports whether payload is an extension a Keeper
+// of an earlier extension version wrote: the outer object is whole and names a
+// version below the current one. What its declaration holds is not judged,
+// since this Keeper does not know that version's fields. Any other payload,
+// one that does not parse included, is not an earlier one.
+func IsEarlierMLSLeafExtension(payload []byte) bool {
+	if len(payload) > MLSLeafExtensionMaxBytes {
+		return false
+	}
+	var ext struct {
+		V                int             `json:"v"`
+		Declaration      json.RawMessage `json:"declaration"`
+		AccountPublicKey string          `json:"account_public_key"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&ext) != nil {
+		return false
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return false
+	}
+	return ext.V >= 1 && ext.V < MLSLeafExtensionVersion &&
+		bytes.HasPrefix(ext.Declaration, []byte("{")) && ext.AccountPublicKey != ""
 }
 
 // Validate is structural. Whether the declaration verifies, and against which

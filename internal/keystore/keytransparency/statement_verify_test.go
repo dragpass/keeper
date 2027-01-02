@@ -297,6 +297,9 @@ func TestVerifyAccountStatementMLSLeaf(t *testing.T) {
 	if _, err := VerifyAccountStatement(replaced(earlier), monitorAccountID); !errors.Is(err, ErrInvalidCheckpoint) {
 		t.Fatalf("a nine-field statement: %v", err)
 	}
+	if _, err := VerifyAccountStatement(replaced(earlier, "ed25519"), monitorAccountID); !errors.Is(err, ErrInvalidCheckpoint) {
+		t.Fatalf("ten fields over a signature that does not cover the label: %v", err)
+	}
 	relabelled := declaration
 	relabelled.SignatureKeyAlg = "rsa-pss-sha256"
 	if _, err := VerifyAccountStatement(replaced(relabelled.Canonical(), relabelled.SignatureKeyAlg), monitorAccountID); !errors.Is(err, ErrInvalidCheckpoint) {

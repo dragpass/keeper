@@ -966,6 +966,9 @@ type DeviceLeaf struct {
 // name a different key than the one the session holds. Whoever must keep the
 // leaf from changing while the session is in use holds
 // keychain.WithMLSLeafLock around the call; this function takes no lock.
+//
+// A leaf whose declaration is of an earlier extension version is ErrNoLeafKey:
+// every leaf built from this session would embed it, and every peer refuses it.
 func NewDeviceSession(store keychain.SecretStore) (*Session, DeviceLeaf, error) {
 	if !Available() {
 		return nil, DeviceLeaf{}, ErrUnavailable
@@ -975,7 +978,7 @@ func NewDeviceSession(store keychain.SecretStore) (*Session, DeviceLeaf, error) 
 		return nil, DeviceLeaf{}, ErrLeafKeyUnreadable
 	}
 	defer secure.Zeroize(key.SecretKey)
-	if !found {
+	if !found || key.HasEarlierDeclaration() {
 		return nil, DeviceLeaf{}, ErrNoLeafKey
 	}
 	fingerprint, err := crypto.MLSLeafSignatureKeyFingerprint(key.PublicKey)

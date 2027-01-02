@@ -125,6 +125,38 @@ func TestMLSLeafExtension_OnlyTheCurrentVersion(t *testing.T) {
 	}
 }
 
+// Only a whole extension of a lower version is an earlier one. Damage is not.
+func TestIsEarlierMLSLeafExtension(t *testing.T) {
+	for text, want := range map[string]bool{
+		`{"v":1,"declaration":{"account_id":"a"},"account_public_key":"pem"}`:          true,
+		`{"v":1,"declaration":{"future":true},"account_public_key":"pem"}`:             true,
+		`{"v":2,"declaration":{"account_id":"a"},"account_public_key":"pem"}`:          false,
+		`{"v":3,"declaration":{"account_id":"a"},"account_public_key":"pem"}`:          false,
+		`{"v":0,"declaration":{"account_id":"a"},"account_public_key":"pem"}`:          false,
+		`{"v":-1,"declaration":{"account_id":"a"},"account_public_key":"pem"}`:         false,
+		`{"v":"1","declaration":{"account_id":"a"},"account_public_key":"pem"}`:        false,
+		`{"declaration":{"account_id":"a"},"account_public_key":"pem"}`:                false,
+		`{"v":1,"account_public_key":"pem"}`:                                           false,
+		`{"v":1,"declaration":null,"account_public_key":"pem"}`:                        false,
+		`{"v":1,"declaration":"x","account_public_key":"pem"}`:                         false,
+		`{"v":1,"declaration":{"account_id":"a"}}`:                                     false,
+		`{"v":1,"declaration":{"account_id":"a"},"account_public_key":"pem","more":1}`: false,
+		`{"v":1,"declaration":{"account_id":"a"},"account_public_key":"pem"} {}`:       false,
+		`{"v":1,"declaration":{"account_id":"a"},"account_public_key":"pe`:             false,
+		`{"v":1}`:     false,
+		`declaration`: false,
+		``:            false,
+	} {
+		if got := IsEarlierMLSLeafExtension([]byte(text)); got != want {
+			t.Errorf("%s: %t, want %t", text, got, want)
+		}
+	}
+	current, err := EncodeMLSLeafExtension(goldenMLSLeafDeclaration(), "pem")
+	if err != nil || IsEarlierMLSLeafExtension(current) {
+		t.Errorf("the current extension is an earlier one (%v)", err)
+	}
+}
+
 func TestMLSLeafDeclareRequest_Validate(t *testing.T) {
 	ok := MLSLeafDeclareRequest{
 		ChallengeToken:  "challenge",

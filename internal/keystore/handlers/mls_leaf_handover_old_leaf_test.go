@@ -5,8 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -149,8 +147,7 @@ func TestHandleMLSLeafHandoverSign_RefusesAnUnlabelledDeclaration(t *testing.T) 
 		signed := decl.Canonical()
 		if label == "" {
 			// The text an earlier Keeper signed.
-			signed = strings.Join([]string{"dragpass.mls.leaf", "2", decl.AccountID, decl.DeviceID, decl.SignatureKeyFingerprint,
-				strconv.FormatInt(decl.NotBefore, 10), strconv.FormatInt(decl.NotAfter, 10), decl.Reason}, "|")
+			signed = versionTwoLeafCanonical(*decl)
 		}
 		sig, err := crypto.SignData(cryptotest.Private(priv), signed)
 		if err != nil {
@@ -160,6 +157,16 @@ func TestHandleMLSLeafHandoverSign_RefusesAnUnlabelledDeclaration(t *testing.T) 
 		if resp := HandleMLSLeafHandoverSign(deps, req); resp.Success || resp.Data != nil || resp.ErrorCode != string(errs.ErrCodeValidation) {
 			t.Errorf("label %q: %+v", label, resp)
 		}
+	}
+	// Labelled, but the account key signed the text without the label.
+	relabelled := handoverSignRequest(t, accountKey, named)
+	sig, err := crypto.SignData(cryptotest.Private(priv), versionTwoLeafCanonical(relabelled.NewDeclaration))
+	if err != nil {
+		t.Fatal(err)
+	}
+	relabelled.NewDeclaration.Signature = base64.StdEncoding.EncodeToString(sig)
+	if resp := HandleMLSLeafHandoverSign(deps, relabelled); resp.Success || resp.Data != nil || resp.ErrorCode != string(errs.ErrCodeChatMLSHandoverInvalid) {
+		t.Fatalf("a label the signature does not cover: %+v", resp)
 	}
 	if resp := HandleMLSLeafHandoverSign(deps, handoverSignRequest(t, accountKey, named)); !resp.Success {
 		t.Fatalf("a labelled declaration: %+v", resp)

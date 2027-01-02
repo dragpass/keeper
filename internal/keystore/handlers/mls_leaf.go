@@ -52,6 +52,11 @@ import (
 // let one device's key speak for another, and the way out is
 // reset_device_identity.
 //
+// An entry whose declaration is of an earlier extension version
+// (keychain.MLSLeafKey.HasEarlierDeclaration) is a leaf this device no longer
+// has: an active one does not stand in the way of an enroll, and a pending one
+// is not returned but replaced.
+//
 // The gate is the server signature plus a challenge bound to this purpose,
 // account and device (requireMLSLeafChallenge); both run before the lock is
 // taken. Everything from reading the slots to saving pending runs under
@@ -106,7 +111,7 @@ func declareLocked(d Deps, req proto.MLSLeafDeclareRequest) (proto.BaseResponse,
 				"an mls leaf key for a different account or device is stored; reset_device_identity first"), false
 		}
 	}
-	if pending != nil {
+	if currentLeaf(pending) != nil {
 		decl, err := storedMLSLeafDeclaration(*pending)
 		if err != nil {
 			return errs.CodeResponse(errs.ErrCodeStorageFailure, "pending mls leaf declaration is unreadable"), false
@@ -117,7 +122,7 @@ func declareLocked(d Deps, req proto.MLSLeafDeclareRequest) (proto.BaseResponse,
 	if req.NotAfter <= d.Now().Unix() {
 		return errs.CodeResponse(errs.ErrCodeValidation, "not_after has already passed"), false
 	}
-	if req.Reason == proto.MLSLeafReasonEnroll && active != nil {
+	if req.Reason == proto.MLSLeafReasonEnroll && currentLeaf(active) != nil {
 		return errs.CodeResponse(errs.ErrCodeValidation, "an mls leaf key is already active; rotate to replace it"), false
 	}
 
@@ -157,6 +162,14 @@ func declareLocked(d Deps, req proto.MLSLeafDeclareRequest) (proto.BaseResponse,
 	extension, err := proto.EncodeMLSLeafExtension(declaration, accountPublicKeyPEM)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeInternal, "mls leaf declaration could not be encoded"), false
+	}
+	if pending != nil {
+		// Only an earlier entry is left here, and the write below replaces
+		// it. Its staged log statement is filed under its key and would stay
+		// behind.
+		if err := dropPendingMLSLeafStatement(d, *pending); err != nil {
+			return errs.CodeResponse(errs.ErrCodeStorageFailure, "the earlier pending mls leaf could not be replaced"), false
+		}
 	}
 	if err := keychain.SaveMLSLeafPending(d.Store, keychain.MLSLeafKey{
 		AccountID:   req.AccountID,
@@ -248,6 +261,9 @@ func promoteLocked(d Deps, accepted proto.MLSLeafAccepted) proto.BaseResponse {
 		return resp
 	}
 	defer wipeMLSLeafSlots(active, pending)
+	// An acceptance can only name a current entry; an earlier active one is
+	// overwritten like any other.
+	active, pending = currentLeaf(active), currentLeaf(pending)
 
 	if pending != nil {
 		decl, err := storedMLSLeafDeclaration(*pending)
@@ -339,8 +355,16 @@ func HandleMLSLeafAbort(d Deps, req proto.MLSLeafAbortRequest) proto.BaseRespons
 			resp = pendingChanged()
 			return nil
 		}
-		pendingEventID, idErr := pendingMLSLeafTransparencyID(*pending)
-		if idErr != nil || keychain.DeletePendingKeyTransparencyEvent(d.Store, pendingEventID) != nil {
+		// The declaration is not needed to remove the entry, but one that is
+		// damaged, rather than of an earlier version, stays for the caller to
+		// see.
+		if !pending.HasEarlierDeclaration() {
+			if _, err := storedMLSLeafDeclaration(*pending); err != nil {
+				resp = errs.CodeResponse(errs.ErrCodeStorageFailure, "pending mls leaf declaration is unreadable")
+				return nil
+			}
+		}
+		if dropPendingMLSLeafStatement(d, *pending) != nil {
 			resp = errs.CodeResponse(errs.ErrCodeStorageFailure, "pending mls leaf key could not be removed")
 			return nil
 		}
@@ -390,12 +414,16 @@ func currentLeafBinding(d Deps, account string) (keychain.AccountBinding, string
 	return binding, device, proto.BaseResponse{}, true
 }
 
-func pendingMLSLeafTransparencyID(pending keychain.MLSLeafKey) (string, error) {
-	declaration, err := storedMLSLeafDeclaration(pending)
+// dropPendingMLSLeafStatement removes the log statement declare staged with a
+// pending entry. It is filed under the declaration's signature_key, which is
+// the Base64 of the stored public key, so this works for an entry whose
+// declaration this Keeper does not read. Absence is not an error.
+func dropPendingMLSLeafStatement(d Deps, pending keychain.MLSLeafKey) error {
+	id, err := keychain.PendingKeyTransparencyEventID([]byte(base64.StdEncoding.EncodeToString(pending.PublicKey)))
 	if err != nil {
-		return "", err
+		return err
 	}
-	return keychain.PendingKeyTransparencyEventID([]byte(declaration.SignatureKey))
+	return keychain.DeletePendingKeyTransparencyEvent(d.Store, id)
 }
 
 // HandleMLSLeafStatus reports which entries exist, by signature key
@@ -405,7 +433,9 @@ func pendingMLSLeafTransparencyID(pending keychain.MLSLeafKey) (string, error) {
 //
 // It answers only for the caller's account while that account's binding is
 // signed in, names the binding's generation for a later abort, and reports
-// only records of that account and this device (lv78).
+// only records of that account and this device (lv78). An entry whose
+// declaration is of an earlier extension version is reported as absent, which
+// is what leads the caller to declare a new leaf.
 func HandleMLSLeafStatus(d Deps, req proto.MLSLeafStatusRequest) proto.BaseResponse {
 	if err := req.Validate(); err != nil {
 		return errs.Response(err)
@@ -430,6 +460,7 @@ func HandleMLSLeafStatus(d Deps, req proto.MLSLeafStatusRequest) proto.BaseRespo
 		if pending != nil && (pending.AccountID != binding.AccountID || pending.DeviceID != device) {
 			pending = nil
 		}
+		active, pending = currentLeaf(active), currentLeaf(pending)
 		if active != nil {
 			decl, err := storedMLSLeafDeclaration(*active)
 			if err != nil {
@@ -491,6 +522,15 @@ func loadMLSLeafSlots(d Deps) (active, pending *keychain.MLSLeafKey, resp proto.
 		pending = nil
 	}
 	return active, pending, proto.BaseResponse{}, true
+}
+
+// currentLeaf is slot, or nil for an empty one and for one whose declaration
+// is of an earlier extension version.
+func currentLeaf(slot *keychain.MLSLeafKey) *keychain.MLSLeafKey {
+	if slot == nil || slot.HasEarlierDeclaration() {
+		return nil
+	}
+	return slot
 }
 
 func wipeMLSLeafSlots(slots ...*keychain.MLSLeafKey) {

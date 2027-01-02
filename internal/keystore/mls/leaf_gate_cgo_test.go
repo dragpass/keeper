@@ -4,12 +4,14 @@ package mls
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dragpass/keeper/config"
+	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
 
@@ -167,6 +169,25 @@ func TestNewDeviceSession_RefusesARetiredDevelopmentRecord(t *testing.T) {
 	}
 	if _, _, err := NewDeviceSession(store); !errors.Is(err, ErrLeafKeyUnreadable) {
 		t.Fatalf("NewDeviceSession = %v; want ErrLeafKeyUnreadable", err)
+	}
+}
+
+// A session embeds the record's declaration in every leaf it builds, so a
+// record whose declaration is of an earlier version opens none.
+func TestNewDeviceSession_AnEarlierDeclarationIsNoLeaf(t *testing.T) {
+	store := testdouble.NewMemorySecretStore()
+	public, secret, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keychain.SaveMLSLeafKey(store, keychain.MLSLeafKey{
+		AccountID: "a", DeviceID: "d", SecretKey: secret, PublicKey: public,
+		Declaration: []byte(`{"v":1,"declaration":{"account_id":"a"},"account_public_key":"pem"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := NewDeviceSession(store); !errors.Is(err, ErrNoLeafKey) {
+		t.Fatalf("NewDeviceSession = %v; want ErrNoLeafKey", err)
 	}
 }
 

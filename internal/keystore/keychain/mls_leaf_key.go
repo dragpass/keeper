@@ -36,6 +36,7 @@ import (
 
 	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
+	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/secure"
 )
 
@@ -44,7 +45,7 @@ const (
 
 	// MLSLeafDeclarationMaxBytes bounds the stored declaration payload. Kept
 	// equal to proto.MLSLeafExtensionMaxBytes by a test in the handlers
-	// package; this package does not import proto.
+	// package.
 	MLSLeafDeclarationMaxBytes = 8192
 )
 
@@ -60,6 +61,15 @@ type MLSLeafKey struct {
 	SecretKey   []byte `json:"secret_key"`
 	PublicKey   []byte `json:"public_key"`
 	Declaration []byte `json:"declaration,omitempty"`
+}
+
+// HasEarlierDeclaration reports whether the record's declaration is of an
+// earlier extension version. No server and no peer takes such a declaration,
+// so the record is a leaf this device no longer has: nothing signs or builds
+// with it, and a new declaration replaces it. A declaration that is damaged
+// rather than old is not one; its record stays unreadable.
+func (k MLSLeafKey) HasEarlierDeclaration() bool {
+	return proto.IsEarlierMLSLeafExtension(k.Declaration)
 }
 
 // WithMLSLeafLock runs fn under the lock the personal key bundle already uses:

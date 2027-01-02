@@ -410,23 +410,3 @@ func TestMLSKeyPackageGenerate_APromoteCannotLandBetweenTheReadAndThePoolWrite(t
 		t.Fatal("the promote did not take effect after the generation")
 	}
 }
-
-// The active slot of a Keeper whose declarations had no label mints nothing:
-// every peer would refuse the leaf.
-func TestMLSKeyPackageGenerate_RefusesTheLeafOfAnEarlierKeeper(t *testing.T) {
-	f := newKeyPackageFixture(t)
-	f.enrollAccount(t, leafTestAccountID, 0)
-	active := storedLeafKey(t, f.deps.Store)
-	active.Declaration = earlierLeafExtension(t, active.Declaration)
-	if err := keychain.SaveMLSLeafKey(f.deps.Store, active); err != nil {
-		t.Fatal(err)
-	}
-	resp := HandleMLSKeyPackageGenerate(f.deps, f.keyPackageRequest(t, 1, ""))
-	want := errs.ErrCodeStorageFailure
-	if !mls.Available() {
-		want = errs.ErrCodeChatMLSCapabilityRequired
-	}
-	if resp.Success || resp.Data != nil || resp.ErrorCode != string(want) {
-		t.Fatalf("an earlier active leaf: %+v", resp)
-	}
-}

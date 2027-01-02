@@ -255,27 +255,6 @@ func TestHandleMLSLeafDeclare_APendingEntryIsReturnedAndNothingIsMinted(t *testi
 	}
 }
 
-// A pending entry staged by a Keeper whose declarations had no label cannot be
-// promoted or returned: no server and no peer takes its declaration.
-func TestHandleMLSLeafDeclare_APendingEntryOfAnEarlierKeeperIsUnreadable(t *testing.T) {
-	deps, _, store := newTestDeps(t)
-	seedActiveKeypairForRotateTest(t, store)
-	declareLeaf(t, deps, leafDeclareRequest(proto.MLSLeafReasonEnroll))
-	pending := pendingLeafKey(t, store)
-	pending.Declaration = earlierLeafExtension(t, pending.Declaration)
-	if err := keychain.SaveMLSLeafPending(store, pending); err != nil {
-		t.Fatal(err)
-	}
-	before := leafSlots(t, store)
-	resp := HandleMLSLeafDeclare(deps, leafDeclareRequest(proto.MLSLeafReasonEnroll))
-	if resp.Success || resp.Data != nil || resp.ErrorCode != string(errs.ErrCodeStorageFailure) {
-		t.Fatalf("an earlier pending declaration: %+v", resp)
-	}
-	if leafSlots(t, store) != before {
-		t.Fatal("the refusal changed the slots")
-	}
-}
-
 // RSA-PSS signatures are randomized. A retry that re-signed would hand the
 // server a second declaration for the same key, which it refuses or, worse,
 // takes for a new one. The retry must carry the first signature's bytes.
@@ -946,7 +925,7 @@ func TestResetDeviceIdentity_RemovesBothMLSLeafSlots(t *testing.T) {
 
 func TestVerifyLeafDeclaration_RefusesEverySubstitution(t *testing.T) {
 	deps, _, store := newTestDeps(t)
-	accountPubPEM, _ := seedActiveKeypairForRotateTest(t, store)
+	accountPubPEM, accountKey := seedActiveKeypairForRotateTest(t, store)
 	accountPub := accountPublicKey(t, accountPubPEM)
 	good := declareLeaf(t, deps, leafDeclareRequest(proto.MLSLeafReasonEnroll))
 
@@ -971,6 +950,12 @@ func TestVerifyLeafDeclaration_RefusesEverySubstitution(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	signedAsV2 := good
+	signedAsV2.Signature, err = signWithPEM(accountKey.PrivateKey, versionTwoLeafCanonical(good))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	cases := map[string]struct {
 		decl proto.MLSLeafDeclaration
 		key  *rsa.PublicKey
@@ -983,6 +968,7 @@ func TestVerifyLeafDeclaration_RefusesEverySubstitution(t *testing.T) {
 		"device_id swapped":               {withDevice(good, "55555555-5555-4555-8555-555555555555"), accountPub},
 		"signature key relabelled":        {withAlg(good, "rsa-pss-sha256"), accountPub},
 		"signature key label removed":     {withAlg(good, ""), accountPub},
+		"labelled, signed as version 2":   {signedAsV2, accountPub},
 		"wrong fingerprint":               {withFingerprint(good, attackerFP), accountPub},
 		"tampered public key":             {withKey(good, attackerPub), accountPub},
 		"tampered key and fingerprint":    {withFingerprint(withKey(good, attackerPub), attackerFP), accountPub},
@@ -1002,6 +988,13 @@ func TestVerifyLeafDeclaration_RefusesEverySubstitution(t *testing.T) {
 	if err := VerifyLeafDeclaration(good, cryptotest.SigningPublic(accountPub)); err != nil {
 		t.Fatalf("the untouched declaration stopped verifying: %v", err)
 	}
+}
+
+// versionTwoLeafCanonical is the text a Keeper signed before the declaration
+// named the key's algorithm.
+func versionTwoLeafCanonical(d proto.MLSLeafDeclaration) string {
+	return strings.Join([]string{"dragpass.mls.leaf", "2", d.AccountID, d.DeviceID, d.SignatureKeyFingerprint,
+		strconv.FormatInt(d.NotBefore, 10), strconv.FormatInt(d.NotAfter, 10), d.Reason}, "|")
 }
 
 func signWithPEM(privatePEM, canonical string) (string, error) {
