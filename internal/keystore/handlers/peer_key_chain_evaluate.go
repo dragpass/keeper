@@ -125,7 +125,8 @@ func HandlePeerKeyChainEvaluate(d Deps, req proto.PeerKeyChainEvaluateRequest) p
 		if encryptionKeyFingerprint, err = recipient.encryptionKeyFingerprint(); err != nil {
 			return commitmentFailure(d, err, errs.CodeResponse(errs.ErrCodeInternal, "failed to render the encryption key"))
 		}
-		if resp, ok := settlePeerEncryptionKey(d, recipient, encryptionKeyFingerprint, &outcome.Pin); !ok {
+		if resp, ok := settlePeerEncryptionKey(d, req.OwnerAccountID, recipient, encryptionKeyFingerprint,
+			&outcome.Pin, req.EncryptionKeyEvidence); !ok {
 			return resp
 		}
 	}

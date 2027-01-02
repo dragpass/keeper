@@ -202,12 +202,13 @@ func signedStatementEvidence(t *testing.T, statement []byte) (proto.KeyTranspare
 	return evidence[0], trust
 }
 
-// Build one checkpoint for enrollment and its rotation so the proofs agree
-// with the same persistent anchor throughout a first-contact evaluation.
+// Build one checkpoint for every statement of a call, so the proofs agree with
+// the same persistent anchor. The log and witness keys are the same at every
+// call, so a second call is another state of the same log.
 func signedAccountEvidence(t *testing.T, statements ...[]byte) ([]proto.KeyTransparencyEvidence, *keytransparency.Trust) {
 	t.Helper()
-	if len(statements) < 1 || len(statements) > 2 {
-		t.Fatal("expected one or two statements")
+	if len(statements) < 1 {
+		t.Fatal("expected a statement")
 	}
 	logPrivate, logPublic, err := note.GenerateKey(bytes.NewReader(bytes.Repeat([]byte{0x31}, 4096)), "dragpass.test/log")
 	if err != nil {
@@ -250,11 +251,7 @@ func signedAccountEvidence(t *testing.T, statements ...[]byte) ([]proto.KeyTrans
 		commitment := sha256.Sum256(commitInput)
 		leaves[i] = rfc6962.DefaultHasher.HashLeaf(commitment[:])
 	}
-	root := leaves[0]
-	if len(leaves) == 2 {
-		root = rfc6962.DefaultHasher.HashChildren(leaves[0], leaves[1])
-	}
-	checkpoint := formatlog.Checkpoint{Origin: trust.Origin, Size: uint64(len(leaves)), Hash: root}
+	checkpoint := formatlog.Checkpoint{Origin: trust.Origin, Size: uint64(len(leaves)), Hash: merkleRoot(leaves)}
 	raw, err := note.Sign(&note.Note{Text: string(checkpoint.Marshal())}, logSigner)
 	if err != nil {
 		t.Fatal(err)
@@ -278,9 +275,39 @@ func signedAccountEvidence(t *testing.T, statements ...[]byte) ([]proto.KeyTrans
 	for i, statement := range statements {
 		proofs[i] = proto.KeyTransparencyEvidence{StatementB64: base64.StdEncoding.EncodeToString(statement), SaltB64: base64.StdEncoding.EncodeToString(salt),
 			CheckpointB64: base64.StdEncoding.EncodeToString(raw), LeafIndex: uint64(i)}
-		if len(leaves) == 2 {
-			proofs[i].InclusionProofB64 = []string{base64.StdEncoding.EncodeToString(leaves[1-i])}
+		for _, node := range merklePath(leaves, i) {
+			proofs[i].InclusionProofB64 = append(proofs[i].InclusionProofB64, base64.StdEncoding.EncodeToString(node))
 		}
 	}
 	return proofs, trust
+}
+
+// merkleSplit is the largest power of two below n, where RFC 6962 splits a
+// tree of n leaves.
+func merkleSplit(n int) int {
+	split := 1
+	for split*2 < n {
+		split *= 2
+	}
+	return split
+}
+
+func merkleRoot(leaves [][]byte) []byte {
+	if len(leaves) == 1 {
+		return leaves[0]
+	}
+	split := merkleSplit(len(leaves))
+	return rfc6962.DefaultHasher.HashChildren(merkleRoot(leaves[:split]), merkleRoot(leaves[split:]))
+}
+
+// merklePath is the inclusion proof of one leaf, from the leaf up.
+func merklePath(leaves [][]byte, index int) [][]byte {
+	if len(leaves) == 1 {
+		return nil
+	}
+	split := merkleSplit(len(leaves))
+	if index < split {
+		return append(merklePath(leaves[:split], index), merkleRoot(leaves[split:]))
+	}
+	return append(merklePath(leaves[split:], index-split), merkleRoot(leaves[:split]))
 }

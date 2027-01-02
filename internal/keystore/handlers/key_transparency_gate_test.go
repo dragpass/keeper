@@ -14,16 +14,7 @@ import (
 func TestFirstPeerPinRequiresItsEnrollmentProofWhenTransparencyIsConfigured(t *testing.T) {
 	accountID := pinPeer
 	peer := newTrustKey(t)
-	statement, err := keytransparency.EncodeAccountKeyEnrollmentStatement(
-		accountID,
-		peer.fingerprint,
-		[]byte(peer.pair.PublicKey),
-		mustSignEnrollment(t, peer, accountID),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	evidence, trust := signedStatementEvidence(t, statement)
+	proofs, trust := signedAccountEvidence(t, enrollmentStatementFor(t, peer, accountID), encryptionKeyStatementFor(t, peer.pair, accountID))
 
 	fixture := newWrapFixture(t)
 	fixture.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
@@ -42,7 +33,14 @@ func TestFirstPeerPinRequiresItsEnrollmentProofWhenTransparencyIsConfigured(t *t
 		t.Fatal("refused first observation wrote a TOFU pin")
 	}
 
-	request.EnrollmentEvidence = &evidence
+	request.EnrollmentEvidence = &proofs[0]
+	if refused := HandleDEKRewrapForMember(fixture.deps, request); refused.Success || refused.ErrorCode != "key_transparency_unverified" {
+		t.Fatalf("first observation without a proof of the encryption key = %+v, want key_transparency_unverified", refused)
+	}
+	if _, err := keychain.GetPeerKeyPin(fixture.deps.Store, pinOwnerA, accountID); err == nil {
+		t.Fatal("refused first observation wrote a TOFU pin")
+	}
+	request.EncryptionKeyEvidence = &proofs[1]
 	accepted := HandleDEKRewrapForMember(fixture.deps, request)
 	if !accepted.Success {
 		t.Fatalf("valid witnessed enrollment refused: %s (%s)", accepted.Error, accepted.ErrorCode)

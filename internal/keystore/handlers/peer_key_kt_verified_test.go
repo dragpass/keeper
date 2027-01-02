@@ -13,6 +13,7 @@
 package handlers
 
 import (
+	"encoding/base64"
 	"reflect"
 	"testing"
 	"time"
@@ -26,13 +27,7 @@ import (
 
 func enrollmentEvidenceFor(t *testing.T, peer trustKey, accountID string) (proto.KeyTransparencyEvidence, *keytransparency.Trust) {
 	t.Helper()
-	statement, err := keytransparency.EncodeAccountKeyEnrollmentStatement(
-		accountID, peer.fingerprint, []byte(peer.pair.PublicKey), mustSignEnrollment(t, peer, accountID),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return signedStatementEvidence(t, statement)
+	return signedStatementEvidence(t, enrollmentStatementFor(t, peer, accountID))
 }
 
 func seedPin(t *testing.T, store keychain.SecretStore, owner, account string, pin keychain.PeerKeyPin) {
@@ -45,7 +40,45 @@ func seedPin(t *testing.T, store keychain.SecretStore, owner, account string, pi
 	}
 }
 
+// enrollmentStatementFor and encryptionKeyStatementFor are the leaves the
+// server logs at an account's signup.
+func enrollmentStatementFor(t *testing.T, peer trustKey, accountID string) []byte {
+	t.Helper()
+	statement, err := keytransparency.EncodeAccountKeyEnrollmentStatement(
+		accountID, peer.fingerprint, []byte(peer.pair.PublicKey), mustSignEnrollment(t, peer, accountID),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return statement
+}
+
+func encryptionKeyStatementFor(t *testing.T, signing *crypto.KeyPair, accountID string) []byte {
+	t.Helper()
+	return encryptionKeyStatementOf(t, signing, accountID, encryptionPublicOf(signing), vouchFor(signing, accountID))
+}
+
+func encryptionKeyStatementOf(t *testing.T, signing *crypto.KeyPair, accountID, encryptionPEM, signatureB64 string) []byte {
+	t.Helper()
+	signature, err := base64.StdEncoding.DecodeString(signatureB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statement, err := keytransparency.EncodeAccountEncryptionKeyStatement(accountID,
+		crypto.AccountKeyFingerprint([]byte(signing.PublicKey)), crypto.AccountKeyFingerprint([]byte(encryptionPEM)),
+		string(crypto.AccountEncryptionKey.Algorithm()), []byte(signing.PublicKey), signature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return statement
+}
+
+// wrapTo carries no proof of the peer's encryption key.
 func wrapTo(deps Deps, wrapped string, peer trustKey, evidence *proto.KeyTransparencyEvidence) proto.BaseResponse {
+	return wrapWithProofs(deps, wrapped, peer, evidence, nil)
+}
+
+func wrapWithProofs(deps Deps, wrapped string, peer trustKey, enrollment, encryptionKey *proto.KeyTransparencyEvidence) proto.BaseResponse {
 	return HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             wrapped,
 		OtherPublicKey:              peer.pair.PublicKey,
@@ -53,13 +86,14 @@ func wrapTo(deps Deps, wrapped string, peer trustKey, evidence *proto.KeyTranspa
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
 		OwnerAccountID:              pinOwnerA,
 		OtherAccountID:              pinPeer,
-		EnrollmentEvidence:          evidence,
+		EnrollmentEvidence:          enrollment,
+		EncryptionKeyEvidence:       encryptionKey,
 	})
 }
 
 func TestWrapToAPinNoProofStandsBehindRequiresTheEnrollmentProof(t *testing.T) {
 	peer := newTrustKey(t)
-	evidence, trust := enrollmentEvidenceFor(t, peer, pinPeer)
+	proofs, trust := signedAccountEvidence(t, enrollmentStatementFor(t, peer, pinPeer), encryptionKeyStatementFor(t, peer.pair, pinPeer))
 	fixture := newWrapFixture(t)
 	fixture.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
 	seedPin(t, fixture.deps.Store, pinOwnerA, pinPeer, keychain.PeerKeyPin{
@@ -78,11 +112,14 @@ func TestWrapToAPinNoProofStandsBehindRequiresTheEnrollmentProof(t *testing.T) {
 		t.Fatalf("the refusal changed the pin: %+v -> %+v", before, after)
 	}
 
-	accepted := wrapTo(fixture.deps, fixture.wrapped, peer, &evidence)
+	accepted := wrapWithProofs(fixture.deps, fixture.wrapped, peer, &proofs[0], &proofs[1])
 	if !accepted.Success {
-		t.Fatalf("wrap with a valid enrollment proof = %s (%s)", accepted.Error, accepted.ErrorCode)
+		t.Fatalf("wrap with valid proofs of both keys = %s (%s)", accepted.Error, accepted.ErrorCode)
 	}
 	pin := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer)
+	if !pin.EncryptionKeyTransparencyVerified(pinOwnerA, pinPeer) {
+		t.Fatalf("the proof of the encryption key was not recorded: %+v", pin.EncryptionKeyTransparency)
+	}
 	if !pin.KeyTransparencyVerified(pinOwnerA, pinPeer) || pin.State != keychain.PeerKeyPinStateTOFU ||
 		pin.KeyTransparency.Source != keytransparency.StatementAccountKeyEnrollment {
 		t.Fatalf("pin after a proven wrap = %+v (kt %+v)", pin, pin.KeyTransparency)
@@ -184,9 +221,9 @@ func TestAWitnessedRotationCarriesTheProofOnlyFromAProvenKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	evidence, trust := signedStatementEvidence(t, canonical)
-	statement.TransparencyEvidence = &evidence
 	account := statement.AccountID
+	proofs, trust := signedAccountEvidence(t, canonical, encryptionKeyStatementFor(t, newPair, account))
+	statement.TransparencyEvidence = &proofs[0]
 
 	for _, proven := range []bool{true, false} {
 		fixture := newWrapFixture(t)
@@ -200,7 +237,7 @@ func TestAWitnessedRotationCarriesTheProofOnlyFromAProvenKey(t *testing.T) {
 		}
 		seedPin(t, fixture.deps.Store, pinOwnerA, account, pin)
 		before := mustGetPin(t, fixture.deps, pinOwnerA, account)
-		resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
+		request := proto.DEKRewrapForMemberRequest{
 			WrappedForMeB64:             fixture.wrapped,
 			OtherPublicKey:              newPair.PublicKey,
 			OtherEncryptionPublicKey:    encryptionPublicOf(newPair),
@@ -208,7 +245,17 @@ func TestAWitnessedRotationCarriesTheProofOnlyFromAProvenKey(t *testing.T) {
 			OwnerAccountID:              pinOwnerA,
 			OtherAccountID:              account,
 			RotationStatements:          []proto.KeyRotationStatement{statement},
-		})
+		}
+		// The log proved the new signing key. The encryption key that came
+		// with it needs its own proof.
+		if resp := HandleDEKRewrapForMember(fixture.deps, request); resp.Success || resp.ErrorCode != "key_transparency_unverified" {
+			t.Fatalf("rotation without a proof of the new encryption key (proven=%v) = %+v", proven, resp)
+		}
+		if after := mustGetPin(t, fixture.deps, pinOwnerA, account); !reflect.DeepEqual(after, before) {
+			t.Fatalf("the refusal changed the pin: %+v -> %+v", before, after)
+		}
+		request.EncryptionKeyEvidence = &proofs[1]
+		resp := HandleDEKRewrapForMember(fixture.deps, request)
 		after := mustGetPin(t, fixture.deps, pinOwnerA, account)
 		if proven {
 			if !resp.Success {
@@ -217,6 +264,9 @@ func TestAWitnessedRotationCarriesTheProofOnlyFromAProvenKey(t *testing.T) {
 			if after.State != keychain.PeerKeyPinStateRotated || !after.KeyTransparencyVerified(pinOwnerA, account) ||
 				after.KeyTransparency.Source != keytransparency.StatementAccountKeyRotation {
 				t.Fatalf("pin after a proven rotation = %+v (kt %+v)", after, after.KeyTransparency)
+			}
+			if !after.EncryptionKeyTransparencyVerified(pinOwnerA, account) {
+				t.Fatalf("the new encryption key is not recorded as proven: %+v", after.EncryptionKeyTransparency)
 			}
 			continue
 		}
@@ -251,7 +301,7 @@ func TestATreeLeafPinIsUnprovenAndAnEnteringLeafWithAProofIsProven(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	evidence, trust := signedStatementEvidence(t, canonical)
+	logged, trust := signedAccountEvidence(t, canonical, encryptionKeyStatementFor(t, account.pair, pinPeer))
 
 	for _, entering := range []bool{false, true} {
 		fixture := newWrapFixture(t)
@@ -259,7 +309,7 @@ func TestATreeLeafPinIsUnprovenAndAnEnteringLeafWithAProofIsProven(t *testing.T)
 		fixture.deps.Clock = func() time.Time { return time.Unix(verifyNow, 0) }
 		var proofs []proto.KeyTransparencyEvidence
 		if entering {
-			proofs = []proto.KeyTransparencyEvidence{evidence}
+			proofs = []proto.KeyTransparencyEvidence{logged[0]}
 		}
 		v := NewMLSLeafVerifier(fixture.deps, pinOwnerA, nil, proofs)
 		if err := v.VerifyLeaves([]mls.Leaf{leafOf(entering)}); err != nil {
@@ -279,8 +329,26 @@ func TestATreeLeafPinIsUnprovenAndAnEnteringLeafWithAProofIsProven(t *testing.T)
 			if resp := wrapTo(fixture.deps, fixture.wrapped, account, nil); resp.Success || resp.ErrorCode != "key_transparency_unverified" {
 				t.Fatalf("wrap to a tree-leaf pin = %+v; want key_transparency_unverified", resp)
 			}
-		} else if resp := wrapTo(fixture.deps, fixture.wrapped, account, nil); !resp.Success {
+			continue
+		}
+		// The leaf proved the signing key only.
+		if resp := wrapTo(fixture.deps, fixture.wrapped, account, nil); resp.Success || resp.ErrorCode != "key_transparency_unverified" {
+			t.Fatalf("wrap to an entering-leaf pin without a proof of the encryption key = %+v", resp)
+		}
+		if resp := wrapWithProofs(fixture.deps, fixture.wrapped, account, nil, &logged[1]); !resp.Success {
 			t.Fatalf("wrap to a proven entering-leaf pin = %s (%s)", resp.Error, resp.ErrorCode)
+		}
+		// A later entering leaf replaces the signing key's record and leaves
+		// the encryption key's alone.
+		v = NewMLSLeafVerifier(fixture.deps, pinOwnerA, nil, proofs)
+		if err := v.VerifyLeaves([]mls.Leaf{leafOf(true)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if resp := wrapTo(fixture.deps, fixture.wrapped, account, nil); !resp.Success {
+			t.Fatalf("wrap after another entering leaf = %s (%s)", resp.Error, resp.ErrorCode)
 		}
 	}
 }

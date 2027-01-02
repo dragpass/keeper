@@ -12,7 +12,7 @@ package keychain
 // Two shapes live in the keyring, both under config.Service like every other
 // slot:
 //
-//	peer-pin:<owner>:<peer>       → PeerKeyPin JSON (~230 bytes)
+//	peer-pin:<owner>:<peer>       → PeerKeyPin JSON (up to ~1.2 KB)
 //	peer-pin-index:<owner>:<n>    → {"v":1,"peers":[...]} , 48 ids per chunk
 //
 // The index exists because SecretStore has Get / Set / Delete and no listing.
@@ -91,6 +91,10 @@ type PeerKeyPin struct {
 	// two keys are only ever replaced together, so a second encryption key
 	// under the same signing key is refused (AcceptedEncryptionKey).
 	EncryptionKey *PeerEncryptionKey `json:"encryption_key,omitempty"`
+	// EncryptionKeyTransparency records that a log proof verified the signing
+	// key's statement for EncryptionKey. It is a record of its own, and not
+	// part of KeyTransparency, because an entering MLS leaf replaces that one.
+	EncryptionKeyTransparency *PeerEncryptionKeyTransparency `json:"encryption_key_transparency,omitempty"`
 }
 
 // PeerEncryptionKey is an accepted encryption key and the signing key that
@@ -99,6 +103,17 @@ type PeerKeyPin struct {
 type PeerEncryptionKey struct {
 	SigningFingerprint string `json:"signing_fingerprint"`
 	Fingerprint        string `json:"fingerprint"`
+}
+
+// PeerEncryptionKeyTransparency names exactly what a verified log proof of an
+// account_encryption_key statement covered: this owner's view of this
+// account under this pair of keys.
+type PeerEncryptionKeyTransparency struct {
+	OwnerAccountID     string `json:"owner_account_id"`
+	AccountID          string `json:"account_id"`
+	SigningFingerprint string `json:"signing_fingerprint"`
+	Fingerprint        string `json:"fingerprint"`
+	VerifiedAt         int64  `json:"verified_at"`
 }
 
 // AcceptedEncryptionKey is the fingerprint of the encryption key accepted
@@ -133,6 +148,16 @@ func (p PeerKeyPin) KeyTransparencyVerified(ownerAccountID, peerAccountID string
 	kt := p.KeyTransparency
 	return kt != nil && kt.OwnerAccountID == ownerAccountID && kt.AccountID == peerAccountID &&
 		kt.Fingerprint != "" && kt.Fingerprint == p.Fingerprint
+}
+
+// EncryptionKeyTransparencyVerified reports whether a log proof verified the
+// encryption key this pin currently accepts under the signing key it currently
+// holds, for this owner and this peer account.
+func (p PeerKeyPin) EncryptionKeyTransparencyVerified(ownerAccountID, peerAccountID string) bool {
+	kt := p.EncryptionKeyTransparency
+	accepted, ok := p.AcceptedEncryptionKey()
+	return kt != nil && ok && accepted != "" && kt.OwnerAccountID == ownerAccountID && kt.AccountID == peerAccountID &&
+		kt.SigningFingerprint == p.Fingerprint && kt.Fingerprint == accepted
 }
 
 // PeerKeyPinEntry pairs a peer account id with its record, which is what a

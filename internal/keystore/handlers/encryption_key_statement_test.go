@@ -18,7 +18,12 @@ import (
 // account's encryption key, and only with the statement of the signing key
 // the pin accepted. The server relays all three values.
 
-const statementPeer = "22222222-2222-4222-8222-222222222222"
+const (
+	statementPeer = "22222222-2222-4222-8222-222222222222"
+	// statementFirst is the good recipient in front of the one under test in
+	// the batch action; its signing pair is archiveSelfFixture.first.
+	statementFirst = "33333333-3333-4333-8333-333333333333"
+)
 
 // peerWrap is one action that wraps a Group DEK for one named recipient. call
 // returns the response and, on success, the wrap.
@@ -35,6 +40,7 @@ func newPeerWraps(t *testing.T) (*archiveSelfFixture, []peerWrap) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.first = first
 	return &f, []peerWrap{
 		{"dek_rewrap_for_member", func(r proto.DEKRewrapRecipient) (proto.BaseResponse, string) {
 			response := HandleDEKRewrapForMember(f.deps, proto.DEKRewrapForMemberRequest{
@@ -42,6 +48,7 @@ func newPeerWraps(t *testing.T) (*archiveSelfFixture, []peerWrap) {
 				OtherAccountID: r.AccountID, OtherPublicKey: r.PublicKey,
 				OtherEncryptionPublicKey: r.EncryptionPublicKey, OtherEncryptionKeySignature: r.EncryptionKeySignature,
 				RotationStatements: r.RotationStatements, EnrollmentEvidence: r.EnrollmentEvidence,
+				EncryptionKeyEvidence: r.EncryptionKeyEvidence,
 			})
 			if !response.Success {
 				return response, ""
@@ -52,7 +59,7 @@ func newPeerWraps(t *testing.T) (*archiveSelfFixture, []peerWrap) {
 			// A good recipient in front: a refusal must cover the whole call.
 			response := HandleDEKUnwrapAndRewrapForMany(f.deps, proto.DEKUnwrapAndRewrapForManyRequest{
 				WrappedForMeB64: wrappedForMe, OwnerAccountID: archivePinOwner,
-				Recipients: []proto.DEKRewrapRecipient{vouchedRecipient(first, "33333333-3333-4333-8333-333333333333"), r},
+				Recipients: []proto.DEKRewrapRecipient{vouchedRecipient(first, statementFirst), r},
 			})
 			if !response.Success {
 				return response, ""
@@ -65,6 +72,7 @@ func newPeerWraps(t *testing.T) (*archiveSelfFixture, []peerWrap) {
 				RecipientAccountID: r.AccountID, RecipientPublicKey: r.PublicKey,
 				RecipientEncryptionPublicKey: r.EncryptionPublicKey, RecipientEncryptionKeySignature: r.EncryptionKeySignature,
 				RotationStatements: r.RotationStatements, EnrollmentEvidence: r.EnrollmentEvidence,
+				EncryptionKeyEvidence: r.EncryptionKeyEvidence,
 			})
 			if !response.Success {
 				return response, ""

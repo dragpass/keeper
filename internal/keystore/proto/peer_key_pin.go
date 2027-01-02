@@ -27,6 +27,10 @@ type PeerKeyPinInfo struct {
 	// State: with a trust file configured, the wrap actions ask for an
 	// enrollment proof whenever it is false.
 	KeyTransparencyVerified bool `json:"key_transparency_verified"`
+	// EncryptionKeyTransparencyVerified reports the same for the encryption
+	// key the pin accepts under that key. While it is false, a wrap under a
+	// trust file asks for encryption_key_evidence.
+	EncryptionKeyTransparencyVerified bool `json:"encryption_key_transparency_verified"`
 }
 
 // PeerKeyPinListRequest asks for every pin this owner holds on this device.

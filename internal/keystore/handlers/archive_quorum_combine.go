@@ -99,12 +99,13 @@ func combineArchiveForAccount(d Deps, orgID, decisionAccount string, req proto.A
 		}
 		accounts[i] = account
 		checks[i] = peerKeyPinCheck{
-			accountID:          archiveRegrantPinAccount(account),
-			recipient:          account,
-			observed:           crypto.AccountKeyFingerprint([]byte(recipient.PublicKey)),
-			publicKey:          recipient.PublicKey,
-			statements:         recipient.RotationStatements,
-			enrollmentEvidence: recipient.EnrollmentEvidence,
+			accountID:             archiveRegrantPinAccount(account),
+			recipient:             account,
+			observed:              crypto.AccountKeyFingerprint([]byte(recipient.PublicKey)),
+			publicKey:             recipient.PublicKey,
+			statements:            recipient.RotationStatements,
+			enrollmentEvidence:    recipient.EnrollmentEvidence,
+			encryptionKeyEvidence: recipient.EncryptionKeyEvidence,
 		}
 	}
 	// Every recipient is judged before the archive key is reassembled, so a

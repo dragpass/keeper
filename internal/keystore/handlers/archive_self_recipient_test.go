@@ -22,6 +22,7 @@ type archiveSelfFixture struct {
 	own        *crypto.KeyPair
 	staged     *crypto.KeyPair
 	foreign    *crypto.KeyPair
+	first      *crypto.KeyPair // set by newPeerWraps
 	wrappedB64 string
 	rewrapped  []proto.RewrappedShareInput
 }

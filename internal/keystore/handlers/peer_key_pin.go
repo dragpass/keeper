@@ -33,11 +33,12 @@ type peerKeyPinCheck struct {
 	accountID string
 	// recipient is the account the wrap is for, with the encryption key its
 	// signing key has to vouch for.
-	recipient          accountRecipient
-	observed           string
-	publicKey          string
-	statements         []proto.KeyRotationStatement
-	enrollmentEvidence *proto.KeyTransparencyEvidence
+	recipient             accountRecipient
+	observed              string
+	publicKey             string
+	statements            []proto.KeyRotationStatement
+	enrollmentEvidence    *proto.KeyTransparencyEvidence
+	encryptionKeyEvidence *proto.KeyTransparencyEvidence
 }
 
 // enforcePeerKeyPins runs the state machine for every recipient and, only if
@@ -55,8 +56,8 @@ type peerKeyPinCheck struct {
 //
 // A recipient whose accepted signing key does not vouch for the encryption key
 // in the request refuses the call as well (accountRecipient.encryptionKey),
-// and so does one that vouched for another encryption key before
-// (settlePeerEncryptionKey).
+// and so does one that vouched for another encryption key before or, with a
+// trust file, whose statement the log does not prove (settlePeerEncryptionKey).
 func enforcePeerKeyPins(
 	d Deps, ownerAccountID string, checks []peerKeyPinCheck,
 ) ([]string, proto.BaseResponse, bool) {
@@ -146,7 +147,8 @@ func enforcePeerKeyPins(
 		if err != nil {
 			return nil, commitmentFailure(d, err, errs.CodeResponse(errs.ErrCodeInternal, "failed to render the encryption key")), false
 		}
-		if resp, ok := settlePeerEncryptionKey(d, check.recipient, encryptionFingerprint, &outcome.Pin); !ok {
+		if resp, ok := settlePeerEncryptionKey(d, ownerAccountID, check.recipient, encryptionFingerprint,
+			&outcome.Pin, check.encryptionKeyEvidence); !ok {
 			return nil, resp, false
 		}
 		states[i] = string(outcome.State)
@@ -181,13 +183,14 @@ func loadPeerKeyPin(store keychain.SecretStore, ownerAccountID, peerAccountID st
 // stays behind.
 func pinInfo(ownerAccountID, accountID string, pin keychain.PeerKeyPin) proto.PeerKeyPinInfo {
 	return proto.PeerKeyPinInfo{
-		AccountID:               accountID,
-		Fingerprint:             pin.Fingerprint,
-		State:                   string(pin.State),
-		FirstSeenAt:             pin.FirstSeenAt,
-		LastSeenAt:              pin.LastSeenAt,
-		VerifiedAt:              pin.VerifiedAt,
-		KeyTransparencyVerified: pin.KeyTransparencyVerified(ownerAccountID, accountID),
+		AccountID:                         accountID,
+		Fingerprint:                       pin.Fingerprint,
+		State:                             string(pin.State),
+		FirstSeenAt:                       pin.FirstSeenAt,
+		LastSeenAt:                        pin.LastSeenAt,
+		VerifiedAt:                        pin.VerifiedAt,
+		KeyTransparencyVerified:           pin.KeyTransparencyVerified(ownerAccountID, accountID),
+		EncryptionKeyTransparencyVerified: pin.EncryptionKeyTransparencyVerified(ownerAccountID, accountID),
 	}
 }
 

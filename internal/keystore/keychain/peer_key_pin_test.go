@@ -300,6 +300,91 @@ func TestPeerKeyPin_OwnerScope(t *testing.T) {
 	}
 }
 
+// fullPin holds every field at its longest.
+func fullPin() PeerKeyPin {
+	signing, encryption := fingerprintOfLen('a'), fingerprintOfLen('b')
+	return PeerKeyPin{
+		V: PeerKeyPinVersion, Fingerprint: signing, State: PeerKeyPinStateVerified,
+		FirstSeenAt: 1758240000, LastSeenAt: 1758246000, VerifiedAt: 1758246000, LastRotationFingerprint: fingerprintOfLen('c'),
+		KeyTransparency: &PeerKeyTransparency{
+			OwnerAccountID: testOwnerA, AccountID: testPeer1, Fingerprint: signing,
+			Source: "account_key_enrollment", EnrollmentTrust: fingerprintOfLen('d'), VerifiedAt: 1758246000,
+		},
+		EncryptionKey: &PeerEncryptionKey{SigningFingerprint: signing, Fingerprint: encryption},
+		EncryptionKeyTransparency: &PeerEncryptionKeyTransparency{
+			OwnerAccountID: testOwnerA, AccountID: testPeer1,
+			SigningFingerprint: signing, Fingerprint: encryption, VerifiedAt: 1758246000,
+		},
+	}
+}
+
+func TestPeerKeyPin_EncryptionKeyWireFormatAndSize(t *testing.T) {
+	store := NewMemorySecretStore()
+	if err := SavePeerKeyPin(store, testOwnerA, testPeer1, fullPin()); err != nil {
+		t.Fatalf("a full pin is not storable: %v", err)
+	}
+	raw, err := store.Get(config.Service, PeerKeyPinAccount(testOwnerA, testPeer1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := fingerprintOfLen('a'), fingerprintOfLen('b')
+	want := `"encryption_key":{"signing_fingerprint":"` + a + `","fingerprint":"` + b + `"},` +
+		`"encryption_key_transparency":{"owner_account_id":"` + testOwnerA + `","account_id":"` + testPeer1 + `",` +
+		`"signing_fingerprint":"` + a + `","fingerprint":"` + b + `","verified_at":1758246000}}`
+	if !strings.HasSuffix(raw, want) {
+		t.Fatalf("pin = %s, want it to end with %s", raw, want)
+	}
+	// Room for a field or two more, well under what Windows stores.
+	if len(raw) > 1300 || len(raw) > PeerKeyPinMaxItemBytes {
+		t.Fatalf("a full pin takes %d bytes", len(raw))
+	}
+	got, err := GetPeerKeyPin(store, testOwnerA, testPeer1)
+	if err != nil || !got.EncryptionKeyTransparencyVerified(testOwnerA, testPeer1) {
+		t.Fatalf("the stored pin reads back as %+v, %v", got, err)
+	}
+
+	// A pin without them is written as before.
+	if err := SavePeerKeyPin(store, testOwnerA, testPeer2, testPin(a, PeerKeyPinStateTOFU)); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := store.Get(config.Service, PeerKeyPinAccount(testOwnerA, testPeer2)); err != nil || strings.Contains(raw, "encryption") {
+		t.Fatalf("pin = %s, %v", raw, err)
+	}
+}
+
+func TestPeerKeyPin_EncryptionKeyTransparencyVerified(t *testing.T) {
+	other := fingerprintOfLen('e')
+	for name, tc := range map[string]struct {
+		edit     func(*PeerKeyPin)
+		accepted bool // an encryption key still counts as accepted
+		verified bool
+	}{
+		"the pair":                            {func(*PeerKeyPin) {}, true, true},
+		"no proof of the signing key":         {func(p *PeerKeyPin) { p.KeyTransparency = nil }, true, true},
+		"no record":                           {func(p *PeerKeyPin) { p.EncryptionKeyTransparency = nil }, true, false},
+		"no accepted encryption key":          {func(p *PeerKeyPin) { p.EncryptionKey = nil }, false, false},
+		"another owner":                       {func(p *PeerKeyPin) { p.EncryptionKeyTransparency.OwnerAccountID = testOwnerB }, true, false},
+		"another account":                     {func(p *PeerKeyPin) { p.EncryptionKeyTransparency.AccountID = testPeer2 }, true, false},
+		"a record for another signing key":    {func(p *PeerKeyPin) { p.EncryptionKeyTransparency.SigningFingerprint = other }, true, false},
+		"a record for another encryption key": {func(p *PeerKeyPin) { p.EncryptionKeyTransparency.Fingerprint = other }, true, false},
+		"another accepted encryption key":     {func(p *PeerKeyPin) { p.EncryptionKey.Fingerprint = other }, true, false},
+		"a rotated signing key":               {func(p *PeerKeyPin) { p.Fingerprint = other }, false, false},
+		"accepted under another signing key":  {func(p *PeerKeyPin) { p.EncryptionKey.SigningFingerprint = other }, false, false},
+		"empty fingerprints": {func(p *PeerKeyPin) {
+			p.EncryptionKey.Fingerprint, p.EncryptionKeyTransparency.Fingerprint = "", ""
+		}, true, false},
+	} {
+		pin := fullPin()
+		tc.edit(&pin)
+		if _, ok := pin.AcceptedEncryptionKey(); ok != tc.accepted {
+			t.Errorf("%s: accepted = %t, want %t", name, ok, tc.accepted)
+		}
+		if got := pin.EncryptionKeyTransparencyVerified(testOwnerA, testPeer1); got != tc.verified {
+			t.Errorf("%s: verified = %t, want %t", name, got, tc.verified)
+		}
+	}
+}
+
 // failingIndexStore fails the index write and nothing else, which is the one
 // way a delete can half-succeed.
 type failingIndexStore struct {

@@ -1,13 +1,19 @@
 package handlers
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"maps"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/dragpass/keeper/config"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/keytransparency"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/testdouble"
 )
@@ -188,4 +194,332 @@ func TestPeerKeyChainEvaluateComparesTheEncryptionKey(t *testing.T) {
 		t.Fatalf("the wrap after the rotation: %s (%s)", response.Error, response.ErrorCode)
 	}
 	assertAcceptedEncryptionKey(t, mustGetPin(t, fixture.deps, pinOwnerA, pinPeer), next.pair, encryptionPublicOf(next.pair), "the wrap after the rotation")
+}
+
+// ─── the log proof of the encryption key ────────────────────────────────
+
+// provenPin is the pin of an account whose two keys the log proved.
+func provenPin(owner, account string, signing *crypto.KeyPair) keychain.PeerKeyPin {
+	signingFingerprint := crypto.AccountKeyFingerprint([]byte(signing.PublicKey))
+	encryptionFingerprint := crypto.AccountKeyFingerprint([]byte(encryptionPublicOf(signing)))
+	return keychain.PeerKeyPin{
+		Fingerprint: signingFingerprint, State: keychain.PeerKeyPinStateTOFU,
+		KeyTransparency: &keychain.PeerKeyTransparency{
+			OwnerAccountID: owner, AccountID: account, Fingerprint: signingFingerprint,
+			Source: keytransparency.StatementAccountKeyEnrollment, VerifiedAt: 1700000000,
+		},
+		EncryptionKey: &keychain.PeerEncryptionKey{SigningFingerprint: signingFingerprint, Fingerprint: encryptionFingerprint},
+		EncryptionKeyTransparency: &keychain.PeerEncryptionKeyTransparency{
+			OwnerAccountID: owner, AccountID: account,
+			SigningFingerprint: signingFingerprint, Fingerprint: encryptionFingerprint, VerifiedAt: 1700000000,
+		},
+	}
+}
+
+// signingProvenPin is the pin a log proof of the signing key alone leaves.
+func signingProvenPin(owner, account string, signing *crypto.KeyPair, source string) keychain.PeerKeyPin {
+	pin := provenPin(owner, account, signing)
+	pin.KeyTransparency.Source = source
+	pin.EncryptionKey, pin.EncryptionKeyTransparency = nil, nil
+	return pin
+}
+
+func checkpointOf(t *testing.T, store keychain.SecretStore) string {
+	t.Helper()
+	value, err := store.Get(config.Service, config.KeyTransparencyAnchorAccount)
+	if err != nil && !errors.Is(err, keychain.ErrSecretNotFound) {
+		t.Fatal(err)
+	}
+	return value
+}
+
+// Every wrap to a peer asks for the proof, takes only the one for exactly this
+// account, signing key, encryption key and label, and asks no second time. The
+// wrong proofs are all valid proofs of leaves of the same log.
+func TestAWrapNeedsTheLogProofOfTheEncryptionKey(t *testing.T) {
+	f, wraps := newPeerWraps(t)
+	peer, other := newTrustKey(t), newTrustKey(t)
+	secondPEM, secondSignature := secondEncryptionKey(t, peer.pair, statementPeer)
+	signature, err := base64.StdEncoding.DecodeString(vouchFor(peer.pair, statementPeer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherLabel, err := keytransparency.EncodeAccountEncryptionKeyStatement(statementPeer, peer.fingerprint,
+		crypto.AccountKeyFingerprint([]byte(encryptionPublicOf(peer.pair))), "another-label", []byte(peer.pair.PublicKey), signature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proofs, trust := signedAccountEvidence(t,
+		encryptionKeyStatementFor(t, peer.pair, statementPeer),
+		encryptionKeyStatementFor(t, peer.pair, statementFirst),
+		encryptionKeyStatementFor(t, other.pair, statementPeer),
+		encryptionKeyStatementOf(t, peer.pair, statementPeer, secondPEM, secondSignature),
+		otherLabel,
+		enrollmentStatementFor(t, peer, statementPeer),
+	)
+	forged := proofs[0]
+	forged.LeafIndex = 1
+	f.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
+
+	for _, source := range []string{keytransparency.StatementAccountKeyEnrollment, keytransparency.StatementMLSLeafBinding} {
+		for _, wrap := range wraps {
+			seedPin(t, f.store, archivePinOwner, statementFirst, provenPin(archivePinOwner, statementFirst, f.first))
+			seedPin(t, f.store, archivePinOwner, statementPeer, signingProvenPin(archivePinOwner, statementPeer, peer.pair, source))
+			recipient := vouchedRecipient(peer.pair, statementPeer)
+			for name, evidence := range map[string]*proto.KeyTransparencyEvidence{
+				"no proof":                          nil,
+				"a proof for another account":       &proofs[1],
+				"a proof for another signing key":   &proofs[2],
+				"a proof for another key":           &proofs[3],
+				"a proof for another label":         &proofs[4],
+				"the enrollment proof":              &proofs[5],
+				"a proof for another leaf position": &forged,
+			} {
+				recipient.EncryptionKeyEvidence = evidence
+				before, checkpoint := pinsOf(f.store), checkpointOf(t, f.store)
+				response, wrapped := wrap.call(recipient)
+				if response.Success || response.ErrorCode != string(errs.ErrCodeKeyTransparencyUnverified) || response.Data != nil || wrapped != "" {
+					t.Fatalf("%s with %s (%s) = %+v, want key_transparency_unverified", wrap.name, name, source, response)
+				}
+				if !maps.Equal(before, pinsOf(f.store)) {
+					t.Fatalf("%s with %s: a refused wrap wrote a pin", wrap.name, name)
+				}
+				if checkpointOf(t, f.store) != checkpoint {
+					t.Fatalf("%s with %s: a refused proof moved the checkpoint", wrap.name, name)
+				}
+			}
+
+			recipient.EncryptionKeyEvidence = &proofs[0]
+			if response, _ := wrap.call(recipient); !response.Success {
+				t.Fatalf("%s with the proof (%s): %s (%s)", wrap.name, source, response.Error, response.ErrorCode)
+			}
+			if pin := mustGetPin(t, f.deps, archivePinOwner, statementPeer); !pin.EncryptionKeyTransparencyVerified(archivePinOwner, statementPeer) ||
+				pin.KeyTransparency.Source != source {
+				t.Fatalf("%s: pin = %+v", wrap.name, pin)
+			}
+			recipient.EncryptionKeyEvidence = nil
+			if response, _ := wrap.call(recipient); !response.Success {
+				t.Fatalf("%s, the proof already recorded: %s (%s)", wrap.name, response.Error, response.ErrorCode)
+			}
+		}
+	}
+}
+
+// A proof under a checkpoint that does not extend the accepted one is a fork,
+// and the accepted checkpoint stays.
+func TestAnEncryptionKeyProofUnderAnotherHistoryIsAFork(t *testing.T) {
+	peer := newTrustKey(t)
+	statement := encryptionKeyStatementFor(t, peer.pair, pinPeer)
+	enrollment := enrollmentStatementFor(t, peer, pinPeer)
+	_, trust := signedAccountEvidence(t, statement)
+	anchored, _ := signedAccountEvidence(t, statement, enrollment)
+	older, _ := signedAccountEvidence(t, statement)
+	sameSize, _ := signedAccountEvidence(t, enrollment, statement)
+	larger, _ := signedAccountEvidence(t, statement, enrollment, enrollment)
+
+	fixture := newWrapFixture(t)
+	fixture.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
+	if response := wrapWithProofs(fixture.deps, fixture.wrapped, peer, &anchored[1], &anchored[0]); !response.Success {
+		t.Fatalf("the first proofs: %s (%s)", response.Error, response.ErrorCode)
+	}
+	seedPin(t, fixture.deps.Store, pinOwnerA, pinPeer, signingProvenPin(pinOwnerA, pinPeer, peer.pair, keytransparency.StatementAccountKeyEnrollment))
+	before, checkpoint := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer), checkpointOf(t, fixture.deps.Store)
+	for name, evidence := range map[string]proto.KeyTransparencyEvidence{
+		"a smaller tree": older[0], "another tree of the same size": sameSize[1], "a larger tree without a consistency proof": larger[0],
+	} {
+		response := wrapWithProofs(fixture.deps, fixture.wrapped, peer, nil, &evidence)
+		if response.Success || response.ErrorCode != string(errs.ErrCodeKeyTransparencyFork) {
+			t.Errorf("%s = %+v, want key_transparency_fork", name, response)
+		}
+		if after := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer); !reflect.DeepEqual(after, before) || checkpointOf(t, fixture.deps.Store) != checkpoint {
+			t.Errorf("%s changed the pin or the checkpoint", name)
+		}
+	}
+}
+
+// A trust file that is unusable now refuses what would need a new proof and
+// nothing that was proven before, as for the signing key.
+func TestAnUnusableTrustFileRefusesOnlyAnUnprovenEncryptionKey(t *testing.T) {
+	peer := newTrustKey(t)
+	proofs, _ := signedAccountEvidence(t, encryptionKeyStatementFor(t, peer.pair, pinPeer))
+	fixture := newWrapFixture(t)
+	fixture.deps.KeyTransparency = invalidGate()
+
+	seedPin(t, fixture.deps.Store, pinOwnerA, pinPeer, signingProvenPin(pinOwnerA, pinPeer, peer.pair, keytransparency.StatementAccountKeyEnrollment))
+	before := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer)
+	for name, evidence := range map[string]*proto.KeyTransparencyEvidence{"no proof": nil, "a proof": &proofs[0]} {
+		response := wrapWithProofs(fixture.deps, fixture.wrapped, peer, nil, evidence)
+		if response.Success || response.ErrorCode != string(errs.ErrCodeKeyTransparencyTrustInvalid) {
+			t.Fatalf("%s = %+v, want key_transparency_trust_invalid", name, response)
+		}
+		if after := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer); !reflect.DeepEqual(after, before) {
+			t.Fatalf("%s: the refusal changed the pin", name)
+		}
+	}
+
+	seedPin(t, fixture.deps.Store, pinOwnerA, pinPeer, provenPin(pinOwnerA, pinPeer, peer.pair))
+	if response := wrapTo(fixture.deps, fixture.wrapped, peer, nil); !response.Success {
+		t.Fatalf("a proven pair: %s (%s)", response.Error, response.ErrorCode)
+	}
+	if pin := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer); !pin.EncryptionKeyTransparencyVerified(pinOwnerA, pinPeer) {
+		t.Fatal("the recorded proof was dropped")
+	}
+}
+
+// A second encryption key is refused as one before its proof is looked at,
+// however valid that is.
+func TestASecondEncryptionKeyIsRefusedWithAValidProof(t *testing.T) {
+	peer := newTrustKey(t)
+	secondPEM, secondSignature := secondEncryptionKey(t, peer.pair, pinPeer)
+	proofs, trust := signedAccountEvidence(t, encryptionKeyStatementOf(t, peer.pair, pinPeer, secondPEM, secondSignature))
+	fixture := newWrapFixture(t)
+	fixture.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
+	seedPin(t, fixture.deps.Store, pinOwnerA, pinPeer, provenPin(pinOwnerA, pinPeer, peer.pair))
+	before := fixture.deps.Store.(*testdouble.MemorySecretStore).Snapshot()
+	request := evaluateRequest(peer, secondPEM, secondSignature)
+	request.EncryptionKeyEvidence = &proofs[0]
+	assertSecondKeyRefused(t, HandlePeerKeyChainEvaluate(fixture.deps, request), "evaluate")
+	assertSecondKeyRefused(t, HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
+		WrappedForMeB64: fixture.wrapped, OwnerAccountID: pinOwnerA, OtherAccountID: pinPeer, OtherPublicKey: peer.pair.PublicKey,
+		OtherEncryptionPublicKey: secondPEM, OtherEncryptionKeySignature: secondSignature, EncryptionKeyEvidence: &proofs[0],
+	}), "dek_rewrap_for_member")
+	after := fixture.deps.Store.(*testdouble.MemorySecretStore).Snapshot()
+	delete(before, config.Service+"|"+config.PeerKeyOwnerAccount)
+	delete(after, config.Service+"|"+config.PeerKeyOwnerAccount)
+	if !maps.Equal(before, after) {
+		t.Fatal("a refusal wrote a pin or a checkpoint")
+	}
+}
+
+// One recipient without a proof refuses the batch: no pin is written for the
+// ones that had theirs, while the checkpoint they verified under stays.
+func TestOneUnprovenEncryptionKeyRefusesTheWholeBatch(t *testing.T) {
+	first, second := newTrustKey(t), newTrustKey(t)
+	proofs, trust := signedAccountEvidence(t,
+		enrollmentStatementFor(t, first, pinPeer), encryptionKeyStatementFor(t, first.pair, pinPeer),
+		enrollmentStatementFor(t, second, pinPeer2), encryptionKeyStatementFor(t, second.pair, pinPeer2),
+	)
+	fixture := newWrapFixture(t)
+	store := fixture.deps.Store.(*testdouble.MemorySecretStore)
+	fixture.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
+	one, two := vouchedRecipient(first.pair, pinPeer), vouchedRecipient(second.pair, pinPeer2)
+	one.EnrollmentEvidence, one.EncryptionKeyEvidence = &proofs[0], &proofs[1]
+	two.EnrollmentEvidence = &proofs[2]
+	wrap := func(recipients ...proto.DEKRewrapRecipient) proto.BaseResponse {
+		return HandleDEKUnwrapAndRewrapForMany(fixture.deps, proto.DEKUnwrapAndRewrapForManyRequest{
+			WrappedForMeB64: fixture.wrapped, OwnerAccountID: pinOwnerA, Recipients: recipients,
+		})
+	}
+	refused := wrap(one, two)
+	if refused.Success || refused.ErrorCode != string(errs.ErrCodeKeyTransparencyUnverified) || refused.Data != nil {
+		t.Fatalf("batch = %+v, want key_transparency_unverified", refused)
+	}
+	if pins := pinsOf(store); len(pins) != 0 {
+		t.Fatalf("a refused batch wrote pins: %v", pins)
+	}
+	if checkpointOf(t, store) == "" {
+		t.Fatal("the checkpoint of the verified proofs was not kept")
+	}
+	two.EncryptionKeyEvidence = &proofs[3]
+	if response := wrap(one, two); !response.Success {
+		t.Fatalf("batch with every proof: %s (%s)", response.Error, response.ErrorCode)
+	}
+	one.EnrollmentEvidence, one.EncryptionKeyEvidence, two.EnrollmentEvidence, two.EncryptionKeyEvidence = nil, nil, nil, nil
+	if response := wrap(one, two); !response.Success {
+		t.Fatalf("batch of proven pairs: %s (%s)", response.Error, response.ErrorCode)
+	}
+}
+
+// The evaluation asks for the same proof under the same condition, and a wrap
+// after it needs none.
+func TestPeerKeyChainEvaluateNeedsTheLogProofOfTheEncryptionKey(t *testing.T) {
+	peer := newTrustKey(t)
+	proofs, trust := signedAccountEvidence(t, enrollmentStatementFor(t, peer, pinPeer), encryptionKeyStatementFor(t, peer.pair, pinPeer))
+	for _, requireTransparency := range []bool{false, true} {
+		fixture := newWrapFixture(t)
+		store := fixture.deps.Store.(*testdouble.MemorySecretStore)
+		fixture.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
+		request := evaluateRequest(peer, encryptionPublicOf(peer.pair), vouchFor(peer.pair, pinPeer))
+		request.RequireTransparency = requireTransparency
+		request.EnrollmentEvidence = &proofs[0]
+		assertRefused(t, HandlePeerKeyChainEvaluate(fixture.deps, request), errs.ErrCodeKeyTransparencyUnverified, "evaluate without the proof")
+		if pins := pinsOf(store); len(pins) != 0 {
+			t.Fatalf("a refused evaluation wrote a pin: %v", pins)
+		}
+
+		request.EncryptionKeyEvidence = &proofs[1]
+		data := evaluateData(t, HandlePeerKeyChainEvaluate(fixture.deps, request))
+		if data.EncryptionKeyFingerprint != crypto.AccountKeyFingerprint([]byte(encryptionPublicOf(peer.pair))) || data.TransparencyVerified != requireTransparency {
+			t.Fatalf("evaluate = %+v", data)
+		}
+		if response := wrapTo(fixture.deps, fixture.wrapped, peer, nil); !response.Success {
+			t.Fatalf("the wrap after it: %s (%s)", response.Error, response.ErrorCode)
+		}
+		// Without the encryption fields the record is carried.
+		evaluateData(t, HandlePeerKeyChainEvaluate(fixture.deps, evaluateRequest(peer, "", "")))
+		if pin := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer); !pin.EncryptionKeyTransparencyVerified(pinOwnerA, pinPeer) {
+			t.Fatalf("the proof was not carried: %+v", pin)
+		}
+	}
+}
+
+// Without a trust file nothing is asked. A record for exactly this pair is
+// kept for the day there is one again, and any other is dropped.
+func TestWithoutATrustFileOnlyAMatchingEncryptionKeyProofIsKept(t *testing.T) {
+	peer := newTrustKey(t)
+	matching := provenPin(pinOwnerA, pinPeer, peer.pair)
+	stale := signingProvenPin(pinOwnerA, pinPeer, peer.pair, keytransparency.StatementAccountKeyEnrollment)
+	stale.EncryptionKeyTransparency = &keychain.PeerEncryptionKeyTransparency{
+		OwnerAccountID: pinOwnerA, AccountID: pinPeer, SigningFingerprint: peer.fingerprint,
+		Fingerprint: crypto.AccountKeyFingerprint([]byte("another key")), VerifiedAt: 1700000000,
+	}
+	for _, tc := range []struct {
+		name string
+		pin  keychain.PeerKeyPin
+		want *keychain.PeerEncryptionKeyTransparency
+	}{{"matching", matching, matching.EncryptionKeyTransparency}, {"another pair", stale, nil}} {
+		fixture := newWrapFixture(t)
+		seedPin(t, fixture.deps.Store, pinOwnerA, pinPeer, tc.pin)
+		if response := wrapTo(fixture.deps, fixture.wrapped, peer, nil); !response.Success {
+			t.Fatalf("%s: %s (%s)", tc.name, response.Error, response.ErrorCode)
+		}
+		if got := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer).EncryptionKeyTransparency; !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%s: the record is %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The client fetches a proof on this flag, so both answers always carry it.
+func TestPinGetAndListReportTheEncryptionKeyProof(t *testing.T) {
+	deps, _, store := newTestDeps(t)
+	proven, unproven := newTrustKey(t), newTrustKey(t)
+	seedPin(t, store, pinOwnerA, pinPeer, provenPin(pinOwnerA, pinPeer, proven.pair))
+	seedPin(t, store, pinOwnerA, pinPeer2, signingProvenPin(pinOwnerA, pinPeer2, unproven.pair, keytransparency.StatementMLSLeafBinding))
+	want := map[string]bool{pinPeer: true, pinPeer2: false}
+	check := func(what string, info proto.PeerKeyPinInfo) {
+		t.Helper()
+		encoded, err := json.Marshal(info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.EncryptionKeyTransparencyVerified != want[info.AccountID] || !info.KeyTransparencyVerified ||
+			!strings.Contains(string(encoded), `"encryption_key_transparency_verified":`) {
+			t.Errorf("%s = %s", what, encoded)
+		}
+	}
+	for account := range want {
+		response := HandlePeerKeyPinGet(deps, proto.PeerKeyPinGetRequest{OwnerAccountID: pinOwnerA, AccountID: account})
+		if !response.Success {
+			t.Fatal(response.Error)
+		}
+		check("get", *response.Data.(proto.PeerKeyPinGetResponseData).Pin)
+	}
+	listed := HandlePeerKeyPinList(deps, proto.PeerKeyPinListRequest{OwnerAccountID: pinOwnerA})
+	pins := listed.Data.(proto.PeerKeyPinListResponseData).Pins
+	if len(pins) != len(want) {
+		t.Fatalf("listed %d pins", len(pins))
+	}
+	for _, pin := range pins {
+		check("list", pin)
+	}
 }

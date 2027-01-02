@@ -119,12 +119,13 @@ func HandleDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequest) proto
 	// re-serialization of the parsed key: the Extension and the server hash
 	// the same bytes, and re-encoding here would quietly break the match.
 	pinStates, pinResp, ok := enforcePeerKeyPins(d, req.OwnerAccountID, []peerKeyPinCheck{{
-		accountID:          req.OtherAccountID,
-		recipient:          other,
-		observed:           crypto.AccountKeyFingerprint([]byte(req.OtherPublicKey)),
-		publicKey:          req.OtherPublicKey,
-		statements:         req.RotationStatements,
-		enrollmentEvidence: req.EnrollmentEvidence,
+		accountID:             req.OtherAccountID,
+		recipient:             other,
+		observed:              crypto.AccountKeyFingerprint([]byte(req.OtherPublicKey)),
+		publicKey:             req.OtherPublicKey,
+		statements:            req.RotationStatements,
+		enrollmentEvidence:    req.EnrollmentEvidence,
+		encryptionKeyEvidence: req.EncryptionKeyEvidence,
 	}})
 	if !ok {
 		return pinResp
@@ -226,12 +227,13 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 		}
 		accounts[i] = account
 		checks[i] = peerKeyPinCheck{
-			accountID:          recipient.AccountID,
-			recipient:          account,
-			observed:           crypto.AccountKeyFingerprint([]byte(recipient.PublicKey)),
-			publicKey:          recipient.PublicKey,
-			statements:         recipient.RotationStatements,
-			enrollmentEvidence: recipient.EnrollmentEvidence,
+			accountID:             recipient.AccountID,
+			recipient:             account,
+			observed:              crypto.AccountKeyFingerprint([]byte(recipient.PublicKey)),
+			publicKey:             recipient.PublicKey,
+			statements:            recipient.RotationStatements,
+			enrollmentEvidence:    recipient.EnrollmentEvidence,
+			encryptionKeyEvidence: recipient.EncryptionKeyEvidence,
 		}
 		if recipient.AccountID != "" {
 			pinEnforced = true

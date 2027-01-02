@@ -25,13 +25,20 @@ const secondEncryptionKeyMessage = "the account's signing key vouches for anothe
 // persist. The caller has verified the signing key's statement for it. On a
 // refusal the caller writes no pin.
 //
+// With a trust file the log has to prove that statement too, whatever proved
+// the signing key: an MLS leaf proves only that one. A proof recorded for
+// exactly this pair of keys is enough, also while the trust file is unusable,
+// as it is for the signing key (requirePeerKeyProof).
+//
 // This Keeper's own account is skipped: its encryption key comes from the
 // keychain, not from a server.
 func settlePeerEncryptionKey(
-	d Deps, recipient accountRecipient, fingerprint string, pin *keychain.PeerKeyPin,
+	d Deps, owner string, recipient accountRecipient, fingerprint string,
+	pin *keychain.PeerKeyPin, evidence *proto.KeyTransparencyEvidence,
 ) (proto.BaseResponse, bool) {
+	settled := proto.BaseResponse{Success: true}
 	if recipient.own != nil {
-		return proto.BaseResponse{Success: true}, true
+		return settled, true
 	}
 	if accepted, ok := pin.AcceptedEncryptionKey(); ok && accepted != fingerprint {
 		d.Logger.Println("peer encryption key refused: the pinned signing key vouched for another one before")
@@ -40,5 +47,20 @@ func settlePeerEncryptionKey(
 	// A new record, never a write through the pointer: pin is a shallow copy
 	// of the stored one.
 	pin.EncryptionKey = &keychain.PeerEncryptionKey{SigningFingerprint: pin.Fingerprint, Fingerprint: fingerprint}
-	return proto.BaseResponse{Success: true}, true
+	account := recipient.named.accountID
+	if pin.EncryptionKeyTransparencyVerified(owner, account) {
+		return settled, true
+	}
+	pin.EncryptionKeyTransparency = nil
+	if !d.KeyTransparency.Required() {
+		return settled, true
+	}
+	if err := verifyEncryptionKeyTransparency(d, recipient, pin.Fingerprint, fingerprint, evidence); err != nil {
+		return keyTransparencyRefusal(d, err), false
+	}
+	pin.EncryptionKeyTransparency = &keychain.PeerEncryptionKeyTransparency{
+		OwnerAccountID: owner, AccountID: account,
+		SigningFingerprint: pin.Fingerprint, Fingerprint: fingerprint, VerifiedAt: d.Now().Unix(),
+	}
+	return settled, true
 }

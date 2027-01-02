@@ -360,12 +360,13 @@ func archiveUnwrapAndRewrap(d Deps, req proto.ArchiveUnwrapAndRewrapRequest) pro
 			return recipientFailure(d, err, "recipient public key", "recipient_public_key")
 		}
 		if _, pinResp, ok := enforcePeerKeyPins(d, req.OwnerAccountID, []peerKeyPinCheck{{
-			accountID:          archiveRegrantPinAccount(recipient),
-			recipient:          recipient,
-			observed:           crypto.AccountKeyFingerprint([]byte(req.RecipientPublicKey)),
-			publicKey:          req.RecipientPublicKey,
-			statements:         req.RotationStatements,
-			enrollmentEvidence: req.EnrollmentEvidence,
+			accountID:             archiveRegrantPinAccount(recipient),
+			recipient:             recipient,
+			observed:              crypto.AccountKeyFingerprint([]byte(req.RecipientPublicKey)),
+			publicKey:             req.RecipientPublicKey,
+			statements:            req.RotationStatements,
+			enrollmentEvidence:    req.EnrollmentEvidence,
+			encryptionKeyEvidence: req.EncryptionKeyEvidence,
 		}}); !ok {
 			return pinResp
 		}

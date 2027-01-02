@@ -73,6 +73,33 @@ func verifyAccountEnrollmentTransparency(
 	return err
 }
 
+// verifyEncryptionKeyTransparency checks the log proof that the peer's signing
+// key vouched for the encryption key. The expected leaf is rebuilt from the
+// request, whose statement the caller has verified, so a proof for another
+// account, key or label is a proof of other bytes.
+func verifyEncryptionKeyTransparency(
+	d Deps, recipient accountRecipient, signingFingerprint, encryptionFingerprint string, evidence *proto.KeyTransparencyEvidence,
+) error {
+	trust, err := usableTrust(d)
+	if err != nil {
+		return err
+	}
+	if trust == nil || evidence == nil {
+		return keytransparency.ErrInvalidCheckpoint
+	}
+	signature, err := base64.StdEncoding.DecodeString(recipient.named.encryptionKeySignature)
+	if err != nil {
+		return keytransparency.ErrInvalidCheckpoint
+	}
+	expected, err := keytransparency.EncodeAccountEncryptionKeyStatement(recipient.named.accountID, signingFingerprint,
+		encryptionFingerprint, string(crypto.AccountEncryptionKey.Algorithm()), []byte(recipient.named.publicKey), signature)
+	if err != nil {
+		return keytransparency.ErrInvalidCheckpoint
+	}
+	_, err = keytransparency.VerifyAndPersistEvidence(d.Store, *trust, *evidence, expected)
+	return err
+}
+
 func enrollmentRooted(d Deps, pin *keychain.PeerKeyPin, owner, account string) bool {
 	return d.KeyTransparency.Trust != nil && d.KeyTransparency.Trust.ConfigDigest != "" && pin != nil &&
 		pin.KeyTransparencyVerified(owner, account) && pin.KeyTransparency.EnrollmentTrust == d.KeyTransparency.Trust.ConfigDigest
