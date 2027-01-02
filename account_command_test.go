@@ -185,7 +185,7 @@ func TestAccountCommandTakesThePasswordAsTyped(t *testing.T) {
 		if err := r.command.run(); err != nil {
 			t.Fatal(err)
 		}
-		if r.keeper.typed[0] != accountTestChallenge+":"+want {
+		if len(r.keeper.typed) == 0 || r.keeper.typed[0] != accountTestChallenge+":"+want {
 			t.Errorf("a typed line of %d bytes was changed", len(typed))
 		}
 	}
