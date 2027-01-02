@@ -58,6 +58,19 @@ func startReissueProcess(t *testing.T) *reissueProcess {
 		return testdouble.SavePersonalDEKCommitment(store, operatorTestAccount, dek)
 	})
 	p.encryptedDEK = passwordWrap(t, reissueTestPassword, dek)
+	// The stored bundle names the same DEK, as every bundle of the account does.
+	bundle, err := recoverykey.BuildBundle([]byte(p.accountKey.PrivateKey), []byte(encryptionOf(p.accountKey.PublicKey).PrivateKey),
+		keychain.PersonalDEKCommitment(operatorTestAccount, dek))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapKey, err := recoverykey.DeriveWrapKey([]byte(operatorTestKey), "operator-alice", recoverykey.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.wrapped, err = crypto.AESGCMEncryptBase64(rand.Reader, wrapKey, bundle); err != nil {
+		t.Fatal(err)
+	}
 	p.call(t, "/v1/auth/login/restore-device-master", map[string]any{"password": reissueTestPassword, "encrypted_dek_b64": p.encryptedDEK})
 	return p
 }
@@ -155,9 +168,8 @@ func (p *reissueProcess) openReissued(t *testing.T, data map[string]any) *crypto
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Either bundle carries on the commitment of the one it came from.
-	signing, encryption, _, err := recoverykey.ParseBundle(opened)
-	if err != nil || string(signing) != p.accountKey.PrivateKey || string(encryption) != encryptionOf(p.accountKey.PublicKey).PrivateKey {
+	signing, encryption, commitment, err := recoverykey.ParseBundle(opened)
+	if err != nil || commitment != keychain.PersonalDEKCommitment(operatorTestAccount, bytes.Repeat([]byte{0x22}, 32)) || string(signing) != p.accountKey.PrivateKey || string(encryption) != encryptionOf(p.accountKey.PublicKey).PrivateKey {
 		t.Fatal("the new bundle does not hold the account's keys")
 	}
 	accountKey, err := crypto.AccountSigningKey.ParsePrivate(p.accountKey.PrivateKey)
