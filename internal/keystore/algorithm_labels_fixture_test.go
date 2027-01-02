@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
@@ -75,6 +76,17 @@ func TestAlgorithmLabelsFixtureRoles(t *testing.T) {
 	pair, err := crypto.GenerateRSAKeyPair()
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A role that is asked without a key answers as its keys do.
+	for name, role := range map[string]crypto.PEMRole{"archive_key": crypto.ArchiveKey, "archive_session_key": crypto.ArchiveSessionKey} {
+		for _, label := range append(append([]string{}, fixture.Labels.Envelope...), append(fixture.UnknownWrapLabels, fixture.Labels.Wrap...)...) {
+			if role.AcceptsEnvelope(label) != slices.Contains(fixture.RecipientRoles[name].Envelope, label) {
+				t.Errorf("%s: AcceptsEnvelope(%q) = %t", name, label, role.AcceptsEnvelope(label))
+			}
+		}
+	}
+	if crypto.ServerKey.AcceptsEnvelope(fixture.Labels.Envelope[0]) {
+		t.Error("a server key takes envelopes")
 	}
 	type recipient interface{ WrapAlgorithm() crypto.Algorithm }
 	parsers := map[string]func() (recipient, error){

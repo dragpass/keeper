@@ -827,6 +827,7 @@ func TestArchiveSplitRetryRefusesAnUnlabelledRecord(t *testing.T) {
 		"no wrapping_alg":      func(s *proto.WrappedShare) { s.WrappingAlg = "" },
 		"no proof_key_alg":     func(s *proto.WrappedShare) { s.ProofKeyAlg = "" },
 		"unknown wrapping_alg": func(s *proto.WrappedShare) { s.WrappingAlg = "x" },
+		"a grant's label":      func(s *proto.WrappedShare) { s.WrappingAlg = wrapLabel },
 	} {
 		for _, kind := range splitKinds() {
 			t.Run(kind+"/"+name, func(t *testing.T) {

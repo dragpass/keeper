@@ -260,7 +260,7 @@ func readArchiveSplitResult(store keychain.SecretStore, slot keychain.ArchiveKey
 	// A record of a Keeper that did not label its shares. The server refuses
 	// such a share, so the operation is cancelled and split again.
 	for _, share := range result.Shares {
-		if !crypto.KnownWrapLabel(share.WrappingAlg) || !crypto.ShareProofKey.Accepts(share.ProofKeyAlg) {
+		if !crypto.ArchiveKey.AcceptsEnvelope(share.WrappingAlg) || !crypto.ShareProofKey.Accepts(share.ProofKeyAlg) {
 			return none, errArchiveSplitJournalInconsistent
 		}
 	}

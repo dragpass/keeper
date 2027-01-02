@@ -207,6 +207,8 @@ type PEMRole struct {
 	// exactBits is the only modulus size accepted; 0 means any size of at
 	// least minKeyBits.
 	exactBits int
+	// envelopes: HybridWrap envelopes are made to keys of this role.
+	envelopes bool
 }
 
 // The roles whose keys are a PublicKey. An account's two keys have roles and
@@ -219,9 +221,9 @@ var (
 	// RootKey: the key that signs the server key set.
 	RootKey = PEMRole{name: "root key"}
 	// ArchiveKey: an org or account archive key.
-	ArchiveKey = PEMRole{name: "archive key"}
+	ArchiveKey = PEMRole{name: "archive key", envelopes: true}
 	// ArchiveSessionKey: a quorum session key.
-	ArchiveSessionKey = PEMRole{name: "archive session key", exactBits: 2048}
+	ArchiveSessionKey = PEMRole{name: "archive session key", exactBits: 2048, envelopes: true}
 )
 
 // ParsePublic parses a PEM public key and refuses one the role does not
@@ -242,6 +244,12 @@ func (r PEMRole) ParsePublic(publicKeyPEM string) (*PublicKey, error) {
 // has longer values for those (PublicKey.SealedSize).
 func (r PEMRole) SealedSize() int {
 	return max(r.exactBits, minKeyBits) / 8
+}
+
+// AcceptsEnvelope reports whether label is one an envelope to a key of this
+// role can have, for a place that holds the envelope and not the key.
+func (r PEMRole) AcceptsEnvelope(label string) bool {
+	return r.envelopes && label == string(RSAOAEPSHA256AES256GCM)
 }
 
 func (r PEMRole) acceptsBits(bits int) bool {
