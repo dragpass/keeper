@@ -11,8 +11,29 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
+	"github.com/dragpass/keeper/internal/keystore/proto"
 )
+
+// A test rebuilds a log leaf from the statement, so the statement of one
+// account has to be the same bytes at every call.
+func TestEncryptionKeySignatureIsTheSameAtEveryCall(t *testing.T) {
+	pair, err := crypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const other = "22222222-2222-4222-8222-222222222222"
+	if EncryptionKeySignature(pair, AccountID) != EncryptionKeySignature(pair, AccountID) {
+		t.Fatal("one account's statement changed between two calls")
+	}
+	for _, account := range []string{AccountID, other} {
+		if _, err := proto.VerifyAccountEncryptionKey(account, pair.PublicKey, EncryptionPairOf(pair.PublicKey).PublicKey,
+			string(crypto.AccountEncryptionKey.Algorithm()), EncryptionKeySignature(pair, account)); err != nil {
+			t.Fatalf("the statement for %s does not verify: %v", account, err)
+		}
+	}
+}
 
 func TestMemoryLogger_PrintlnCaptured(t *testing.T) {
 	l := NewMemoryLogger()

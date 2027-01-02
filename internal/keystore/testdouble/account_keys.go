@@ -16,7 +16,12 @@ const AccountID = "11111111-2222-4333-8444-555555555555"
 var (
 	encryptionPairsMu sync.Mutex
 	encryptionPairs   = map[string]*crypto.KeyPair{}
+
+	encryptionKeySignaturesMu sync.Mutex
+	encryptionKeySignatures   = map[encryptionKeySignatureKey]string{}
 )
+
+type encryptionKeySignatureKey struct{ signingPublicPEM, accountID string }
 
 // EncryptionPairOf returns the encryption pair of the account whose signing
 // public key PEM is given, the same one at every call. A test that holds an
@@ -36,8 +41,22 @@ func EncryptionPairOf(signingPublicPEM string) *crypto.KeyPair {
 }
 
 // EncryptionKeySignature is the signing pair's statement that
-// EncryptionPairOf of it is accountID's encryption key.
+// EncryptionPairOf of it is accountID's encryption key, the same one at every
+// call. An account signs it once and the server stores it; a second signature
+// would be other bytes, since RSA-PSS is salted, and so another log leaf.
 func EncryptionKeySignature(signing *crypto.KeyPair, accountID string) string {
+	id := encryptionKeySignatureKey{signing.PublicKey, accountID}
+	encryptionKeySignaturesMu.Lock()
+	defer encryptionKeySignaturesMu.Unlock()
+	if signature, ok := encryptionKeySignatures[id]; ok {
+		return signature
+	}
+	signature := signEncryptionKey(signing, accountID)
+	encryptionKeySignatures[id] = signature
+	return signature
+}
+
+func signEncryptionKey(signing *crypto.KeyPair, accountID string) string {
 	key, err := crypto.AccountSigningKey.ParsePrivate(signing.PrivateKey)
 	if err != nil {
 		panic(err)
