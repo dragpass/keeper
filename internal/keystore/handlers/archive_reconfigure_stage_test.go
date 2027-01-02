@@ -496,7 +496,7 @@ func TestOrdinaryArchiveOperationsIgnoreReconfigurationPrivateKey(t *testing.T) 
 		call func() proto.BaseResponse
 	}{
 		{"ordinary unwrap", func() proto.BaseResponse {
-			return archiveUnwrapAndRewrap(d, proto.ArchiveUnwrapAndRewrapRequest{OrgID: testOrgA, WrappedForArchiveB64: wrapToArchive(t, target.PublicKey, sessionTestDEK()), RecipientPublicKey: target.PublicKey})
+			return archiveUnwrapAndRewrap(d, proto.ArchiveUnwrapAndRewrapRequest{OrgID: testOrgA, WrappedForArchiveB64: wrapToArchive(t, target.PublicKey, sessionTestDEK()), WrappingAlg: wrapLabel, RecipientPublicKey: target.PublicKey})
 		}},
 		{"rotation begin", func() proto.BaseResponse {
 			return HandleArchiveKeyRotateBegin(d, proto.ArchiveKeyRotateBeginRequest{OrgID: testOrgA})
@@ -505,7 +505,7 @@ func TestOrdinaryArchiveOperationsIgnoreReconfigurationPrivateKey(t *testing.T) 
 			return HandleArchiveKeyRotateCommit(d, proto.ArchiveKeyRotateCommitRequest{OrgID: testOrgA, ExpectedFingerprint: target.Fingerprint})
 		}},
 		{"share rewrap", func() proto.BaseResponse {
-			return rewrapArchiveShare(d, proto.ArchiveShareRewrapRequest{WrappedKey: wrapped, Ciphertext: ciphertext, SessionPublicKey: target.PublicKey})
+			return rewrapArchiveShare(d, proto.ArchiveShareRewrapRequest{WrappedKey: wrapped, Ciphertext: ciphertext, WrappingAlg: envelopeLabel, SessionPublicKey: target.PublicKey})
 		}},
 		{"ordinary combine", func() proto.BaseResponse { return archiveQuorumCombineAndRewrap(d, testOrgA, combine) }},
 	} {

@@ -50,6 +50,7 @@ func TestPeerKeyOwner_RecordedOnFirstUse(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -89,6 +90,7 @@ func TestPeerKeyOwner_SelfWrapRecordsNothing(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: fixture.wrapped,
+		WrappingAlg:     wrapLabel,
 		OtherPublicKey:  fixture.ownPublicKey,
 	})
 	if !resp.Success {
@@ -110,6 +112,7 @@ func TestPeerKeyOwner_MismatchRefusesEveryAction(t *testing.T) {
 	// Owner A binds the device and pins its peer.
 	first := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -128,6 +131,7 @@ func TestPeerKeyOwner_MismatchRefusesEveryAction(t *testing.T) {
 		{"dek_rewrap_for_member", func() proto.BaseResponse {
 			return HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 				WrappedForMeB64:             fixture.wrapped,
+				WrappingAlg:                 wrapLabel,
 				OtherPublicKey:              intruderKey.pair.PublicKey,
 				OtherEncryptionPublicKey:    encryptionPublicOf(intruderKey.pair),
 				OtherEncryptionKeySignature: vouchFor(intruderKey.pair, pinPeer),
@@ -138,6 +142,7 @@ func TestPeerKeyOwner_MismatchRefusesEveryAction(t *testing.T) {
 		{"dek_unwrap_and_rewrap_for_many", func() proto.BaseResponse {
 			return HandleDEKUnwrapAndRewrapForMany(fixture.deps, proto.DEKUnwrapAndRewrapForManyRequest{
 				WrappedForMeB64: fixture.wrapped,
+				WrappingAlg:     wrapLabel,
 				OwnerAccountID:  pinOwnerB,
 				Recipients: []proto.DEKRewrapRecipient{
 					vouchedRecipient(intruderKey.pair, pinPeer),
@@ -215,6 +220,7 @@ func TestPeerKeyOwner_EmptyNamespaceAttackIsRefused(t *testing.T) {
 	// Lie one on its own is already refused: same owner, swapped key.
 	sameOwner := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              attacker.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(attacker.pair),
 		OtherEncryptionKeySignature: vouchFor(attacker.pair, pinPeer),
@@ -229,6 +235,7 @@ func TestPeerKeyOwner_EmptyNamespaceAttackIsRefused(t *testing.T) {
 	// nothing was ever written to.
 	bothLies := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              attacker.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(attacker.pair),
 		OtherEncryptionKeySignature: vouchFor(attacker.pair, pinPeer),
@@ -265,6 +272,7 @@ func TestHandlePeerKeyOwnerReset(t *testing.T) {
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -317,6 +325,7 @@ func TestPeerKeyOwner_ForgetDoesNotUnbindTheDevice(t *testing.T) {
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),

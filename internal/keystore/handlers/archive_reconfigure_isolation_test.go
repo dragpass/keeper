@@ -80,7 +80,7 @@ func signedArchiveRegrant(t *testing.T, f *auditFixture, operation, sourcePublic
 	if err := f.store.Set(config.Service, config.DeviceID, device); err != nil {
 		t.Fatal(err)
 	}
-	req := proto.ArchiveUnwrapAndRewrapRequest{OrgID: f.v.OrgID, OwnerAccountID: f.v.AccountID, RecipientPublicKey: f.pubPEM, GrantContext: legacyContext(f.v), WrappedForArchiveB64: f.wrapToMe(t, sourcePublic, legacyContext(f.v))}
+	req := proto.ArchiveUnwrapAndRewrapRequest{OrgID: f.v.OrgID, OwnerAccountID: f.v.AccountID, RecipientPublicKey: f.pubPEM, GrantContext: legacyContext(f.v), WrappedForArchiveB64: f.wrapToMe(t, sourcePublic, legacyContext(f.v)), WrappingAlg: wrapLabel}
 	if operation == "archive_rotation" {
 		req = rotationRecipient(t, req, archivePinMember)
 		if err := keychain.OrgArchiveStagingSlot(f.v.OrgID).SavePublic(f.store, f.pubPEM); err != nil {

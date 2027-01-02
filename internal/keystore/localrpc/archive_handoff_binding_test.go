@@ -12,7 +12,7 @@ import (
 func TestArchiveHandoffRouteBindsNamedArchiveRecipient(t *testing.T) {
 	server, _ := newChatTestServer(t)
 	key := routeKeypair(t)
-	body, err := json.Marshal(map[string]any{"org_id": routeOwner, "owner_account_id": routeOwner, "archive_recipient_account_id": routePeer, "account_archive_public_key": key.PublicKey, "wrapped_for_archive_b64": "AA=="})
+	body, err := json.Marshal(map[string]any{"org_id": routeOwner, "owner_account_id": routeOwner, "archive_recipient_account_id": routePeer, "account_archive_public_key": key.PublicKey, "wrapping_alg": wrapLabel, "wrapped_for_archive_b64": "AA=="})
 	if err != nil {
 		t.Fatal(err)
 	}

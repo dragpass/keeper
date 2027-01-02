@@ -21,6 +21,7 @@ func TestPendingKeyRewrapRefusesCallerChosenTarget(t *testing.T) {
 	}
 	request := proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		WrappingAlg:     wrapLabel,
 		OtherPublicKey:  f.pubPEM,
 	}
 	if response := HandleDEKRewrapToPendingKey(f.deps, request); response.Success {
@@ -36,11 +37,14 @@ func TestPendingKeyRewrapRefusesCallerChosenTarget(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("Keeper-held pending key refused: %s", response.ErrorCode)
 	}
+	if label := response.Data.(proto.DEKRewrapForMemberResponseData).WrappingAlg; label != wrapLabel {
+		t.Fatalf("the rewrap is labelled %q", label)
+	}
 	out, err := base64.StdEncoding.DecodeString(response.Data.(proto.DEKRewrapForMemberResponseData).EncryptedForOtherB64)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := unwrapGrant(encryptionPrivateOf(t, pending.PublicKey), out, nil); err != nil {
+	if _, err := unwrapGrant(encryptionPrivateOf(t, pending.PublicKey), out, wrapLabel, nil); err != nil {
 		t.Fatalf("the rewrap does not open with the pending encryption key: %v", err)
 	}
 }

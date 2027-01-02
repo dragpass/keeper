@@ -36,7 +36,7 @@ func TestArchiveDirectMissingAuthorityHasNoEffects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := proto.ArchiveUnwrapAndRewrapRequest{WrappedForArchiveB64: base64.StdEncoding.EncodeToString(ciphertext), RecipientPublicKey: recipient.PublicKey, RecipientEncryptionPublicKey: encryptionPublicOf(recipient), RecipientEncryptionKeySignature: vouchFor(recipient, archivePinMember), OwnerAccountID: archivePinOwner, RecipientAccountID: archivePinMember}
+	req := proto.ArchiveUnwrapAndRewrapRequest{WrappedForArchiveB64: base64.StdEncoding.EncodeToString(ciphertext), WrappingAlg: wrapLabel, RecipientPublicKey: recipient.PublicKey, RecipientEncryptionPublicKey: encryptionPublicOf(recipient), RecipientEncryptionKeySignature: vouchFor(recipient, archivePinMember), OwnerAccountID: archivePinOwner, RecipientAccountID: archivePinMember}
 	before := store.Snapshot()
 	response := HandleArchiveUnwrapAndRewrap(d, req)
 	if response.Success || response.Data != nil {
@@ -61,7 +61,7 @@ func TestArchiveDirectPreparedSignedRoundTrip(t *testing.T) {
 	if err := keychain.SaveArchivePrivateKey(f.store, archive.PrivateKey); err != nil {
 		t.Fatal(err)
 	}
-	req := proto.ArchiveUnwrapAndRewrapRequest{OrgID: f.v.OrgID, OwnerAccountID: f.v.AccountID, RecipientAccountID: archivePinMember, RecipientPublicKey: f.pubPEM, RecipientEncryptionPublicKey: encryptionPublicOf(f.pair), RecipientEncryptionKeySignature: vouchFor(f.pair, archivePinMember), GrantContext: legacyContext(f.v), WrappedForArchiveB64: f.wrapToMe(t, archive.PublicKey, legacyContext(f.v))}
+	req := proto.ArchiveUnwrapAndRewrapRequest{OrgID: f.v.OrgID, OwnerAccountID: f.v.AccountID, RecipientAccountID: archivePinMember, RecipientPublicKey: f.pubPEM, RecipientEncryptionPublicKey: encryptionPublicOf(f.pair), RecipientEncryptionKeySignature: vouchFor(f.pair, archivePinMember), GrantContext: legacyContext(f.v), WrappedForArchiveB64: f.wrapToMe(t, archive.PublicKey, legacyContext(f.v)), WrappingAlg: wrapLabel}
 	prepared := HandleGroupRewrapPrepare(f.deps, proto.GroupRewrapPrepareRequest{Operation: "archive_member_regrant", SourceKind: "stored_archive", TokenID: "66666666-6666-4666-8666-666666666666", SessionIssuedAtNanos: 123, Archive: &req})
 	if !prepared.Success {
 		t.Fatalf("archive preparation refused: %s", prepared.ErrorCode)
@@ -106,7 +106,7 @@ func TestArchiveDirectPreparedSignedRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	priv := encryptionPrivateOf(t, f.pubPEM)
-	actual, err := unwrapGrant(priv, encrypted, legacyContext(f.v))
+	actual, err := unwrapGrant(priv, encrypted, wrapLabel, legacyContext(f.v))
 	if err != nil || !bytes.Equal(actual, mustHex(t, f.v.GroupDEKHex)) {
 		t.Fatal("authorized archive result changed the DEK")
 	}

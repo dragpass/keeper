@@ -12,6 +12,7 @@ func GroupRewrapMemberRequestDigest(req DEKRewrapForMemberRequest) ([32]byte, er
 	canonical, err := json.Marshal(struct {
 		Domain                      string                   `json:"domain"`
 		WrappedForMeB64             string                   `json:"wrapped_for_me_b64"`
+		WrappingAlg                 string                   `json:"wrapping_alg"`
 		OtherPublicKey              string                   `json:"other_public_key"`
 		OtherEncryptionPublicKey    string                   `json:"other_encryption_public_key"`
 		OtherEncryptionKeySignature string                   `json:"other_encryption_key_signature"`
@@ -24,6 +25,7 @@ func GroupRewrapMemberRequestDigest(req DEKRewrapForMemberRequest) ([32]byte, er
 	}{
 		Domain:                      "dragpass:group-rewrap-member-request:v1",
 		WrappedForMeB64:             req.WrappedForMeB64,
+		WrappingAlg:                 req.WrappingAlg,
 		OtherPublicKey:              req.OtherPublicKey,
 		OtherEncryptionPublicKey:    req.OtherEncryptionPublicKey,
 		OtherEncryptionKeySignature: req.OtherEncryptionKeySignature,
@@ -46,6 +48,7 @@ func GroupRewrapManyRequestDigest(req DEKUnwrapAndRewrapForManyRequest) ([32]byt
 	canonical, err := json.Marshal(struct {
 		Domain              string               `json:"domain"`
 		WrappedForMeB64     string               `json:"wrapped_for_me_b64"`
+		WrappingAlg         string               `json:"wrapping_alg"`
 		SourceHandle        string               `json:"source_handle"`
 		Recipients          []DEKRewrapRecipient `json:"recipients"`
 		OwnerAccountID      string               `json:"owner_account_id"`
@@ -54,6 +57,7 @@ func GroupRewrapManyRequestDigest(req DEKUnwrapAndRewrapForManyRequest) ([32]byt
 	}{
 		Domain:              "dragpass:group-rewrap-many-request:v1",
 		WrappedForMeB64:     req.WrappedForMeB64,
+		WrappingAlg:         req.WrappingAlg,
 		SourceHandle:        req.SourceHandle,
 		Recipients:          req.Recipients,
 		OwnerAccountID:      req.OwnerAccountID,

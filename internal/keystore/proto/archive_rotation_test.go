@@ -13,8 +13,8 @@ import (
 func TestArchiveRotationWireVectors(t *testing.T) {
 	account, org, op, session, grant, group, device := "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000005", "00000000-0000-4000-8000-000000000006", "00000000-0000-4000-8000-000000000007"
 	r := ArchiveRotationRequest{OrgID: org, OperationID: op, SessionID: session, ConfigDigest: strings.Repeat("1", 64),
-		Shares: []RotationShare{{account, 1, "d2s=", "Y3Q="}, {device, 2, "d2s=", "Y3Q="}},
-		Grants: []RotationGrant{{ID: grant, GroupID: group, Version: 1, Wrapped: base64.StdEncoding.EncodeToString(make([]byte, 256)), Policy: GrantPolicyLegacy}}}
+		Shares: []RotationShare{{account, 1, "d2s=", "Y3Q=", envelopeLabel}, {device, 2, "d2s=", "Y3Q=", envelopeLabel}},
+		Grants: []RotationGrant{{ID: grant, GroupID: group, Version: 1, Wrapped: base64.StdEncoding.EncodeToString(make([]byte, 256)), WrappingAlg: wrapLabel, Policy: GrantPolicyLegacy}}}
 	d, err := r.Commitment(account, strings.Repeat("2", 64))
 	if err != nil {
 		t.Fatal(err)

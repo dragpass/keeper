@@ -80,7 +80,7 @@ func (f archiveSelfFixture) withStrictPeers(t *testing.T) archiveSelfFixture {
 
 func (f archiveSelfFixture) combine(publicKey string) proto.BaseResponse {
 	return archiveQuorumCombineAndRewrap(f.deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
-		RewrappedShares: f.rewrapped, WrappedOldDEKB64: f.wrappedB64,
+		RewrappedShares: f.rewrapped, WrappedOldDEKB64: f.wrappedB64, WrappingAlg: wrapLabel,
 		OwnerAccountID: archivePinOwner,
 		Recipients:     []proto.DEKRewrapRecipient{{AccountID: archivePinOwner, PublicKey: publicKey}},
 	})
@@ -88,7 +88,7 @@ func (f archiveSelfFixture) combine(publicKey string) proto.BaseResponse {
 
 func (f archiveSelfFixture) regrant(publicKey string) proto.BaseResponse {
 	return archiveUnwrapAndRewrap(f.deps, proto.ArchiveUnwrapAndRewrapRequest{
-		WrappedForArchiveB64: f.wrappedB64, RecipientPublicKey: publicKey,
+		WrappedForArchiveB64: f.wrappedB64, WrappingAlg: wrapLabel, RecipientPublicKey: publicKey,
 		OwnerAccountID: archivePinOwner, RecipientAccountID: archivePinOwner,
 	})
 }

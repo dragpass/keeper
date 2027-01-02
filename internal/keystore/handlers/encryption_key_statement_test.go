@@ -44,7 +44,7 @@ func newPeerWraps(t *testing.T) (*archiveSelfFixture, []peerWrap) {
 	return &f, []peerWrap{
 		{"dek_rewrap_for_member", func(r proto.DEKRewrapRecipient) (proto.BaseResponse, string) {
 			response := HandleDEKRewrapForMember(f.deps, proto.DEKRewrapForMemberRequest{
-				WrappedForMeB64: wrappedForMe, OwnerAccountID: archivePinOwner,
+				WrappedForMeB64: wrappedForMe, WrappingAlg: wrapLabel, OwnerAccountID: archivePinOwner,
 				OtherAccountID: r.AccountID, OtherPublicKey: r.PublicKey,
 				OtherEncryptionPublicKey: r.EncryptionPublicKey, OtherEncryptionKeySignature: r.EncryptionKeySignature,
 				RotationStatements: r.RotationStatements, EnrollmentEvidence: r.EnrollmentEvidence,
@@ -58,7 +58,7 @@ func newPeerWraps(t *testing.T) (*archiveSelfFixture, []peerWrap) {
 		{"dek_unwrap_and_rewrap_for_many", func(r proto.DEKRewrapRecipient) (proto.BaseResponse, string) {
 			// A good recipient in front: a refusal must cover the whole call.
 			response := HandleDEKUnwrapAndRewrapForMany(f.deps, proto.DEKUnwrapAndRewrapForManyRequest{
-				WrappedForMeB64: wrappedForMe, OwnerAccountID: archivePinOwner,
+				WrappedForMeB64: wrappedForMe, WrappingAlg: wrapLabel, OwnerAccountID: archivePinOwner,
 				Recipients: []proto.DEKRewrapRecipient{vouchedRecipient(first, statementFirst), r},
 			})
 			if !response.Success {
@@ -68,7 +68,7 @@ func newPeerWraps(t *testing.T) (*archiveSelfFixture, []peerWrap) {
 		}},
 		{"archive_unwrap_and_rewrap", func(r proto.DEKRewrapRecipient) (proto.BaseResponse, string) {
 			response := archiveUnwrapAndRewrap(f.deps, proto.ArchiveUnwrapAndRewrapRequest{
-				WrappedForArchiveB64: f.wrappedB64, OwnerAccountID: archivePinOwner,
+				WrappedForArchiveB64: f.wrappedB64, WrappingAlg: wrapLabel, OwnerAccountID: archivePinOwner,
 				RecipientAccountID: r.AccountID, RecipientPublicKey: r.PublicKey,
 				RecipientEncryptionPublicKey: r.EncryptionPublicKey, RecipientEncryptionKeySignature: r.EncryptionKeySignature,
 				RotationStatements: r.RotationStatements, EnrollmentEvidence: r.EnrollmentEvidence,
@@ -81,7 +81,7 @@ func newPeerWraps(t *testing.T) (*archiveSelfFixture, []peerWrap) {
 		}},
 		{"archive_quorum_combine_and_rewrap", func(r proto.DEKRewrapRecipient) (proto.BaseResponse, string) {
 			response := archiveQuorumCombineAndRewrap(f.deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
-				RewrappedShares: f.rewrapped, WrappedOldDEKB64: f.wrappedB64,
+				RewrappedShares: f.rewrapped, WrappedOldDEKB64: f.wrappedB64, WrappingAlg: wrapLabel,
 				OwnerAccountID: archivePinOwner, Recipients: []proto.DEKRewrapRecipient{r},
 			})
 			if !response.Success {
@@ -98,7 +98,7 @@ func opensWith(t *testing.T, private *crypto.PrivateKey, wrapped string) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = unwrapGrant(private, raw, nil)
+	_, err = unwrapGrant(private, raw, wrapLabel, nil)
 	return err == nil
 }
 
@@ -209,9 +209,9 @@ func TestAGrantToTheSigningKeyDoesNotOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: base64.StdEncoding.EncodeToString(grant)})
+	response := HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: base64.StdEncoding.EncodeToString(grant), WrappingAlg: wrapLabel})
 	assertRefused(t, response, errs.ErrCodeCryptoFailure, "a grant wrapped to the signing key")
-	if response := HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: wrapForStoredKey(t, signingPEM)}); !response.Success {
+	if response := HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: wrapForStoredKey(t, signingPEM), WrappingAlg: wrapLabel}); !response.Success {
 		t.Fatalf("a grant wrapped to the encryption key: %s", response.Error)
 	}
 }
@@ -247,6 +247,7 @@ func TestRewrapCommitmentsNameTheEncryptionKey(t *testing.T) {
 	archive, _ := crypto.GenerateRSAKeyPair()
 	request := proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		WrappingAlg:     wrapLabel,
 		OwnerAccountID:  f.v.AccountID, GrantContext: legacyContext(f.v),
 		Recipients: []proto.DEKRewrapRecipient{
 			{PublicKey: f.pubPEM}, vouchedRecipient(peer, statementPeer), {PublicKey: archive.PublicKey, OrgArchive: true},
@@ -312,7 +313,7 @@ func TestAStoppedRotationPromotionIsAnsweredWithResume(t *testing.T) {
 	}
 	before := store.Snapshot()
 
-	assertRefused(t, HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: wrapForStoredKey(t, signingPEM)}),
+	assertRefused(t, HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: wrapForStoredKey(t, signingPEM), WrappingAlg: wrapLabel}),
 		errs.ErrCodeAccountKeyRotationPending, "opening a grant")
 	assertRefused(t, HandleSignChallengeToken(deps, proto.SignChallengeTokenRequest{ChallengeToken: "c", Signature: "s"}),
 		errs.ErrCodeAccountKeyRotationPending, "signing a challenge")
@@ -336,7 +337,7 @@ func TestAStoppedRotationPromotionIsAnsweredWithResume(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("resuming the promotion: %s (%s)", response.Error, response.ErrorCode)
 	}
-	if response := HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: wrapForStoredKey(t, staged.PublicKey)}); !response.Success {
+	if response := HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: wrapForStoredKey(t, staged.PublicKey), WrappingAlg: wrapLabel}); !response.Success {
 		t.Fatalf("opening a grant after the resume: %s", response.Error)
 	}
 }

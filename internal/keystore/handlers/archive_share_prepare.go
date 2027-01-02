@@ -9,6 +9,9 @@ import (
 
 // Preparation records identities and a digest, never a private key or share.
 func HandleArchiveSharePrepare(d Deps, r proto.ArchiveSharePrepareRequest) proto.BaseResponse {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	deny := func() proto.BaseResponse {
 		return errs.CodeResponse(errs.ErrCodeNotFound, "archive share authorization unavailable")
 	}
@@ -72,6 +75,9 @@ func HandleArchiveSharePrepare(d Deps, r proto.ArchiveSharePrepareRequest) proto
 // Dispatch holds requestMu through verification and cryptography. The online
 // request happens between preparation and execution, outside that lock.
 func HandleArchiveShareRewrap(d Deps, req proto.ArchiveShareRewrapRequest) proto.BaseResponse {
+	if err := req.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	deny := func() proto.BaseResponse {
 		return errs.CodeResponse(errs.ErrCodeNotFound, "archive share authorization unavailable")
 	}

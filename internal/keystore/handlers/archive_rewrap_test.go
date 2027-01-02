@@ -34,8 +34,8 @@ func TestHandleArchiveUnwrapAndRewrap_Validation(t *testing.T) {
 		name string
 		req  proto.ArchiveUnwrapAndRewrapRequest
 	}{
-		{"missing wrapped", proto.ArchiveUnwrapAndRewrapRequest{RecipientPublicKey: "-----BEGIN PUBLIC KEY-----\nx\n-----END PUBLIC KEY-----"}},
-		{"missing recipient", proto.ArchiveUnwrapAndRewrapRequest{WrappedForArchiveB64: base64.StdEncoding.EncodeToString([]byte("x"))}},
+		{"missing wrapped", proto.ArchiveUnwrapAndRewrapRequest{WrappingAlg: wrapLabel, RecipientPublicKey: "-----BEGIN PUBLIC KEY-----\nx\n-----END PUBLIC KEY-----"}},
+		{"missing recipient", proto.ArchiveUnwrapAndRewrapRequest{WrappedForArchiveB64: base64.StdEncoding.EncodeToString([]byte("x")), WrappingAlg: wrapLabel}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,6 +55,7 @@ func TestHandleArchiveUnwrapAndRewrap_MissingArchiveSlot(t *testing.T) {
 	recipientKP, _ := crypto.GenerateRSAKeyPair()
 	resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 		WrappedForArchiveB64: base64.StdEncoding.EncodeToString([]byte("doesnt-matter")),
+		WrappingAlg:          wrapLabel,
 		RecipientPublicKey:   recipientKP.PublicKey,
 	})
 	if resp.Success {
@@ -100,6 +101,7 @@ func TestHandleArchiveUnwrapAndRewrap_RoundTrip(t *testing.T) {
 
 	resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 		WrappedForArchiveB64: base64.StdEncoding.EncodeToString(wrappedForArchive),
+		WrappingAlg:          wrapLabel,
 		RecipientPublicKey:   memberKP.PublicKey,
 	})
 	if !resp.Success {
@@ -158,6 +160,7 @@ func TestHandleArchiveUnwrapAndRewrap_NoRawInResponse(t *testing.T) {
 
 	resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 		WrappedForArchiveB64: base64.StdEncoding.EncodeToString(wrappedForArchive),
+		WrappingAlg:          wrapLabel,
 		RecipientPublicKey:   memberKP.PublicKey,
 	})
 	if !resp.Success {

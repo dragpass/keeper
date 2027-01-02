@@ -25,6 +25,7 @@ func TestGroupRewrapPrepareBindsStoredMemberSourceWithoutWrapping(t *testing.T) 
 		TokenID: "66666666-6666-4666-8666-666666666666", SessionIssuedAtNanos: 123,
 		Member: proto.DEKRewrapForMemberRequest{
 			WrappedForMeB64:             f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+			WrappingAlg:                 wrapLabel,
 			OtherPublicKey:              target.PublicKey,
 			OtherEncryptionPublicKey:    encryptionPublicOf(target),
 			OtherEncryptionKeySignature: vouchFor(target, "77777777-7777-4777-8777-777777777777"),
@@ -69,6 +70,7 @@ func TestGroupRewrapPrepareBindsEntireBatchWithoutWrapping(t *testing.T) {
 		TokenID: "66666666-6666-4666-8666-666666666666", SessionIssuedAtNanos: 123,
 		Many: &proto.DEKUnwrapAndRewrapForManyRequest{
 			WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+			WrappingAlg:     wrapLabel,
 			OwnerAccountID:  f.v.AccountID, GrantContext: legacyContext(f.v),
 			Recipients: []proto.DEKRewrapRecipient{
 				vouchedRecipient(first, "77777777-7777-4777-8777-777777777777"),

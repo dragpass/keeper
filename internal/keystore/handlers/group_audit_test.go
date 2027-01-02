@@ -172,7 +172,7 @@ func (f *auditFixture) wrapToMe(t *testing.T, pubPEM string, gc *proto.GrantCont
 
 func (f *auditFixture) openWith(t *testing.T, grant string, gc *proto.GrantContext) string {
 	t.Helper()
-	resp := HandleGroupSessionOpen(f.deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: grant, GrantContext: gc})
+	resp := HandleGroupSessionOpen(f.deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: grant, WrappingAlg: wrapLabel, GrantContext: gc})
 	if !resp.Success {
 		t.Fatalf("open: %s %s", resp.ErrorCode, resp.Error)
 	}
@@ -255,7 +255,7 @@ func TestAuditGrantLabelCannotBeDowngradedOrMoved(t *testing.T) {
 	legacyGrant, _ := wrapGrant(pub, mustHex(t, v.GroupDEKHex), nil)
 	open := func(grant []byte, gc *proto.GrantContext) proto.BaseResponse {
 		return HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{
-			EncryptedGroupDEK: base64.StdEncoding.EncodeToString(grant), GrantContext: gc,
+			EncryptedGroupDEK: base64.StdEncoding.EncodeToString(grant), WrappingAlg: wrapLabel, GrantContext: gc,
 		})
 	}
 	// An audit-only grant presented as legacy, with no context, or with any
@@ -316,7 +316,7 @@ func TestAuditGrantRewrapsKeepTheLabel(t *testing.T) {
 	}
 
 	member := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: mineB64, OtherPublicKey: peer.PublicKey, OtherEncryptionPublicKey: encryptionPublicOf(peer), OtherEncryptionKeySignature: vouchFor(peer, pinPeer), GrantContext: audit,
+		WrappedForMeB64: mineB64, WrappingAlg: wrapLabel, OtherPublicKey: peer.PublicKey, OtherEncryptionPublicKey: encryptionPublicOf(peer), OtherEncryptionKeySignature: vouchFor(peer, pinPeer), GrantContext: audit,
 		OwnerAccountID: pinOwnerA, OtherAccountID: pinPeer,
 	})
 	if !member.Success {
@@ -325,7 +325,7 @@ func TestAuditGrantRewrapsKeepTheLabel(t *testing.T) {
 	checkLabeled("dek_rewrap_for_member", peerPriv, member.Data.(proto.DEKRewrapForMemberResponseData).EncryptedForOtherB64)
 
 	many := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
-		WrappedForMeB64: mineB64, Recipients: archiveRecipient(peer.PublicKey), GrantContext: audit,
+		WrappedForMeB64: mineB64, WrappingAlg: wrapLabel, Recipients: archiveRecipient(peer.PublicKey), GrantContext: audit,
 	})
 	if !many.Success {
 		t.Fatalf("rewrap for many: %+v", many)
@@ -334,7 +334,7 @@ func TestAuditGrantRewrapsKeepTheLabel(t *testing.T) {
 
 	// Without the context the audit grant does not even open for a rewrap.
 	refused := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: mineB64, OtherPublicKey: peer.PublicKey, OtherEncryptionPublicKey: encryptionPublicOf(peer), OtherEncryptionKeySignature: vouchFor(peer, pinPeer),
+		WrappedForMeB64: mineB64, WrappingAlg: wrapLabel, OtherPublicKey: peer.PublicKey, OtherEncryptionPublicKey: encryptionPublicOf(peer), OtherEncryptionKeySignature: vouchFor(peer, pinPeer),
 		OwnerAccountID: pinOwnerA, OtherAccountID: pinPeer,
 	})
 	if refused.Success {
@@ -679,6 +679,7 @@ func TestAuditGrantKeepsTheLabelThroughRecoveryAndArchiveRegrants(t *testing.T) 
 			ChallengeToken: "server-challenge", Signature: "server-signature",
 			RecoveryHandle: prepared.RecoveryHandle, ServerKeyVersion: 1,
 			EncryptedGroupDEK: base64.StdEncoding.EncodeToString(wrapped),
+			WrappingAlg:       wrapLabel,
 		}
 		if response := HandleDEKRewrapWithOldKeyToSelf(stage.deps, request); response.Success {
 			t.Fatal("audit grant rewrapped without its context")
@@ -710,6 +711,7 @@ func TestAuditGrantKeepsTheLabelThroughRecoveryAndArchiveRegrants(t *testing.T) 
 		member, _ := crypto.GenerateRSAKeyPair()
 		req := proto.ArchiveUnwrapAndRewrapRequest{
 			WrappedForArchiveB64: base64.StdEncoding.EncodeToString(wrapped),
+			WrappingAlg:          wrapLabel,
 			RecipientPublicKey:   member.PublicKey,
 		}
 		if resp := archiveUnwrapAndRewrap(deps, req); resp.Success {
@@ -755,7 +757,7 @@ func TestAuditGrantKeepsTheLabelThroughAQuorumRegrant(t *testing.T) {
 	wrapped, _ := wrapGrant(cryptotest.Public(archivePub), mustHex(t, v.GroupDEKHex), audit)
 	member, _ := crypto.GenerateRSAKeyPair()
 	resp := archiveQuorumCombineAndRewrap(deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
-		RewrappedShares: rewrapped, WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrapped),
+		RewrappedShares: rewrapped, WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrapped), WrappingAlg: wrapLabel,
 		OwnerAccountID: archivePinOwner, Recipients: namedRecipients(member), GrantContext: audit,
 	})
 	if !resp.Success {

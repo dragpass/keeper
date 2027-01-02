@@ -8,13 +8,23 @@ type DEKRewrapWithOldKeyToSelfRequest struct {
 	Signature         string `json:"signature"`
 	RecoveryHandle    string `json:"recovery_handle"`
 	EncryptedGroupDEK string `json:"encrypted_group_dek"`
-	ServerKeyVersion  uint   `json:"server_key_version,omitempty"`
+	// WrappingAlg is the label of EncryptedGroupDEK.
+	WrappingAlg      string `json:"wrapping_alg"`
+	ServerKeyVersion uint   `json:"server_key_version,omitempty"`
 	// GrantContext (0.0.58, optional) names the version this grant belongs to
 	// and the policy it was wrapped under; absent is legacy (empty OAEP label).
 	GrantContext *GrantContext `json:"grant_context,omitempty"`
 }
 
+// ValidateWrappingAlg checks the label next to the wrap to open.
+func (r DEKRewrapWithOldKeyToSelfRequest) ValidateWrappingAlg() error {
+	return requireWrapLabel(r.WrappingAlg, "wrapping_alg")
+}
+
 func (r DEKRewrapWithOldKeyToSelfRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	if err := requireString(r.ChallengeToken, "challenge_token"); err != nil {
 		return err
 	}
@@ -35,6 +45,7 @@ type DEKRewrapWithOldKeyResponseData struct {
 	// RSA-OAEP-SHA256-wrapped with the new encryption key. Stored as-is
 	// in the server group_member_deks.encrypted_group_dek.
 	NewEncryptedGroupDEK string `json:"new_encrypted_group_dek"`
+	WrappingAlg          string `json:"wrapping_alg"`
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -79,6 +90,7 @@ type GroupDEKGenerateAndOpenResponseData struct {
 	GroupHandle       string `json:"group_handle"`
 	ExpiresAtMs       int64  `json:"expires_at_ms"`
 	EncryptedForMeB64 string `json:"encrypted_for_me_b64"`
+	WrappingAlg       string `json:"wrapping_alg"`
 }
 
 // DEKRewrapForMemberRequest — unwraps my wrapped Group DEK with the
@@ -104,6 +116,8 @@ type GroupDEKGenerateAndOpenResponseData struct {
 // holds and open bound tokens offline.
 type DEKRewrapForMemberRequest struct {
 	WrappedForMeB64 string `json:"wrapped_for_me_b64"`
+	// WrappingAlg is the label of WrappedForMeB64.
+	WrappingAlg string `json:"wrapping_alg"`
 	// OtherPublicKey is the recipient's signing key (PEM), which the pin
 	// knows. The wrap goes to OtherEncryptionPublicKey, which a peer's signing
 	// key has to vouch for with OtherEncryptionKeySignature
@@ -136,7 +150,15 @@ type DEKRewrapForMemberRequest struct {
 	GrantContext *GrantContext `json:"grant_context,omitempty"`
 }
 
+// ValidateWrappingAlg checks the label next to the wrap to open.
+func (r DEKRewrapForMemberRequest) ValidateWrappingAlg() error {
+	return requireWrapLabel(r.WrappingAlg, "wrapping_alg")
+}
+
 func (r DEKRewrapForMemberRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	if _, err := requireBase64(r.WrappedForMeB64, "wrapped_for_me_b64"); err != nil {
 		return err
 	}
@@ -178,6 +200,7 @@ func (r DEKRewrapForMemberRequest) Validate() error {
 
 type DEKRewrapForMemberResponseData struct {
 	EncryptedForOtherB64 string `json:"encrypted_for_other_b64"`
+	WrappingAlg          string `json:"wrapping_alg"`
 	// PinEnforced is false when the request named no account, so the caller
 	// can tell "the pin passed" from "no pin was consulted".
 	PinEnforced bool `json:"pin_enforced"`
@@ -202,6 +225,7 @@ type DEKRewrapForMemberResponseData struct {
 // payload that still sends only it decodes to no recipients and is refused.
 type DEKUnwrapAndRewrapForManyRequest struct {
 	WrappedForMeB64 string               `json:"wrapped_for_me_b64"`
+	WrappingAlg     string               `json:"wrapping_alg"` // the label of WrappedForMeB64
 	SourceHandle    string               `json:"source_handle,omitempty"`
 	Operation       string               `json:"operation,omitempty"`
 	SourceKind      string               `json:"source_kind,omitempty"`
@@ -261,7 +285,15 @@ const DEKRewrapMaxRecipients = 64
 // reaches the point where a Group DEK would be unwrapped.
 const DEKRewrapMaxRequestBytes = 512 * 1024
 
+// ValidateWrappingAlg checks the label next to the wrap to open.
+func (r DEKUnwrapAndRewrapForManyRequest) ValidateWrappingAlg() error {
+	return requireWrapLabel(r.WrappingAlg, "wrapping_alg")
+}
+
 func (r DEKUnwrapAndRewrapForManyRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	if _, err := requireBase64(r.WrappedForMeB64, "wrapped_for_me_b64"); err != nil {
 		return err
 	}
@@ -356,6 +388,9 @@ func validateRewrapRecipients(recipients []DEKRewrapRecipient, ownerAccountID st
 // recipient by index.
 type DEKUnwrapAndRewrapForManyResponseData struct {
 	EncryptedForRecipientsB64 []string `json:"encrypted_for_recipients_b64"`
+	// WrappingAlgs runs parallel to the wraps: each one's label, from the
+	// key it was wrapped to.
+	WrappingAlgs []string `json:"wrapping_algs"`
 	// PinEnforced is true when at least one recipient named an account and
 	// was therefore checked.
 	PinEnforced bool `json:"pin_enforced"`

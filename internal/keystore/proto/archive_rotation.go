@@ -4,24 +4,27 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"strconv"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 )
 
 type RotationShare struct {
-	AccountID  string `json:"account_id"`
-	Index      int    `json:"share_index"`
-	WrappedKey string `json:"wrapped_key"`
-	Ciphertext string `json:"ciphertext"`
+	AccountID   string `json:"account_id"`
+	Index       int    `json:"share_index"`
+	WrappedKey  string `json:"wrapped_key"`
+	Ciphertext  string `json:"ciphertext"`
+	WrappingAlg string `json:"wrapping_alg"`
 }
 
 type RotationGrant struct {
-	ID      string `json:"grant_id"`
-	GroupID string `json:"group_id"`
-	Version int    `json:"dek_version"`
-	Wrapped string `json:"wrapped_old_group_dek"`
-	Policy  string `json:"grant_policy"`
+	ID          string `json:"grant_id"`
+	GroupID     string `json:"group_id"`
+	Version     int    `json:"dek_version"`
+	Wrapped     string `json:"wrapped_old_group_dek"`
+	WrappingAlg string `json:"wrapping_alg"`
+	Policy      string `json:"grant_policy"`
 }
 
 func (g RotationGrant) Context(org string) *GrantContext {
@@ -36,6 +39,23 @@ type ArchiveRotationRequest struct {
 	Shares       []RotationShare `json:"shares"`
 	Grants       []RotationGrant `json:"grants"`
 }
+
+// ValidateWrappingAlg checks the label of every share and grant. The
+// commitment does not cover them: the server recomputes its text.
+func (r ArchiveRotationRequest) ValidateWrappingAlg() error {
+	for i, s := range r.Shares {
+		if err := requireWrapLabel(s.WrappingAlg, fmt.Sprintf("shares[%d].wrapping_alg", i)); err != nil {
+			return err
+		}
+	}
+	for i, g := range r.Grants {
+		if err := requireWrapLabel(g.WrappingAlg, fmt.Sprintf("grants[%d].wrapping_alg", i)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type RotationDecision struct {
 	Challenge     string `json:"challenge"`
 	AccountID     string `json:"account_id"`
@@ -132,7 +152,15 @@ type ArchiveRotationPrepare struct {
 	SessionStart int64                  `json:"session_issued_at_nanos,string"`
 }
 
+// ValidateWrappingAlg checks the labels of the request to prepare.
+func (r ArchiveRotationPrepare) ValidateWrappingAlg() error {
+	return r.Request.ValidateWrappingAlg()
+}
+
 func (r ArchiveRotationPrepare) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	return validateArchiveLogin(r.TokenID, r.SessionStart)
 }
 
@@ -147,7 +175,15 @@ type ArchiveRotationExecute struct {
 	Decision RotationDecision       `json:"decision"`
 }
 
+// ValidateWrappingAlg checks the labels of the request to execute.
+func (r ArchiveRotationExecute) ValidateWrappingAlg() error {
+	return r.Request.ValidateWrappingAlg()
+}
+
 func (r ArchiveRotationExecute) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	d := r.Decision
 	if err := validateArchiveChallenge(d.Challenge); err != nil {
 		return err
@@ -161,6 +197,7 @@ func (r ArchiveRotationExecute) Validate() error {
 type RotationGrantOutput struct {
 	ID          string `json:"grant_id"`
 	Wrapped     string `json:"wrapped_old_group_dek"`
+	WrappingAlg string `json:"wrapping_alg"`
 	Fingerprint string `json:"recipient_key_fingerprint"`
 }
 type RotationOutputs struct {

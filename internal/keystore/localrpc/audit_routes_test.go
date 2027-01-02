@@ -25,11 +25,11 @@ func TestAppAuditOnlyGrantRoutes(t *testing.T) {
 	grant := base64.StdEncoding.EncodeToString(wrapped)
 
 	if code, opened, _ := callRoute(t, server, session, csrf, "/v1/group-dek/open",
-		map[string]any{"encrypted_group_dek": grant}); code != http.StatusOK || opened.Success {
+		map[string]any{"wrapping_alg": wrapLabel, "encrypted_group_dek": grant}); code != http.StatusOK || opened.Success {
 		t.Fatal("audit-only grant opened without its context")
 	}
 	code, opened, body := callRoute(t, server, session, csrf, "/v1/group-dek/open",
-		map[string]any{"encrypted_group_dek": grant, "grant_context": gc})
+		map[string]any{"wrapping_alg": wrapLabel, "encrypted_group_dek": grant, "grant_context": gc})
 	if code != http.StatusOK || !opened.Success {
 		t.Fatalf("open: %d %s", code, body)
 	}
@@ -56,7 +56,7 @@ func TestAppRewrapForManyRefusesUnsignedNarrowing(t *testing.T) {
 	legacy, _ := keepercrypto.EncryptDataWithLabel(cryptotest.Public(pub), groupDEK, nil)
 	legacyGC := map[string]any{"policy": "legacy", "org_id": routeOwner, "group_id": routeGroup, "dek_version": 2}
 	code, result, _ := callRoute(t, server, session, csrf, "/v1/group-dek/rewrap-for-many", map[string]any{
-		"wrapped_for_me_b64": base64.StdEncoding.EncodeToString(legacy), "owner_account_id": routeOwner,
+		"wrapping_alg": wrapLabel, "wrapped_for_me_b64": base64.StdEncoding.EncodeToString(legacy), "owner_account_id": routeOwner,
 		"recipients": []map[string]any{{"public_key": own}}, "grant_context": legacyGC,
 		"narrow_to_decrypt_only": true,
 	})

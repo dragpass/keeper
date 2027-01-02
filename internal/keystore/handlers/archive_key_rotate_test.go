@@ -109,6 +109,7 @@ func TestHandleArchiveKeyRotate_BeginCommitHappyPath(t *testing.T) {
 	recipientKP, _ := crypto.GenerateRSAKeyPair()
 	rewrapResp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 		WrappedForArchiveB64: base64.StdEncoding.EncodeToString(wrappedToOld),
+		WrappingAlg:          wrapLabel,
 		RecipientPublicKey:   recipientKP.PublicKey,
 	})
 	if rewrapResp.Success {
@@ -239,6 +240,7 @@ func TestHandleArchiveKeyRotate_RewrapBeforeCommitUsesOldKey(t *testing.T) {
 	// because the active slot still holds the old private key.
 	rewrapResp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 		WrappedForArchiveB64: base64.StdEncoding.EncodeToString(wrappedToOld),
+		WrappingAlg:          wrapLabel,
 		RecipientPublicKey:   beginData.PublicKey,
 	})
 	if !rewrapResp.Success {

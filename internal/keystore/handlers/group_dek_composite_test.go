@@ -96,6 +96,9 @@ func TestHandleGroupDEKGenerateAndOpen_RoundTrip(t *testing.T) {
 	if data.EncryptedForMeB64 == "" {
 		t.Fatal("encrypted_for_me_b64 should not be empty")
 	}
+	if data.WrappingAlg != wrapLabel {
+		t.Fatalf("wrapping_alg = %q", data.WrappingAlg)
+	}
 	if data.ExpiresAtMs == 0 {
 		t.Fatal("expires_at_ms should not be zero")
 	}
@@ -178,8 +181,8 @@ func TestHandleDEKRewrapForMember_Validation(t *testing.T) {
 		name string
 		req  proto.DEKRewrapForMemberRequest
 	}{
-		{"missing wrapped", proto.DEKRewrapForMemberRequest{OtherPublicKey: "pk"}},
-		{"missing other pub", proto.DEKRewrapForMemberRequest{WrappedForMeB64: "wmb"}},
+		{"missing wrapped", proto.DEKRewrapForMemberRequest{WrappingAlg: wrapLabel, OtherPublicKey: "pk"}},
+		{"missing other pub", proto.DEKRewrapForMemberRequest{WrappedForMeB64: "wmb", WrappingAlg: wrapLabel}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,6 +198,7 @@ func TestHandleDEKRewrapForMember_BadPublicKey(t *testing.T) {
 	deps, _, _ := newTestDeps(t)
 	resp := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: base64.StdEncoding.EncodeToString([]byte("doesnt-matter")),
+		WrappingAlg:     wrapLabel,
 		OtherPublicKey:  "-----BEGIN PUBLIC KEY-----\nINVALID\n-----END PUBLIC KEY-----",
 	})
 	if resp.Success {
@@ -216,6 +220,7 @@ func TestHandleDEKRewrapForMember_WeakPeerKeyRefused(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: wrapped,
+		WrappingAlg:     wrapLabel,
 		OtherPublicKey:  cryptotest.WeakPublicKeyPEM(t),
 	})
 	if resp.Success {
@@ -249,6 +254,7 @@ func TestHandleDEKRewrapForMember_RoundTrip(t *testing.T) {
 	// invoke composite action
 	resp := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             base64.StdEncoding.EncodeToString(wrappedForMe),
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              otherKP.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(otherKP),
 		OtherEncryptionKeySignature: vouchFor(otherKP, pinPeer),
@@ -303,6 +309,7 @@ func TestHandleDEKRewrapForMember_NoRawInResponse(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             base64.StdEncoding.EncodeToString(wrappedForMe),
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              otherKP.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(otherKP),
 		OtherEncryptionKeySignature: vouchFor(otherKP, pinPeer),

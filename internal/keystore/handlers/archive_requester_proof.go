@@ -34,7 +34,7 @@ func verifiedArchiveRequester(d Deps, req proto.ArchiveShareRewrapRequest, priva
 	if envelope == nil || requester == "" || err != nil || trust == nil || trust.ConfigDigest == "" {
 		return false
 	}
-	plaintext, err := crypto.HybridUnwrap(private, envelope.WrappedKey, envelope.Ciphertext)
+	plaintext, err := crypto.HybridUnwrap(private, envelope.WrappingAlg, envelope.WrappedKey, envelope.Ciphertext)
 	if err != nil {
 		return false
 	}

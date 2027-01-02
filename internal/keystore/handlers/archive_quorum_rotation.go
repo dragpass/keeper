@@ -68,6 +68,9 @@ func rotationRefused() proto.BaseResponse {
 }
 
 func HandleArchiveRotationPrepare(d Deps, r proto.ArchiveRotationPrepare) proto.BaseResponse {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	if r.Validate() != nil || d.ArchiveRotationChallenges == nil {
 		return rotationRefused()
 	}
@@ -94,6 +97,9 @@ func HandleArchiveRotationPrepare(d Deps, r proto.ArchiveRotationPrepare) proto.
 }
 
 func HandleArchiveQuorumCombineToStaged(d Deps, r proto.ArchiveRotationExecute) proto.BaseResponse {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	dec := r.Decision
 	if r.Validate() != nil || d.ArchiveRotationChallenges == nil || d.ServerKeyVerifier == nil {
 		return rotationRefused()
@@ -157,7 +163,7 @@ func HandleArchiveQuorumCombineToStaged(d Deps, r proto.ArchiveRotationExecute) 
 		if err != nil {
 			return rotationRefused()
 		}
-		outputs = append(outputs, proto.RotationGrantOutput{ID: g.ID, Fingerprint: target.fingerprint, Wrapped: out})
+		outputs = append(outputs, proto.RotationGrantOutput{ID: g.ID, Fingerprint: target.fingerprint, Wrapped: out, WrappingAlg: string(pub.WrapAlgorithm())})
 	}
 	return underStageLock(d.Store, func() proto.BaseResponse {
 		current, err := readRotationTarget(d, r.Request)
@@ -207,7 +213,7 @@ func reconstructRotationSource(sessionPEM []byte, rows []proto.RotationShare, so
 		}
 	}()
 	for _, row := range rows {
-		plain, err := crypto.HybridUnwrap(key, row.WrappedKey, row.Ciphertext)
+		plain, err := crypto.HybridUnwrap(key, row.WrappingAlg, row.WrappedKey, row.Ciphertext)
 		if err != nil {
 			return nil, err
 		}
@@ -248,7 +254,7 @@ func rotateOneGrant(source *crypto.PrivateKey, target *crypto.PublicKey, org str
 		return "", err
 	}
 	gc := g.Context(org)
-	dek, err := unwrapGrant(source, ciphertext, gc)
+	dek, err := unwrapGrant(source, ciphertext, g.WrappingAlg, gc)
 	if err != nil {
 		return "", err
 	}

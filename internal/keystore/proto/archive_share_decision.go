@@ -7,6 +7,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 )
 
 const ArchiveShareDecisionTTLSeconds = 10
@@ -16,8 +18,9 @@ const ArchiveRequesterProofMaxBytes = 512 * 1024
 const ArchiveShareRewrapMaxRequestBytes = 768 * 1024
 
 type ArchiveRequesterProofEnvelope struct {
-	WrappedKey string `json:"wrapped_key"`
-	Ciphertext string `json:"ciphertext"`
+	WrappedKey  string `json:"wrapped_key"`
+	Ciphertext  string `json:"ciphertext"`
+	WrappingAlg string `json:"wrapping_alg"`
 }
 
 // ArchiveRecoveryTarget is the target of the pending card selected in the paired App.
@@ -89,7 +92,7 @@ func ArchiveShareDecisionCanonical(d ArchiveShareDecision) string {
 
 func (d ArchiveShareDecision) Validate() error {
 	p := d.RequesterProof
-	if p == nil || p.WrappedKey == "" || len(p.WrappedKey) > 2048 || p.Ciphertext == "" || len(p.Ciphertext) > base64.StdEncoding.EncodedLen(ArchiveRequesterProofMaxBytes+28) {
+	if p == nil || p.WrappedKey == "" || len(p.WrappedKey) > 2048 || p.Ciphertext == "" || len(p.Ciphertext) > base64.StdEncoding.EncodedLen(ArchiveRequesterProofMaxBytes+28) || !crypto.KnownWrapLabel(p.WrappingAlg) {
 		return newValidationError("requester_proof", "invalid requester attachment")
 	}
 	switch d.Purpose {
@@ -154,7 +157,15 @@ type ArchiveSharePrepareRequest struct {
 	SessionIssuedAtNanos int64                     `json:"session_issued_at_nanos,string"`
 }
 
+// ValidateWrappingAlg checks the label of the request to prepare.
+func (r ArchiveSharePrepareRequest) ValidateWrappingAlg() error {
+	return r.Request.ValidateWrappingAlg()
+}
+
 func (r ArchiveSharePrepareRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	if _, err := ArchiveShareRequestDigest(r.Request); err != nil {
 		return err
 	}

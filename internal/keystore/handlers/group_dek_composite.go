@@ -58,7 +58,7 @@ func HandleGroupDEKGenerateAndOpen(d Deps, req proto.GroupDEKGenerateAndOpenRequ
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "RSA-OAEP encrypt failed: "+err.Error())
 	}
 	if req.GrantContext.IsAuditOnly() {
-		if resp, ok := selfOpenAuditGrant(d, encrypted, rawDEK, req.GrantContext); !ok {
+		if resp, ok := selfOpenAuditGrant(d, encrypted, rawDEK, myKey.WrapAlgorithm(), req.GrantContext); !ok {
 			secure.Zeroize(rawDEK)
 			return resp
 		}
@@ -85,6 +85,7 @@ func HandleGroupDEKGenerateAndOpen(d Deps, req proto.GroupDEKGenerateAndOpenRequ
 		GroupHandle:       handle,
 		ExpiresAtMs:       expiresAt.UnixMilli(),
 		EncryptedForMeB64: encryptedB64,
+		WrappingAlg:       string(myKey.WrapAlgorithm()),
 	}}
 }
 
@@ -147,7 +148,7 @@ func HandleDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequest) proto
 	}
 	defer privKeyBuf.Destroy()
 
-	groupDEK, err := openWithEncryptionKey(privKeyBuf, encrypted, req.GrantContext)
+	groupDEK, err := openWithEncryptionKey(privKeyBuf, encrypted, req.WrappingAlg, req.GrantContext)
 	if err != nil {
 		d.Logger.Printf("dek rewrap for member error: RSA-OAEP decrypt failed (labeled=%t)", req.GrantContext.IsLabeled())
 		return grantOpenFailure(req.GrantContext, err)
@@ -168,6 +169,7 @@ func HandleDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequest) proto
 	d.Logger.Printf("dek rewrap for member successful (raw group dek never left Keeper, pin_enforced=%t)", pinEnforced)
 	return proto.BaseResponse{Success: true, Data: proto.DEKRewrapForMemberResponseData{
 		EncryptedForOtherB64: newEncryptedB64,
+		WrappingAlg:          string(otherKey.WrapAlgorithm()),
 		PinEnforced:          pinEnforced,
 		PinState:             pinState,
 	}}
@@ -276,7 +278,7 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 	}
 	defer privKeyBuf.Destroy()
 
-	groupDEK, err := openWithEncryptionKey(privKeyBuf, encrypted, req.GrantContext)
+	groupDEK, err := openWithEncryptionKey(privKeyBuf, encrypted, req.WrappingAlg, req.GrantContext)
 	if err != nil {
 		d.Logger.Printf("dek unwrap and rewrap for many error: RSA-OAEP decrypt failed (labeled=%t)", req.GrantContext.IsLabeled())
 		return grantOpenFailure(req.GrantContext, err)
@@ -291,6 +293,7 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 	// the label the grant opened with.
 	outContext := req.OutputGrantContext()
 	wraps := make([]string, len(targets))
+	wrappingAlgs := make([]string, len(targets))
 	for i, pub := range targets {
 		newEncrypted, err := wrapGrant(pub, groupDEK, outContext)
 		if err != nil {
@@ -298,6 +301,7 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 			return errs.CodeResponse(errs.ErrCodeCryptoFailure, "RSA-OAEP encrypt failed: "+err.Error())
 		}
 		wraps[i] = base64.StdEncoding.EncodeToString(newEncrypted)
+		wrappingAlgs[i] = string(pub.WrapAlgorithm())
 	}
 
 	d.Logger.Printf(
@@ -306,6 +310,7 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 	)
 	return proto.BaseResponse{Success: true, Data: proto.DEKUnwrapAndRewrapForManyResponseData{
 		EncryptedForRecipientsB64: wraps,
+		WrappingAlgs:              wrappingAlgs,
 		PinEnforced:               pinEnforced,
 		PinStates:                 pinStates,
 	}}
@@ -315,13 +320,13 @@ func HandleDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForMany
 // and checks it yields the same DEK. A rotation built on a grant the label
 // does not open would leave the org on a key nobody can use; this is where it
 // is caught, before the wrap leaves the Keeper.
-func selfOpenAuditGrant(d Deps, encrypted, rawDEK []byte, gc *proto.GrantContext) (proto.BaseResponse, bool) {
+func selfOpenAuditGrant(d Deps, encrypted, rawDEK []byte, wrappingAlg crypto.Algorithm, gc *proto.GrantContext) (proto.BaseResponse, bool) {
 	privKeyBuf, err := getEncryptionPrivateKeySecure(d.Store)
 	if err != nil {
 		return errs.Response(err), false
 	}
 	defer privKeyBuf.Destroy()
-	opened, err := openWithEncryptionKey(privKeyBuf, encrypted, gc)
+	opened, err := openWithEncryptionKey(privKeyBuf, encrypted, string(wrappingAlg), gc)
 	if err != nil {
 		d.Logger.Println("group dek generate refused: the audit-only wrap does not open with this Keeper's key")
 		return errs.CodeResponse(errs.ErrCodeValidation,

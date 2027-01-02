@@ -36,6 +36,9 @@ var errGrantDidNotOpen = errors.New("RSA-OAEP decrypt failed")
 // the active key is still the recovered one, so the old key cannot be used to
 // wrap a grant anywhere but the account's own new key.
 func HandleDEKRewrapWithOldKeyToSelf(d Deps, req proto.DEKRewrapWithOldKeyToSelfRequest) proto.BaseResponse {
+	if err := req.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	if err := req.Validate(); err != nil {
 		return errs.Response(err)
 	}
@@ -64,7 +67,7 @@ func HandleDEKRewrapWithOldKeyToSelf(d Deps, req proto.DEKRewrapWithOldKeyToSelf
 		if oldKey.Public().Equal(active.Encryption) {
 			return errUnrotated
 		}
-		groupDEK, err := unwrapGrant(oldKey, encrypted, req.GrantContext)
+		groupDEK, err := unwrapGrant(oldKey, encrypted, req.WrappingAlg, req.GrantContext)
 		if err != nil {
 			return errGrantDidNotOpen
 		}
@@ -87,5 +90,6 @@ func HandleDEKRewrapWithOldKeyToSelf(d Deps, req proto.DEKRewrapWithOldKeyToSelf
 	d.Logger.Println("dek rewrap to self successful")
 	return proto.BaseResponse{Success: true, Data: proto.DEKRewrapWithOldKeyResponseData{
 		NewEncryptedGroupDEK: base64.StdEncoding.EncodeToString(rewrapped),
+		WrappingAlg:          string(active.Encryption.WrapAlgorithm()),
 	}}
 }

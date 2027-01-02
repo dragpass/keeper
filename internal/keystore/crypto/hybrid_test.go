@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 )
 
@@ -27,7 +28,7 @@ func TestHybridWrapUnwrap_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HybridWrap: %v", err)
 	}
-	got, err := HybridUnwrap(priv, wrappedKey, ciphertext)
+	got, err := HybridUnwrap(priv, string(RSAOAEPSHA256AES256GCM), wrappedKey, ciphertext)
 	if err != nil {
 		t.Fatalf("HybridUnwrap: %v", err)
 	}
@@ -46,7 +47,32 @@ func TestHybridUnwrap_WrongKeyFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HybridWrap: %v", err)
 	}
-	if _, err := HybridUnwrap(priv2, wrappedKey, ciphertext); err == nil {
+	if _, err := HybridUnwrap(priv2, string(RSAOAEPSHA256AES256GCM), wrappedKey, ciphertext); err == nil {
 		t.Fatalf("expected unwrap with wrong key to fail")
+	}
+}
+
+// Only the key's own envelope label opens the envelope, whatever it holds.
+func TestHybridUnwrap_RefusesAnotherLabel(t *testing.T) {
+	kp, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := ParsePublicKey(kp.PublicKey)
+	priv, _ := ParsePrivateKey(kp.PrivateKey)
+	wrappedKey, ciphertext, err := HybridWrap(pub, []byte("share"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pub.EnvelopeAlgorithm() != RSAOAEPSHA256AES256GCM || priv.EnvelopeAlgorithm() != pub.EnvelopeAlgorithm() {
+		t.Fatalf("envelope labels: public %q, private %q", pub.EnvelopeAlgorithm(), priv.EnvelopeAlgorithm())
+	}
+	if opened, err := HybridUnwrap(priv, string(pub.EnvelopeAlgorithm()), wrappedKey, ciphertext); err != nil || string(opened) != "share" {
+		t.Fatalf("own label: %q, %v", opened, err)
+	}
+	for _, label := range []string{"", "x", string(RSAOAEPSHA256), string(RSAPSSSHA256), string(Ed25519), "RSA-OAEP-SHA256-2048-AES-256-GCM"} {
+		if opened, err := HybridUnwrap(priv, label, wrappedKey, ciphertext); !errors.Is(err, ErrWrapAlgorithm) || opened != nil {
+			t.Errorf("label %q: got %v, want ErrWrapAlgorithm", label, err)
+		}
 	}
 }

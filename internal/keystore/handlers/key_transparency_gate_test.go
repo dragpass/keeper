@@ -20,6 +20,7 @@ func TestFirstPeerPinRequiresItsEnrollmentProofWhenTransparencyIsConfigured(t *t
 	fixture.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
 	request := proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, accountID),
@@ -77,6 +78,7 @@ func TestFirstPeerPinRejectsEnrollmentForAnotherAccountOrKey(t *testing.T) {
 			fixture.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
 			response := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 				WrappedForMeB64:    fixture.wrapped,
+				WrappingAlg:        wrapLabel,
 				OtherPublicKey:     target.publicKey,
 				OwnerAccountID:     pinOwnerA,
 				OtherAccountID:     target.accountID,

@@ -41,11 +41,11 @@ func groupDEKWrapFrames(t *testing.T, app *App) map[string][]byte {
 	payloads := map[string]any{
 		proto.ActionGroupDEKGenerateAndOpen: map[string]any{"my_public_key": ownPEM},
 		proto.ActionDEKRewrapForMember: map[string]any{
-			"wrapped_for_me_b64": wrappedB64, "other_public_key": peer.PublicKey,
+			"wrapping_alg": wrapLabel, "wrapped_for_me_b64": wrappedB64, "other_public_key": peer.PublicKey,
 			"owner_account_id": wrapOwnerID, "other_account_id": wrapPeerID,
 		},
 		proto.ActionDEKUnwrapAndRewrapForMany: map[string]any{
-			"wrapped_for_me_b64": wrappedB64, "owner_account_id": wrapOwnerID,
+			"wrapping_alg": wrapLabel, "wrapped_for_me_b64": wrappedB64, "owner_account_id": wrapOwnerID,
 			"recipients": []map[string]any{{"account_id": wrapPeerID, "public_key": peer.PublicKey}},
 		},
 	}

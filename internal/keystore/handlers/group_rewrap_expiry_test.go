@@ -49,12 +49,12 @@ func TestAuthorizedRewrapDoesNotReleaseOutputAfterDecisionExpiry(t *testing.T) {
 				t.Fatal(err)
 			}
 			member := proto.DEKRewrapForMemberRequest{
-				WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)), OtherPublicKey: peer.PublicKey, OtherEncryptionPublicKey: encryptionPublicOf(peer), OtherEncryptionKeySignature: vouchFor(peer, "77777777-7777-4777-8777-777777777777"),
+				WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)), WrappingAlg: wrapLabel, OtherPublicKey: peer.PublicKey, OtherEncryptionPublicKey: encryptionPublicOf(peer), OtherEncryptionKeySignature: vouchFor(peer, "77777777-7777-4777-8777-777777777777"),
 				OwnerAccountID: f.v.AccountID, OtherAccountID: "77777777-7777-4777-8777-777777777777",
 				GrantContext: legacyContext(f.v), Operation: "member_invite", SourceKind: "stored_member",
 			}
 			many := proto.DEKUnwrapAndRewrapForManyRequest{
-				WrappedForMeB64: member.WrappedForMeB64, OwnerAccountID: member.OwnerAccountID,
+				WrappedForMeB64: member.WrappedForMeB64, WrappingAlg: wrapLabel, OwnerAccountID: member.OwnerAccountID,
 				GrantContext: member.GrantContext, Operation: "rotation_old_grants", SourceKind: "stored_member",
 				Recipients: []proto.DEKRewrapRecipient{vouchedRecipient(peer, member.OtherAccountID)},
 			}

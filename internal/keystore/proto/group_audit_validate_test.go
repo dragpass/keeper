@@ -53,7 +53,7 @@ func TestGrantContextValidation(t *testing.T) {
 			t.Fatalf("%s accepted", name)
 		}
 	}
-	open := GroupSessionOpenRequest{EncryptedGroupDEK: "eA==", OrgID: "33333333-3333-4333-8333-333333333333", GrantContext: &good}
+	open := GroupSessionOpenRequest{EncryptedGroupDEK: "eA==", WrappingAlg: wrapLabel, OrgID: "33333333-3333-4333-8333-333333333333", GrantContext: &good}
 	if err := open.Validate(); err == nil {
 		t.Fatal("org_id that differs from grant_context.org_id accepted")
 	}

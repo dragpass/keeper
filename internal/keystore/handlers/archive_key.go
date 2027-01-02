@@ -258,6 +258,7 @@ func archiveUnwrapWithSlot(
 	d Deps,
 	getKey func(keychain.SecretStore) (*memguard.LockedBuffer, error),
 	encrypted []byte,
+	wrappingAlg string,
 	gc *proto.GrantContext,
 ) ([]byte, error) {
 	privKeyBuf, err := getKey(d.Store)
@@ -270,19 +271,19 @@ func archiveUnwrapWithSlot(
 	if err != nil {
 		return nil, err
 	}
-	return unwrapGrant(privKey, encrypted, gc)
+	return unwrapGrant(privKey, encrypted, wrappingAlg, gc)
 }
 
 // unwrapWithOrgArchiveKey tries each org archive slot that may hold orgID's
 // key, most specific first. Trying a wrong key costs one failed RSA-OAEP
 // decrypt and reveals nothing. The returned error is the first slot's that
 // held a key, or ErrSecretNotFound when none did.
-func unwrapWithOrgArchiveKey(d Deps, orgID string, encrypted []byte, gc *proto.GrantContext) ([]byte, error) {
+func unwrapWithOrgArchiveKey(d Deps, orgID string, encrypted []byte, wrappingAlg string, gc *proto.GrantContext) ([]byte, error) {
 	var firstErr error
 	for _, slot := range keychain.OrgArchiveActiveCandidates(orgID) {
 		groupDEK, err := archiveUnwrapWithSlot(d, func(store keychain.SecretStore) (*memguard.LockedBuffer, error) {
 			return getArchiveSlotPrivateKeySecure(store, slot)
-		}, encrypted, gc)
+		}, encrypted, wrappingAlg, gc)
 		if err == nil {
 			return groupDEK, nil
 		}
@@ -309,6 +310,9 @@ func unwrapWithOrgArchiveKey(d Deps, orgID string, encrypted []byte, gc *proto.G
 // org slot may hold an unrelated key (or none). Both slots failing surfaces
 // the org-slot error (not_found when neither slot has a key).
 func HandleArchiveUnwrapAndRewrap(d Deps, req proto.ArchiveUnwrapAndRewrapRequest) proto.BaseResponse {
+	if err := req.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	deny := func() proto.BaseResponse {
 		return errs.CodeResponse(errs.ErrCodeNotFound, "archive regrant unavailable")
 	}
@@ -389,10 +393,10 @@ func archiveUnwrapAndRewrap(d Deps, req proto.ArchiveUnwrapAndRewrapRequest) pro
 		return errs.CodeResponse(errs.ErrCodeValidation, "failed to decode wrapped_for_archive_b64: "+err.Error())
 	}
 
-	groupDEK, orgErr := unwrapWithOrgArchiveKey(d, req.OrgID, encrypted, req.GrantContext)
+	groupDEK, orgErr := unwrapWithOrgArchiveKey(d, req.OrgID, encrypted, req.WrappingAlg, req.GrantContext)
 	if orgErr != nil {
 		var accErr error
-		groupDEK, accErr = archiveUnwrapWithSlot(d, GetAccountArchivePrivateKeySecure, encrypted, req.GrantContext)
+		groupDEK, accErr = archiveUnwrapWithSlot(d, GetAccountArchivePrivateKeySecure, encrypted, req.WrappingAlg, req.GrantContext)
 		if accErr != nil {
 			d.Logger.Printf("archive unwrap and rewrap error: org slot: %v; account slot: %v", orgErr, accErr)
 			// Neither slot worked. Prefer the org-slot error for the coarse
@@ -421,5 +425,6 @@ func archiveUnwrapAndRewrap(d Deps, req proto.ArchiveUnwrapAndRewrapRequest) pro
 	d.Logger.Println("archive unwrap and rewrap successful (raw group dek never left Keeper)")
 	return proto.BaseResponse{Success: true, Data: proto.ArchiveUnwrapAndRewrapResponseData{
 		EncryptedForOtherB64: newEncryptedB64,
+		WrappingAlg:          string(target.WrapAlgorithm()),
 	}}
 }

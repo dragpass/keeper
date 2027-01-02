@@ -91,7 +91,7 @@ func TestDecryptOnlyGrantOpensOnlyUnderItsLabel(t *testing.T) {
 	grant, _ := wrapGrant(pub, mustHex(t, v.GroupDEKHex), decryptOnlyContext(v))
 	open := func(gc *proto.GrantContext) proto.BaseResponse {
 		return HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{
-			EncryptedGroupDEK: base64.StdEncoding.EncodeToString(grant), GrantContext: gc,
+			EncryptedGroupDEK: base64.StdEncoding.EncodeToString(grant), WrappingAlg: wrapLabel, GrantContext: gc,
 		})
 	}
 	if resp := open(nil); resp.Success || resp.ErrorCode != string(errs.ErrCodeCryptoFailure) {
@@ -123,7 +123,7 @@ func TestNarrowToDecryptOnly(t *testing.T) {
 	peerPriv, _ := cryptotest.ParsePrivateKey(peer.PrivateKey)
 
 	resp := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
-		WrappedForMeB64: legacyB64, Recipients: archiveRecipient(peer.PublicKey),
+		WrappedForMeB64: legacyB64, WrappingAlg: wrapLabel, Recipients: archiveRecipient(peer.PublicKey),
 		GrantContext: legacyContext(v), NarrowToDecryptOnly: true,
 	})
 	if !resp.Success {
@@ -147,9 +147,9 @@ func TestNarrowToDecryptOnly(t *testing.T) {
 	auditGrant, _ := wrapGrant(pub, dek, audit)
 	doGrant, _ := wrapGrant(pub, dek, decryptOnlyContext(v))
 	for name, req := range map[string]proto.DEKUnwrapAndRewrapForManyRequest{
-		"no context":   {WrappedForMeB64: legacyB64, NarrowToDecryptOnly: true},
-		"audit-only":   {WrappedForMeB64: base64.StdEncoding.EncodeToString(auditGrant), GrantContext: audit, NarrowToDecryptOnly: true},
-		"decrypt-only": {WrappedForMeB64: base64.StdEncoding.EncodeToString(doGrant), GrantContext: decryptOnlyContext(v), NarrowToDecryptOnly: true},
+		"no context":   {WrappedForMeB64: legacyB64, WrappingAlg: wrapLabel, NarrowToDecryptOnly: true},
+		"audit-only":   {WrappedForMeB64: base64.StdEncoding.EncodeToString(auditGrant), WrappingAlg: wrapLabel, GrantContext: audit, NarrowToDecryptOnly: true},
+		"decrypt-only": {WrappedForMeB64: base64.StdEncoding.EncodeToString(doGrant), WrappingAlg: wrapLabel, GrantContext: decryptOnlyContext(v), NarrowToDecryptOnly: true},
 	} {
 		req.Recipients = archiveRecipient(peer.PublicKey)
 		if r := HandleDEKUnwrapAndRewrapForMany(deps, req); r.Success || r.ErrorCode != string(errs.ErrCodeValidation) {
@@ -179,7 +179,7 @@ func TestDecryptOnlyGrantRewrapsStayDecryptOnly(t *testing.T) {
 		}
 	}
 	member := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: mineB64, OtherPublicKey: peer.PublicKey, OtherEncryptionPublicKey: encryptionPublicOf(peer), OtherEncryptionKeySignature: vouchFor(peer, pinPeer), GrantContext: gc,
+		WrappedForMeB64: mineB64, WrappingAlg: wrapLabel, OtherPublicKey: peer.PublicKey, OtherEncryptionPublicKey: encryptionPublicOf(peer), OtherEncryptionKeySignature: vouchFor(peer, pinPeer), GrantContext: gc,
 		OwnerAccountID: pinOwnerA, OtherAccountID: pinPeer,
 	})
 	if !member.Success {
@@ -187,7 +187,7 @@ func TestDecryptOnlyGrantRewrapsStayDecryptOnly(t *testing.T) {
 	}
 	check("dek_rewrap_for_member", encryptionPrivateOf(t, peer.PublicKey), member.Data.(proto.DEKRewrapForMemberResponseData).EncryptedForOtherB64)
 	many := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
-		WrappedForMeB64: mineB64, Recipients: archiveRecipient(peer.PublicKey), GrantContext: gc,
+		WrappedForMeB64: mineB64, WrappingAlg: wrapLabel, Recipients: archiveRecipient(peer.PublicKey), GrantContext: gc,
 	})
 	if !many.Success {
 		t.Fatalf("many: %+v", many)

@@ -181,7 +181,7 @@ func TestTheOrgArchiveKeyIsExemptFromTheEncryptionKeyComparison(t *testing.T) {
 	for range 2 {
 		archive := newTrustKey(t)
 		response := HandleDEKUnwrapAndRewrapForMany(fixture.deps, proto.DEKUnwrapAndRewrapForManyRequest{
-			WrappedForMeB64: fixture.wrapped, OwnerAccountID: pinOwnerA,
+			WrappedForMeB64: fixture.wrapped, WrappingAlg: wrapLabel, OwnerAccountID: pinOwnerA,
 			Recipients: []proto.DEKRewrapRecipient{{PublicKey: archive.pair.PublicKey, OrgArchive: true}},
 		})
 		if !response.Success {
@@ -450,7 +450,7 @@ func TestASecondEncryptionKeyIsRefusedWithAValidProof(t *testing.T) {
 	request.EncryptionKeyEvidence = &proofs[0]
 	assertSecondKeyRefused(t, HandlePeerKeyChainEvaluate(fixture.deps, request), "evaluate")
 	assertSecondKeyRefused(t, HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: fixture.wrapped, OwnerAccountID: pinOwnerA, OtherAccountID: pinPeer, OtherPublicKey: peer.pair.PublicKey,
+		WrappedForMeB64: fixture.wrapped, WrappingAlg: wrapLabel, OwnerAccountID: pinOwnerA, OtherAccountID: pinPeer, OtherPublicKey: peer.pair.PublicKey,
 		OtherEncryptionPublicKey: secondPEM, OtherEncryptionKeySignature: secondSignature, EncryptionKeyEvidence: &proofs[0],
 	}), "dek_rewrap_for_member")
 	after := fixture.deps.Store.(*testdouble.MemorySecretStore).Snapshot()
@@ -477,7 +477,7 @@ func TestOneUnprovenEncryptionKeyRefusesTheWholeBatch(t *testing.T) {
 	two.EnrollmentEvidence = &proofs[2]
 	wrap := func(recipients ...proto.DEKRewrapRecipient) proto.BaseResponse {
 		return HandleDEKUnwrapAndRewrapForMany(fixture.deps, proto.DEKUnwrapAndRewrapForManyRequest{
-			WrappedForMeB64: fixture.wrapped, OwnerAccountID: pinOwnerA, Recipients: recipients,
+			WrappedForMeB64: fixture.wrapped, WrappingAlg: wrapLabel, OwnerAccountID: pinOwnerA, Recipients: recipients,
 		})
 	}
 	// The first recipient's proofs are good: on its own it is wrapped to, so
@@ -485,7 +485,7 @@ func TestOneUnprovenEncryptionKeyRefusesTheWholeBatch(t *testing.T) {
 	alone := newWrapFixture(t)
 	alone.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
 	if response := HandleDEKUnwrapAndRewrapForMany(alone.deps, proto.DEKUnwrapAndRewrapForManyRequest{
-		WrappedForMeB64: alone.wrapped, OwnerAccountID: pinOwnerA, Recipients: []proto.DEKRewrapRecipient{one},
+		WrappedForMeB64: alone.wrapped, WrappingAlg: wrapLabel, OwnerAccountID: pinOwnerA, Recipients: []proto.DEKRewrapRecipient{one},
 	}); !response.Success {
 		t.Fatalf("the first recipient alone: %s (%s)", response.Error, response.ErrorCode)
 	}

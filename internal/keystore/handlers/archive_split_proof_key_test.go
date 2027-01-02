@@ -44,11 +44,14 @@ func TestArchiveKeySplitReturnsShareDerivedProofKeys(t *testing.T) {
 			t.Fatalf("share %d proof public key is missing, malformed or repeated", i)
 		}
 		seen[share.ProofPublicKey] = true
+		if share.WrappingAlg != envelopeLabel || share.ProofKeyAlg != proofKeyLabel {
+			t.Fatalf("share %d is labelled %q, its proof key %q", i, share.WrappingAlg, share.ProofKeyAlg)
+		}
 		priv, err := cryptotest.ParsePrivateKey(f.admins[i].PrivateKey)
 		if err != nil {
 			t.Fatal(err)
 		}
-		opened, err := crypto.HybridUnwrap(cryptotest.Private(priv), share.WrappedKey, share.Ciphertext)
+		opened, err := crypto.HybridUnwrap(cryptotest.Private(priv), share.WrappingAlg, share.WrappedKey, share.Ciphertext)
 		if err != nil {
 			t.Fatal(err)
 		}

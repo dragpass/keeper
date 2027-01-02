@@ -85,6 +85,7 @@ func TestDEKRewrapWithOldKeyToSelf_Validate_RejectsShortHandle(t *testing.T) {
 		Signature:         "sig",
 		RecoveryHandle:    testShortHandle,
 		EncryptedGroupDEK: testValidBase64,
+		WrappingAlg:       wrapLabel,
 	}
 	if err := r.Validate(); err == nil {
 		t.Fatalf("expected error for short handle")
@@ -96,7 +97,7 @@ func TestDEKRewrapWithOldKeyToSelf_Validate_RejectsShortHandle(t *testing.T) {
 // ────────────────────────────────────────────────────────────────────────
 
 func TestGroupSessionOpen_Validate_RejectsInvalidBase64(t *testing.T) {
-	r := GroupSessionOpenRequest{EncryptedGroupDEK: testInvalidB64}
+	r := GroupSessionOpenRequest{EncryptedGroupDEK: testInvalidB64, WrappingAlg: wrapLabel}
 	if err := r.Validate(); err == nil {
 		t.Fatalf("expected error for invalid Base64")
 	}
@@ -156,6 +157,7 @@ func TestGroupDEKGenerateAndOpen_Validate_RejectsNonPEM(t *testing.T) {
 func TestDEKRewrapForMember_Validate_RejectsInvalidBase64(t *testing.T) {
 	r := DEKRewrapForMemberRequest{
 		WrappedForMeB64: testInvalidB64,
+		WrappingAlg:     wrapLabel,
 		OtherPublicKey:  testValidPubPEM,
 	}
 	if err := r.Validate(); err == nil {
@@ -166,6 +168,7 @@ func TestDEKRewrapForMember_Validate_RejectsInvalidBase64(t *testing.T) {
 func TestDEKRewrapForMember_Validate_RejectsNonPEM(t *testing.T) {
 	r := DEKRewrapForMemberRequest{
 		WrappedForMeB64: testValidBase64,
+		WrappingAlg:     wrapLabel,
 		OtherPublicKey:  testInvalidPEM,
 	}
 	err := r.Validate()

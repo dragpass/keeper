@@ -68,6 +68,7 @@ func TestHandleDEKRewrapForMember_FirstWrapPinsTOFU(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -105,6 +106,7 @@ func TestHandleDEKRewrapForMember_UnexplainedKeyChangeRefused(t *testing.T) {
 
 	first := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              original.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(original.pair),
 		OtherEncryptionKeySignature: vouchFor(original.pair, pinPeer),
@@ -117,6 +119,7 @@ func TestHandleDEKRewrapForMember_UnexplainedKeyChangeRefused(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              swapped.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(swapped.pair),
 		OtherEncryptionKeySignature: vouchFor(swapped.pair, pinPeer),
@@ -165,6 +168,7 @@ func TestHandleDEKRewrapForMember_ValidChainRotatesPin(t *testing.T) {
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              original.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(original.pair),
 		OtherEncryptionKeySignature: vouchFor(original.pair, pinPeer),
@@ -176,6 +180,7 @@ func TestHandleDEKRewrapForMember_ValidChainRotatesPin(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              next.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
 		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
@@ -203,6 +208,7 @@ func TestHandleDEKRewrapForMember_SelfWrapWithoutAccountIsNotEnforced(t *testing
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: fixture.wrapped,
+		WrappingAlg:     wrapLabel,
 		OtherPublicKey:  fixture.ownPublicKey,
 	})
 	if !resp.Success {
@@ -226,17 +232,17 @@ func TestDEKRewrapForMember_Validate_RequiresBothAccountIDs(t *testing.T) {
 		req  proto.DEKRewrapForMemberRequest
 	}{
 		{"peer without owner", proto.DEKRewrapForMemberRequest{
-			WrappedForMeB64: wrapped, OtherPublicKey: pem, OtherAccountID: pinPeer,
+			WrappedForMeB64: wrapped, WrappingAlg: wrapLabel, OtherPublicKey: pem, OtherAccountID: pinPeer,
 		}},
 		{"owner without peer", proto.DEKRewrapForMemberRequest{
-			WrappedForMeB64: wrapped, OtherPublicKey: pem, OwnerAccountID: pinOwnerA,
+			WrappedForMeB64: wrapped, WrappingAlg: wrapLabel, OtherPublicKey: pem, OwnerAccountID: pinOwnerA,
 		}},
 		{"uppercase uuid", proto.DEKRewrapForMemberRequest{
-			WrappedForMeB64: wrapped, OtherPublicKey: pem,
+			WrappedForMeB64: wrapped, WrappingAlg: wrapLabel, OtherPublicKey: pem,
 			OwnerAccountID: pinOwnerA, OtherAccountID: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
 		}},
 		{"nil uuid", proto.DEKRewrapForMemberRequest{
-			WrappedForMeB64: wrapped, OtherPublicKey: pem,
+			WrappedForMeB64: wrapped, WrappingAlg: wrapLabel, OtherPublicKey: pem,
 			OwnerAccountID: pinOwnerA, OtherAccountID: "00000000-0000-0000-0000-000000000000",
 		}},
 	}
@@ -257,6 +263,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_RefusesWholeBatch(t *testing.T) {
 
 	seed := HandleDEKUnwrapAndRewrapForMany(fixture.deps, proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: fixture.wrapped,
+		WrappingAlg:     wrapLabel,
 		OwnerAccountID:  pinOwnerA,
 		Recipients: []proto.DEKRewrapRecipient{
 			vouchedRecipient(good.pair, pinPeer),
@@ -274,6 +281,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_RefusesWholeBatch(t *testing.T) {
 	// The second member's key is now a different one, with nothing to explain it.
 	resp := HandleDEKUnwrapAndRewrapForMany(fixture.deps, proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: fixture.wrapped,
+		WrappingAlg:     wrapLabel,
 		OwnerAccountID:  pinOwnerA,
 		Recipients: []proto.DEKRewrapRecipient{
 			vouchedRecipient(good.pair, pinPeer),
@@ -305,6 +313,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_ExemptRecipient(t *testing.T) {
 
 	resp := HandleDEKUnwrapAndRewrapForMany(fixture.deps, proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: fixture.wrapped,
+		WrappingAlg:     wrapLabel,
 		OwnerAccountID:  pinOwnerA,
 		Recipients: []proto.DEKRewrapRecipient{
 			vouchedRecipient(member.pair, pinPeer),
@@ -338,16 +347,18 @@ func TestDEKUnwrapAndRewrapForMany_Validate_RecipientShapes(t *testing.T) {
 		name string
 		req  proto.DEKUnwrapAndRewrapForManyRequest
 	}{
-		{"no recipients", proto.DEKUnwrapAndRewrapForManyRequest{WrappedForMeB64: wrapped}},
+		{"no recipients", proto.DEKUnwrapAndRewrapForManyRequest{WrappedForMeB64: wrapped, WrappingAlg: wrapLabel}},
 		{"account without owner", proto.DEKUnwrapAndRewrapForManyRequest{
 			WrappedForMeB64: wrapped,
+			WrappingAlg:     wrapLabel,
 			Recipients:      []proto.DEKRewrapRecipient{{AccountID: pinPeer, PublicKey: pem}},
 		}},
 		{"over the recipient cap", proto.DEKUnwrapAndRewrapForManyRequest{
-			WrappedForMeB64: wrapped, Recipients: tooMany,
+			WrappedForMeB64: wrapped, WrappingAlg: wrapLabel, Recipients: tooMany,
 		}},
 		{"one account twice", proto.DEKUnwrapAndRewrapForManyRequest{
 			WrappedForMeB64: wrapped,
+			WrappingAlg:     wrapLabel,
 			OwnerAccountID:  pinOwnerA,
 			Recipients: []proto.DEKRewrapRecipient{
 				{AccountID: pinPeer, PublicKey: pem},
@@ -356,6 +367,7 @@ func TestDEKUnwrapAndRewrapForMany_Validate_RecipientShapes(t *testing.T) {
 		}},
 		{"over the statement cap", proto.DEKUnwrapAndRewrapForManyRequest{
 			WrappedForMeB64: wrapped,
+			WrappingAlg:     wrapLabel,
 			OwnerAccountID:  pinOwnerA,
 			Recipients: []proto.DEKRewrapRecipient{
 				{AccountID: pinPeer, PublicKey: pem, RotationStatements: tooManyStatements},
@@ -374,6 +386,7 @@ func TestDEKUnwrapAndRewrapForMany_Validate_RecipientShapes(t *testing.T) {
 	// repeat, and a call may legitimately wrap to more than one org resource.
 	twoExempt := proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: wrapped,
+		WrappingAlg:     wrapLabel,
 		Recipients:      []proto.DEKRewrapRecipient{{PublicKey: pem}, {PublicKey: pem}},
 	}
 	if err := twoExempt.Validate(); err != nil {
@@ -399,6 +412,7 @@ func TestHandlePeerKeyPinGetAndList(t *testing.T) {
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -548,6 +562,7 @@ func TestPeerKeyPin_OwnerScopeDoesNotLeak(t *testing.T) {
 	switchPeerKeyOwner(t, fixture.deps)
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              keyB.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(keyB.pair),
 		OtherEncryptionKeySignature: vouchFor(keyB.pair, pinPeer),

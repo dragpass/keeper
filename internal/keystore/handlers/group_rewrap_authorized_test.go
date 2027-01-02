@@ -20,6 +20,7 @@ func TestAuthorizedMemberRewrapRefusesMissingDecisionBeforeKeychainMutation(t *t
 	}
 	req := proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              target.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(target),
 		OtherEncryptionKeySignature: vouchFor(target, "77777777-7777-4777-8777-777777777777"),
@@ -45,6 +46,7 @@ func TestAuthorizedManyRewrapRefusesMissingDecisionBeforeKeychainMutation(t *tes
 	}
 	req := proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		WrappingAlg:     wrapLabel,
 		OwnerAccountID:  f.v.AccountID,
 		Recipients:      []proto.DEKRewrapRecipient{vouchedRecipient(target, "77777777-7777-4777-8777-777777777777")},
 		GrantContext:    legacyContext(f.v),
@@ -76,6 +78,7 @@ func TestAuthorizedManyRewrapRejectsChangedLateRecipientAndConsumesOnce(t *testi
 	}
 	req := proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		WrappingAlg:     wrapLabel,
 		OwnerAccountID:  f.v.AccountID, GrantContext: legacyContext(f.v),
 		Operation: "rotation_old_grants", SourceKind: "stored_member",
 		Recipients: []proto.DEKRewrapRecipient{
@@ -160,7 +163,7 @@ func TestGeneratedBatchSourceCannotBeReplacedByAnExistingGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := proto.DEKUnwrapAndRewrapForManyRequest{
-		WrappedForMeB64: data.EncryptedForMeB64, SourceHandle: data.GroupHandle,
+		WrappedForMeB64: data.EncryptedForMeB64, WrappingAlg: wrapLabel, SourceHandle: data.GroupHandle,
 		OwnerAccountID: f.v.AccountID, GrantContext: legacyContext(f.v),
 		Recipients: []proto.DEKRewrapRecipient{
 			{PublicKey: f.pubPEM},
@@ -239,6 +242,7 @@ func TestAuthorizedMemberRewrapUsesPreparedSignedDecisionOnce(t *testing.T) {
 	}
 	req := proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              target.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(target),
 		OtherEncryptionKeySignature: vouchFor(target, "77777777-7777-4777-8777-777777777777"),
@@ -320,6 +324,7 @@ func TestAuthorizedMemberKeyRefreshBindsOperationBeforePeerPin(t *testing.T) {
 	}
 	req := proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              target.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(target),
 		OtherEncryptionKeySignature: vouchFor(target, "77777777-7777-4777-8777-777777777777"),
@@ -380,6 +385,7 @@ func TestAuthorizedBackfillRewrapUsesPreparedSignedDecisionOnce(t *testing.T) {
 	}
 	req := proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              target.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(target),
 		OtherEncryptionKeySignature: vouchFor(target, "77777777-7777-4777-8777-777777777777"),

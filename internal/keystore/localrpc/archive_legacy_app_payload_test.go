@@ -33,8 +33,9 @@ func TestPreAuthorityAppArchivePayloadsAreRefused(t *testing.T) {
 	grantContext := map[string]any{"policy": "legacy", "org_id": orgID, "group_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dek_version": 1}
 	member, handoff := routeKeypair(t), routeKeypair(t)
 	share := map[string]any{
-		"wrapped_key": base64.StdEncoding.EncodeToString([]byte("legacy-wrapped")),
-		"ciphertext":  base64.StdEncoding.EncodeToString([]byte("legacy-ciphertext")),
+		"wrapped_key":  base64.StdEncoding.EncodeToString([]byte("legacy-wrapped")),
+		"ciphertext":   base64.StdEncoding.EncodeToString([]byte("legacy-ciphertext")),
+		"wrapping_alg": envelopeLabel,
 	}
 
 	for name, call := range map[string]struct {
@@ -42,18 +43,18 @@ func TestPreAuthorityAppArchivePayloadsAreRefused(t *testing.T) {
 		body map[string]any
 	}{
 		"rotation rewrap": {"/v1/archive/archive_unwrap_and_rewrap", map[string]any{
-			"org_id": orgID, "wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "grant_context": grantContext,
+			"org_id": orgID, "wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "grant_context": grantContext,
 		}},
 		"ownership handoff": {"/v1/archive/archive_unwrap_and_rewrap", map[string]any{
-			"org_id": orgID, "wrapped_for_archive_b64": wrapped, "account_archive_public_key": handoff.PublicKey, "grant_context": grantContext,
+			"org_id": orgID, "wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "account_archive_public_key": handoff.PublicKey, "grant_context": grantContext,
 		}},
 		"break-glass member regrant": {"/v1/archive/archive_unwrap_and_rewrap", map[string]any{
-			"org_id": orgID, "wrapped_for_archive_b64": wrapped, "recipient_public_key": member.PublicKey,
+			"org_id": orgID, "wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "recipient_public_key": member.PublicKey,
 			"owner_account_id": routeOwner, "recipient_account_id": routePeer, "grant_context": grantContext,
 		}},
 		"quorum combine": {"/v1/archive/archive_quorum_combine_and_rewrap", map[string]any{
 			"grant_context": grantContext, "rewrapped_shares": []any{share, share},
-			"wrapped_old_dek_b64": wrapped, "owner_account_id": routeOwner,
+			"wrapping_alg": wrapLabel, "wrapped_old_dek_b64": wrapped, "owner_account_id": routeOwner,
 			"recipients": []any{map[string]any{"account_id": routePeer, "public_key": member.PublicKey}},
 		}},
 		"quorum split": {"/v1/archive/archive_key_split", map[string]any{

@@ -15,6 +15,9 @@ import (
 // active encryption private key, registers it with GroupSessionStore, and returns the
 // handle ID.
 func HandleGroupSessionOpen(d Deps, req proto.GroupSessionOpenRequest) proto.BaseResponse {
+	if err := req.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	d.Logger.Println("group session open request processing...")
 
 	if err := req.Validate(); err != nil {
@@ -34,7 +37,7 @@ func HandleGroupSessionOpen(d Deps, req proto.GroupSessionOpenRequest) proto.Bas
 	}
 	defer privKeyBuf.Destroy()
 
-	rawDEK, err := openWithEncryptionKey(privKeyBuf, encrypted, req.GrantContext)
+	rawDEK, err := openWithEncryptionKey(privKeyBuf, encrypted, req.WrappingAlg, req.GrantContext)
 	if err != nil {
 		d.Logger.Printf("group session open error: RSA-OAEP decrypt failed (labeled=%t)", req.GrantContext.IsLabeled())
 		return grantOpenFailure(req.GrantContext, err)

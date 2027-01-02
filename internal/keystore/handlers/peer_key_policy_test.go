@@ -117,6 +117,7 @@ func TestEnforcePeerKeyPins_StrictAppliesToEveryOwner(t *testing.T) {
 		switchPeerKeyOwner(t, fixture.deps)
 		resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 			WrappedForMeB64:             fixture.wrapped,
+			WrappingAlg:                 wrapLabel,
 			OtherPublicKey:              peer.pair.PublicKey,
 			OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 			OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -144,6 +145,7 @@ func TestHandleDEKRewrapForMember_StrictRefusesFirstObservation(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -171,6 +173,7 @@ func TestHandleDEKRewrapForMember_StrictRefusesTOFUPin(t *testing.T) {
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -184,6 +187,7 @@ func TestHandleDEKRewrapForMember_StrictRefusesTOFUPin(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -211,6 +215,7 @@ func TestHandleDEKRewrapForMember_StrictRefusesRotated(t *testing.T) {
 
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              original.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(original.pair),
 		OtherEncryptionKeySignature: vouchFor(original.pair, pinPeer),
@@ -224,6 +229,7 @@ func TestHandleDEKRewrapForMember_StrictRefusesRotated(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              next.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
 		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
@@ -263,6 +269,7 @@ func TestHandleDEKRewrapForMember_StrictAllowsVerified(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -296,6 +303,7 @@ func TestHandleDEKRewrapForMember_ChangedIsRefusedUnderBothPolicies(t *testing.T
 
 			if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 				WrappedForMeB64:             fixture.wrapped,
+				WrappingAlg:                 wrapLabel,
 				OtherPublicKey:              original.pair.PublicKey,
 				OtherEncryptionPublicKey:    encryptionPublicOf(original.pair),
 				OtherEncryptionKeySignature: vouchFor(original.pair, pinPeer),
@@ -308,6 +316,7 @@ func TestHandleDEKRewrapForMember_ChangedIsRefusedUnderBothPolicies(t *testing.T
 
 			resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 				WrappedForMeB64:             fixture.wrapped,
+				WrappingAlg:                 wrapLabel,
 				OtherPublicKey:              swapped.pair.PublicKey,
 				OtherEncryptionPublicKey:    encryptionPublicOf(swapped.pair),
 				OtherEncryptionKeySignature: vouchFor(swapped.pair, pinPeer),
@@ -342,6 +351,7 @@ func TestHandleDEKRewrapForMember_StrictLeavesSelfWrapAlone(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: fixture.wrapped,
+		WrappingAlg:     wrapLabel,
 		OtherPublicKey:  fixture.ownPublicKey,
 	})
 	if !resp.Success {
@@ -375,6 +385,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_StrictRefusesWholeBatch(t *testing.T) {
 
 	resp := HandleDEKUnwrapAndRewrapForMany(fixture.deps, proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: fixture.wrapped,
+		WrappingAlg:     wrapLabel,
 		OwnerAccountID:  pinOwnerA,
 		Recipients: []proto.DEKRewrapRecipient{
 			vouchedRecipient(verified.pair, pinPeer),

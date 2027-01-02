@@ -17,7 +17,8 @@ import (
 	"fmt"
 )
 
-// HybridWrap encrypts plaintext to pub.
+// HybridWrap encrypts plaintext to pub. The result's label is
+// pub.EnvelopeAlgorithm().
 //
 //	wrappedKeyB64: Base64( RSA-OAEP-SHA256( 32-byte AES key ) )
 //	ciphertextB64: Base64( IV(12) || AES-256-GCM(plaintext) )  (AESGCMEncryptBase64 format)
@@ -41,7 +42,12 @@ func HybridWrap(pub *PublicKey, plaintext []byte) (wrappedKeyB64, ciphertextB64 
 }
 
 // HybridUnwrap reverses HybridWrap with the recipient's private key.
-func HybridUnwrap(priv *PrivateKey, wrappedKeyB64, ciphertextB64 string) ([]byte, error) {
+// wrappingAlg is the label that came with the envelope; one other than the
+// key's own is ErrWrapAlgorithm.
+func HybridUnwrap(priv *PrivateKey, wrappingAlg, wrappedKeyB64, ciphertextB64 string) ([]byte, error) {
+	if wrappingAlg != string(priv.EnvelopeAlgorithm()) {
+		return nil, ErrWrapAlgorithm
+	}
 	wrappedKey, err := base64.StdEncoding.DecodeString(wrappedKeyB64)
 	if err != nil {
 		return nil, fmt.Errorf("hybrid unwrap: decode wrapped key: %w", err)

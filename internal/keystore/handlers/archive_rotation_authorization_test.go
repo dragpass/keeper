@@ -62,7 +62,7 @@ func runArchiveRotationPrepared(t *testing.T, replaceStage bool) {
 	if err := keychain.SaveArchivePrivateKey(f.store, archive.PrivateKey); err != nil {
 		t.Fatal(err)
 	}
-	req := proto.ArchiveUnwrapAndRewrapRequest{OrgID: f.v.OrgID, OwnerAccountID: f.v.AccountID, RecipientPublicKey: f.pubPEM, GrantContext: legacyContext(f.v), WrappedForArchiveB64: f.wrapToMe(t, archive.PublicKey, legacyContext(f.v))}
+	req := proto.ArchiveUnwrapAndRewrapRequest{OrgID: f.v.OrgID, OwnerAccountID: f.v.AccountID, RecipientPublicKey: f.pubPEM, GrantContext: legacyContext(f.v), WrappedForArchiveB64: f.wrapToMe(t, archive.PublicKey, legacyContext(f.v)), WrappingAlg: wrapLabel}
 	req = rotationRecipient(t, req, archivePinMember)
 	if err := keychain.OrgArchiveStagingSlot(f.v.OrgID).SavePublic(f.store, f.pubPEM); err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func runArchiveRotationPrepared(t *testing.T, replaceStage bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actual, err := unwrapGrant(cryptotest.Private(priv), encrypted, legacyContext(f.v))
+	actual, err := unwrapGrant(cryptotest.Private(priv), encrypted, wrapLabel, legacyContext(f.v))
 	if err != nil || !bytes.Equal(actual, mustHex(t, f.v.GroupDEKHex)) {
 		t.Fatal("authorized archive result changed the DEK")
 	}

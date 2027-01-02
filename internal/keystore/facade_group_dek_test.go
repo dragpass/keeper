@@ -70,7 +70,7 @@ func TestHandleRequest_GroupSessionOpen_RoundTrip(t *testing.T) {
 
 	// 2. group_session_open — unwrap with the active private key into a handle.
 	openMsg := fmt.Sprintf(
-		`{"action":"group_session_open","payload":{"encrypted_group_dek":%q}}`,
+		`{"action":"group_session_open","payload":{"wrapping_alg":"rsa-oaep-sha256-2048","encrypted_group_dek":%q}}`,
 		encryptedGroupDEK,
 	)
 	openResp := app.HandleRequest([]byte(openMsg))
@@ -95,7 +95,7 @@ func TestHandleRequest_GroupSessionOpen_RoundTrip(t *testing.T) {
 func TestHandleRequest_GroupSessionOpen_NoPrivateKey(t *testing.T) {
 	app := newFacadeTestApp()
 
-	msg := `{"action":"group_session_open","payload":{"encrypted_group_dek":"aGVsbG8="}}`
+	msg := `{"action":"group_session_open","payload":{"wrapping_alg":"rsa-oaep-sha256-2048","encrypted_group_dek":"aGVsbG8="}}`
 	resp := app.HandleRequest([]byte(msg))
 	if resp.Success {
 		t.Error("group_session_open should fail without active private key")
@@ -123,7 +123,7 @@ func TestHandleRequest_GroupSessionOpen_WrongCiphertext(t *testing.T) {
 
 	// Try to open a ciphertext wrapped with B's key using A's private key → must fail.
 	openMsg := fmt.Sprintf(
-		`{"action":"group_session_open","payload":{"encrypted_group_dek":%q}}`,
+		`{"action":"group_session_open","payload":{"wrapping_alg":"rsa-oaep-sha256-2048","encrypted_group_dek":%q}}`,
 		encryptedGroupDEK,
 	)
 	openResp := app.HandleRequest([]byte(openMsg))

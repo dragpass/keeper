@@ -39,7 +39,7 @@ var appRouteOnlyCalls = []struct {
 	{proto.ActionArchiveKeyRotateCommit, "/v1/archive/archive_key_rotate_commit", map[string]any{}},
 	{proto.ActionArchiveKeyRotateAbort, "/v1/archive/archive_key_rotate_abort", map[string]any{}},
 	{proto.ActionArchiveUnwrapAndRewrap, "/v1/archive/archive_unwrap_and_rewrap", map[string]any{
-		"wrapped_for_archive_b64": "AAAA", "account_archive_public_key": "x",
+		"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": "AAAA", "account_archive_public_key": "x",
 		"owner_account_id": routeOnlyOwner, "archive_recipient_account_id": routeOnlyPeer,
 	}},
 	{proto.ActionArchiveKeySplit, "/v1/archive/archive_key_split", map[string]any{}},
@@ -67,7 +67,7 @@ var appRouteOnlyCalls = []struct {
 	{proto.ActionArchiveReconfigureStage, "/v1/archive/archive_reconfigure_stage", map[string]any{}},
 	{proto.ActionArchiveSessionSetExpiry, "/v1/archive/archive_session_set_expiry", map[string]any{"org_id": routeOnlyOrg}},
 	{proto.ActionArchiveQuorumCombineAndRewrap, "/v1/archive/archive_quorum_combine_and_rewrap", map[string]any{
-		"rewrapped_shares": []any{}, "wrapped_old_dek_b64": "AAAA", "owner_account_id": routeOnlyOwner,
+		"rewrapped_shares": []any{}, "wrapping_alg": wrapLabel, "wrapped_old_dek_b64": "AAAA", "owner_account_id": routeOnlyOwner,
 		"recipients": []any{map[string]any{"account_id": routeOnlyPeer, "public_key": "x"}},
 	}},
 	{proto.ActionMLSLeafStatus, "/v1/chat/mls_leaf_status", map[string]any{}},

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/secure"
 )
@@ -125,6 +126,7 @@ type appGenerate struct {
 // appMemberRewrap always names both accounts, so the pin is always enforced.
 type appMemberRewrap struct {
 	WrappedForMeB64             string                       `json:"wrapped_for_me_b64"`
+	WrappingAlg                 string                       `json:"wrapping_alg"`
 	OtherPublicKey              string                       `json:"other_public_key"`
 	OtherEncryptionPublicKey    string                       `json:"other_encryption_public_key,omitempty"`
 	OtherEncryptionKeySignature string                       `json:"other_encryption_key_signature,omitempty"`
@@ -144,6 +146,7 @@ type appMemberRewrap struct {
 
 type appManyRewrap struct {
 	WrappedForMeB64 string                     `json:"wrapped_for_me_b64"`
+	WrappingAlg     string                     `json:"wrapping_alg"`
 	SourceHandle    string                     `json:"source_handle,omitempty"`
 	Operation       string                     `json:"operation,omitempty"`
 	SourceKind      string                     `json:"source_kind,omitempty"`
@@ -180,6 +183,14 @@ func bindGenerateToOwnKey(s *Server, ctx context.Context, input any) (any, error
 	return proto.GroupDEKGenerateAndOpenRequest{MyPublicKey: own, GrantContext: in.GrantContext}, nil
 }
 
+func (r appMemberRewrap) ValidateWrappingAlg() error {
+	return proto.DEKRewrapForMemberRequest{WrappingAlg: r.WrappingAlg}.ValidateWrappingAlg()
+}
+
+func (r appManyRewrap) ValidateWrappingAlg() error {
+	return proto.DEKUnwrapAndRewrapForManyRequest{WrappingAlg: r.WrappingAlg}.ValidateWrappingAlg()
+}
+
 func bindMemberRewrap(_ *Server, _ context.Context, input any) (any, error) {
 	in := input.(*appMemberRewrap)
 	if in.OwnerAccountID == "" || in.OtherAccountID == "" {
@@ -187,6 +198,7 @@ func bindMemberRewrap(_ *Server, _ context.Context, input any) (any, error) {
 	}
 	return proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             in.WrappedForMeB64,
+		WrappingAlg:                 in.WrappingAlg,
 		OtherPublicKey:              in.OtherPublicKey,
 		OtherEncryptionPublicKey:    in.OtherEncryptionPublicKey,
 		OtherEncryptionKeySignature: in.OtherEncryptionKeySignature,
@@ -246,6 +258,7 @@ func bindManyRewrap(s *Server, ctx context.Context, input any) (any, error) {
 	}
 	return proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64:     in.WrappedForMeB64,
+		WrappingAlg:         in.WrappingAlg,
 		SourceHandle:        in.SourceHandle,
 		Operation:           in.Operation,
 		SourceKind:          in.SourceKind,
@@ -299,6 +312,15 @@ func (s *Server) serveAppRoute(w http.ResponseWriter, r *http.Request, route app
 	case route.run != nil:
 		response, err = route.run(s, request, input)
 	case route.bind != nil:
+		// Some binds read this Keeper's public keys from the store. A wrap
+		// with an unknown label is refused before that, with the answer the
+		// action itself gives.
+		if labelled, ok := input.(interface{ ValidateWrappingAlg() error }); ok {
+			if labelErr := labelled.ValidateWrappingAlg(); labelErr != nil {
+				response = errs.Response(labelErr)
+				break
+			}
+		}
 		var bound any
 		if bound, err = route.bind(s, request.ctx, input); err == nil {
 			var encoded []byte

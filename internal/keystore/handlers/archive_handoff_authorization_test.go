@@ -53,7 +53,7 @@ func TestArchiveHandoffPreparedSignedRoundTrip(t *testing.T) {
 	if err := keychain.SaveArchivePrivateKey(f.store, archive.PrivateKey); err != nil {
 		t.Fatal(err)
 	}
-	req := proto.ArchiveUnwrapAndRewrapRequest{OrgID: f.v.OrgID, OwnerAccountID: f.v.AccountID, RecipientPublicKey: f.pubPEM, GrantContext: legacyContext(f.v), WrappedForArchiveB64: f.wrapToMe(t, archive.PublicKey, legacyContext(f.v))}
+	req := proto.ArchiveUnwrapAndRewrapRequest{OrgID: f.v.OrgID, OwnerAccountID: f.v.AccountID, RecipientPublicKey: f.pubPEM, GrantContext: legacyContext(f.v), WrappedForArchiveB64: f.wrapToMe(t, archive.PublicKey, legacyContext(f.v)), WrappingAlg: wrapLabel}
 	req = handoffRecipient(t, req, archivePinMember)
 	prepared := HandleGroupRewrapPrepare(f.deps, proto.GroupRewrapPrepareRequest{Operation: "archive_handoff", SourceKind: "stored_archive", TokenID: "66666666-6666-4666-8666-666666666666", SessionIssuedAtNanos: 123, Archive: &req})
 	if !prepared.Success {
@@ -110,7 +110,7 @@ func TestArchiveHandoffPreparedSignedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actual, err := unwrapGrant(cryptotest.Private(priv), encrypted, legacyContext(f.v))
+	actual, err := unwrapGrant(cryptotest.Private(priv), encrypted, wrapLabel, legacyContext(f.v))
 	if err != nil || !bytes.Equal(actual, mustHex(t, f.v.GroupDEKHex)) {
 		t.Fatal("authorized archive result changed the DEK")
 	}

@@ -223,7 +223,7 @@ func (k *keeper) openGroupWith(grantContext *proto.GrantContext) string {
 	var out struct {
 		GroupHandle string `json:"group_handle"`
 	}
-	req := map[string]any{"encrypted_group_dek": base64.StdEncoding.EncodeToString(wrapped)}
+	req := map[string]any{"wrapping_alg": "rsa-oaep-sha256-2048", "encrypted_group_dek": base64.StdEncoding.EncodeToString(wrapped)}
 	if grantContext != nil {
 		req["grant_context"] = grantContext
 		req["org_id"] = grantContext.OrgID

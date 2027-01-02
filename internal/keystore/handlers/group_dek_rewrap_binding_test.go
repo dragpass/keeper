@@ -40,6 +40,7 @@ func TestDEKRewrapForMember_NoAccountRefusesForeignKey(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: wrapForStoredKey(t, myPubPEM),
+		WrappingAlg:     wrapLabel,
 		OtherPublicKey:  foreign.PublicKey,
 	})
 	if resp.Success {
@@ -69,6 +70,7 @@ func TestDEKRewrapForMember_NoAccountAcceptsStagedRotationKey(t *testing.T) {
 
 	resp := HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: wrapForStoredKey(t, myPubPEM),
+		WrappingAlg:     wrapLabel,
 		OtherPublicKey:  staged.PublicKey,
 	})
 	if !resp.Success {
@@ -124,7 +126,7 @@ func TestDEKUnwrapAndRewrapForMany_AccountlessRecipientMustBeOwnKeyOrArchive(t *
 	wrapped := wrapForStoredKey(t, myPubPEM)
 	call := func(recipients ...proto.DEKRewrapRecipient) proto.BaseResponse {
 		return HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
-			WrappedForMeB64: wrapped, Recipients: recipients,
+			WrappedForMeB64: wrapped, WrappingAlg: wrapLabel, Recipients: recipients,
 		})
 	}
 

@@ -96,6 +96,9 @@ func generatedRewrapSourceMatches(d Deps, req proto.DEKUnwrapAndRewrapForManyReq
 // HandleAuthorizedDEKRewrapForMember is the external execution boundary. The
 // dispatcher holds requestMu through this check and the subsequent wrap.
 func HandleAuthorizedDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequest) proto.BaseResponse {
+	if err := req.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	deny := func() proto.BaseResponse {
 		return errs.CodeResponse(errs.ErrCodeNotFound, "Group rewrap unavailable")
 	}
@@ -153,6 +156,9 @@ func HandleAuthorizedDEKRewrapForMember(d Deps, req proto.DEKRewrapForMemberRequ
 // It refuses every batch until a prepared, server-authorized decision binds
 // all recipients before the first peer pin can be changed.
 func HandleAuthorizedDEKUnwrapAndRewrapForMany(d Deps, req proto.DEKUnwrapAndRewrapForManyRequest) proto.BaseResponse {
+	if err := req.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	deny := func() proto.BaseResponse {
 		return errs.CodeResponse(errs.ErrCodeNotFound, "Group rewrap unavailable")
 	}

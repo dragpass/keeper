@@ -33,6 +33,9 @@ import (
 // the target members. All reconstructed key material is wiped before the
 // response, which carries only the new per-recipient wraps.
 func HandleArchiveQuorumCombineAndRewrap(d Deps, req proto.ArchiveQuorumCombineAndRewrapRequest) proto.BaseResponse {
+	if err := req.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	deny := func() proto.BaseResponse {
 		return errs.CodeResponse(errs.ErrCodeNotFound, "archive combine unavailable")
 	}
@@ -149,7 +152,7 @@ func combineArchiveForAccount(d Deps, orgID, decisionAccount string, req proto.A
 		}
 	}()
 	for i, s := range req.RewrappedShares {
-		raw, unwrapErr := crypto.HybridUnwrap(sessionPriv, s.WrappedKey, s.Ciphertext)
+		raw, unwrapErr := crypto.HybridUnwrap(sessionPriv, s.WrappingAlg, s.WrappedKey, s.Ciphertext)
 		if unwrapErr != nil {
 			return errs.CodeResponse(errs.ErrCodeCryptoFailure,
 				fmt.Sprintf("rewrapped share %d unwrap failed: %v", i, unwrapErr))
@@ -178,7 +181,7 @@ func combineArchiveForAccount(d Deps, orgID, decisionAccount string, req proto.A
 			"reconstructed archive key failed to parse (insufficient or invalid shares)")
 	}
 
-	groupDEK, err := unwrapGrant(archivePriv, wrappedOldDEK, req.GrantContext)
+	groupDEK, err := unwrapGrant(archivePriv, wrappedOldDEK, req.WrappingAlg, req.GrantContext)
 	if err != nil {
 		return grantOpenFailure(req.GrantContext, err)
 	}
@@ -198,6 +201,7 @@ func combineArchiveForAccount(d Deps, orgID, decisionAccount string, req proto.A
 		grants[i] = proto.QuorumRewrapGrant{
 			RecipientFingerprint: fingerprintBase64Public(recipients[i].PublicKey),
 			EncryptedGroupDEKB64: base64.StdEncoding.EncodeToString(enc),
+			WrappingAlg:          string(pk.WrapAlgorithm()),
 		}
 	}
 

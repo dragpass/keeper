@@ -38,7 +38,7 @@ func TestArchiveShareRewrapRefusesMissingDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := HandleArchiveShareRewrap(d, proto.ArchiveShareRewrapRequest{WrappedKey: wk, Ciphertext: ct, SessionPublicKey: target.PublicKey})
+	r := HandleArchiveShareRewrap(d, proto.ArchiveShareRewrapRequest{WrappedKey: wk, Ciphertext: ct, WrappingAlg: envelopeLabel, SessionPublicKey: target.PublicKey})
 	if r.Success || r.Data != nil {
 		t.Fatal("share was rewrapped without online authority")
 	}
@@ -88,7 +88,7 @@ func archiveShareFixture(t *testing.T, opt archiveShareFixtureOptions) (*auditFi
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := proto.ArchiveShareRewrapRequest{AccountID: f.v.AccountID, OrgID: f.v.OrgID, RecoverySessionID: "77777777-7777-4777-8777-777777777777", WrappedKey: wk, Ciphertext: ct, SessionPublicKey: target.PublicKey}
+	req := proto.ArchiveShareRewrapRequest{AccountID: f.v.AccountID, OrgID: f.v.OrgID, RecoverySessionID: "77777777-7777-4777-8777-777777777777", WrappedKey: wk, Ciphertext: ct, WrappingAlg: envelopeLabel, SessionPublicKey: target.PublicKey}
 	operationID := opt.operationID
 	req.SplitOperationID = operationID
 	requester := pinPeer
@@ -129,7 +129,7 @@ func TestArchiveShareAuthorizedRoundTripAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := crypto.HybridUnwrap(cryptotest.Private(priv), out.WrappedKey, out.Ciphertext)
+	opened, err := crypto.HybridUnwrap(cryptotest.Private(priv), out.WrappingAlg, out.WrappedKey, out.Ciphertext)
 	if err != nil || string(opened) != "test share" {
 		t.Fatal("authorized share did not round trip")
 	}
@@ -317,7 +317,7 @@ func signedRequesterAttachment(t *testing.T, f *auditFixture, req proto.ArchiveS
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &proto.ArchiveRequesterProofEnvelope{WrappedKey: wrapped, Ciphertext: ciphertext}
+	return &proto.ArchiveRequesterProofEnvelope{WrappedKey: wrapped, Ciphertext: ciphertext, WrappingAlg: envelopeLabel}
 }
 
 func TestOrdinaryArchiveShareRejectsInvalidAttachment(t *testing.T) {

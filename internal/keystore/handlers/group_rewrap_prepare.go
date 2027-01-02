@@ -13,6 +13,9 @@ import (
 // HandleGroupRewrapPrepare records an exact local request without reading a
 // private key, consulting a peer pin, or creating any wrapped output.
 func HandleGroupRewrapPrepare(d Deps, req proto.GroupRewrapPrepareRequest) proto.BaseResponse {
+	if err := req.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	if err := req.Validate(); err != nil {
 		return errs.Response(err)
 	}

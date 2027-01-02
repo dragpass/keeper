@@ -18,13 +18,14 @@ func TestGroupRewrapRequestDigestBindsExactMemberAndBatchInputs(t *testing.T) {
 		return digest
 	}
 	member := DEKRewrapForMemberRequest{
-		WrappedForMeB64: "c291cmNl", OtherPublicKey: "key-a",
+		WrappedForMeB64: "c291cmNl", WrappingAlg: wrapLabel, OtherPublicKey: "key-a",
 		OwnerAccountID: "owner", OtherAccountID: "recipient",
 		GrantContext: &GrantContext{Policy: GrantPolicyLegacy, OrgID: "org", GroupID: "group", DekVersion: 2},
 	}
 	wantMember := memberDigest(member)
 	for _, changed := range []DEKRewrapForMemberRequest{
 		func() DEKRewrapForMemberRequest { r := member; r.WrappedForMeB64 = "b3RoZXI="; return r }(),
+		func() DEKRewrapForMemberRequest { r := member; r.WrappingAlg = envelopeLabel; return r }(),
 		func() DEKRewrapForMemberRequest { r := member; r.OtherPublicKey = "key-b"; return r }(),
 		func() DEKRewrapForMemberRequest { r := member; r.OtherEncryptionPublicKey = "key-e"; return r }(),
 		func() DEKRewrapForMemberRequest { r := member; r.OtherEncryptionKeySignature = "c2ln"; return r }(),
@@ -48,10 +49,16 @@ func TestGroupRewrapRequestDigestBindsExactMemberAndBatchInputs(t *testing.T) {
 	}
 	batch := DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: member.WrappedForMeB64,
+		WrappingAlg:     wrapLabel,
 		OwnerAccountID:  "owner", GrantContext: member.GrantContext,
 		Recipients: []DEKRewrapRecipient{{AccountID: "first", PublicKey: "key-a"}, {AccountID: "second", PublicKey: "key-b"}},
 	}
 	wantBatch := batchDigest(batch)
+	relabelled := batch
+	relabelled.WrappingAlg = envelopeLabel
+	if batchDigest(relabelled) == wantBatch {
+		t.Fatal("another wrap label kept the batch digest")
+	}
 	batch.Recipients[1].PublicKey = "key-c"
 	if batchDigest(batch) == wantBatch {
 		t.Fatal("later recipient change kept batch digest")

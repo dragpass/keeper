@@ -155,7 +155,7 @@ func TestAppRecoveryRoutesStageThenPromote(t *testing.T) {
 	groupDEK := bytes.Repeat([]byte{0x33}, 32)
 	rewrap := map[string]any{
 		"challenge_token": "server-challenge", "signature": "server-signature",
-		"recovery_handle": prep.RecoveryHandle, "encrypted_group_dek": wrapTo(t, encryptionOf(old.PublicKey).PublicKey, groupDEK),
+		"recovery_handle": prep.RecoveryHandle, "wrapping_alg": wrapLabel, "encrypted_group_dek": wrapTo(t, encryptionOf(old.PublicKey).PublicKey, groupDEK),
 		"server_key_version": 1,
 	}
 	if code, result, body := callRoute(t, server, session, csrf, "/v1/auth/recovery/rewrap-group-dek", rewrap); code != http.StatusOK || result.Success {
@@ -286,7 +286,7 @@ func TestAppGroupDEKRoutesAlwaysEnforcePins(t *testing.T) {
 	}
 
 	member := map[string]any{
-		"wrapped_for_me_b64": wrappedForMe, "other_public_key": peer.PublicKey,
+		"wrapping_alg": wrapLabel, "wrapped_for_me_b64": wrappedForMe, "other_public_key": peer.PublicKey,
 		"owner_account_id": routeOwner, "other_account_id": routePeer,
 	}
 	code, result, body := callRoute(t, server, session, csrf, "/v1/group-dek/rewrap-for-member", member)
@@ -318,7 +318,7 @@ func TestAppGroupDEKRoutesAlwaysEnforcePins(t *testing.T) {
 
 	many := func(recipients []map[string]any, extra map[string]any) (int, routeResult, string) {
 		payload := map[string]any{
-			"wrapped_for_me_b64": wrappedForMe, "owner_account_id": routeOwner, "recipients": recipients,
+			"wrapping_alg": wrapLabel, "wrapped_for_me_b64": wrappedForMe, "owner_account_id": routeOwner, "recipients": recipients,
 		}
 		for key, value := range extra {
 			payload[key] = value
@@ -366,8 +366,8 @@ func TestAppGroupDEKRoutesTakeTheirOwnSizeCap(t *testing.T) {
 		})
 	}
 	payload := map[string]any{
-		"wrapped_for_me_b64": wrapTo(t, encryptionOf(own.PublicKey).PublicKey, bytes.Repeat([]byte{1}, 32)),
-		"owner_account_id":   routeOwner, "recipients": recipients,
+		"wrapping_alg": wrapLabel, "wrapped_for_me_b64": wrapTo(t, encryptionOf(own.PublicKey).PublicKey, bytes.Repeat([]byte{1}, 32)),
+		"owner_account_id": routeOwner, "recipients": recipients,
 	}
 	raw, _ := json.Marshal(payload)
 	if len(raw) <= maxRequestBytes {
@@ -508,8 +508,8 @@ func TestAppGroupDEKRoutesForwardEnrollmentEvidence(t *testing.T) {
 	session, csrf := openTestSession(t, server)
 	peer := routeKeypair(t)
 	code, result, body := callRoute(t, server, session, csrf, "/v1/group-dek/rewrap-for-member", map[string]any{
-		"wrapped_for_me_b64": wrapTo(t, encryptionOf(own.PublicKey).PublicKey, bytes.Repeat([]byte{0x44}, 32)),
-		"other_public_key":   peer.PublicKey, "owner_account_id": routeOwner, "other_account_id": routePeer,
+		"wrapping_alg": wrapLabel, "wrapped_for_me_b64": wrapTo(t, encryptionOf(own.PublicKey).PublicKey, bytes.Repeat([]byte{0x44}, 32)),
+		"other_public_key": peer.PublicKey, "owner_account_id": routeOwner, "other_account_id": routePeer,
 		"enrollment_evidence": evidence,
 	})
 	if code != http.StatusOK || result.Success || result.ErrorCode != "not_found" || strings.Contains(body, "encrypted_for_other") {

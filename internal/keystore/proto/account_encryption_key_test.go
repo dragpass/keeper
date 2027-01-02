@@ -120,8 +120,8 @@ func TestEncryptionKeyFieldsAreRefusedForAnArchiveRecipient(t *testing.T) {
 		}
 	}
 	for name, request := range map[string]ArchiveUnwrapAndRewrapRequest{
-		"key":       {WrappedForArchiveB64: "eA==", RecipientPublicKey: pem, RecipientEncryptionPublicKey: pem},
-		"signature": {WrappedForArchiveB64: "eA==", RecipientPublicKey: pem, RecipientEncryptionKeySignature: "c2ln"},
+		"key":       {WrappedForArchiveB64: "eA==", WrappingAlg: wrapLabel, RecipientPublicKey: pem, RecipientEncryptionPublicKey: pem},
+		"signature": {WrappedForArchiveB64: "eA==", WrappingAlg: wrapLabel, RecipientPublicKey: pem, RecipientEncryptionKeySignature: "c2ln"},
 	} {
 		if err := request.Validate(); err == nil {
 			t.Errorf("an archive rewrap without a recipient account but with an encryption %s is valid", name)

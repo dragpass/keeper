@@ -21,7 +21,7 @@ func TestArchiveSplitRoutesForwardTheWholeRequest(t *testing.T) {
 	}
 	proof := proto.ArchiveShareOpenProofRequest{
 		AccountID: routeOwner, OrgID: routePeer, OperationID: routeOwner, ConfigDigest: "c", ShareIndex: 2,
-		WrappedKey: "w", Ciphertext: "t", ProofPublicKey: "p",
+		WrappedKey: "w", Ciphertext: "t", WrappingAlg: envelopeLabel, ProofPublicKey: "p", ProofKeyAlg: proofKeyLabel,
 		Decision: &proto.ArchiveShareOpenProofDecision{Challenge: "x", PersonID: routePeer, ServerNonce: "n", SessionIssuedAtNanos: 9, Signature: "s"},
 	}
 	cases := []struct {

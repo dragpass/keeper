@@ -17,6 +17,9 @@ func denyArchiveShareProof() proto.BaseResponse {
 // HandleArchiveShareProofPrepare binds one exact proof request to a one-use
 // challenge. It records identities and a digest and reads no private key.
 func HandleArchiveShareProofPrepare(d Deps, r proto.ArchiveShareProofPrepareRequest) proto.BaseResponse {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	if r.Validate() != nil || d.Store == nil || d.ArchiveProofChallenges == nil {
 		return denyArchiveShareProof()
 	}
@@ -53,6 +56,9 @@ func HandleArchiveShareProofPrepare(d Deps, r proto.ArchiveShareProofPrepareRequ
 // the bound proof public key and signs the proof statement. Only the
 // signature leaves Keeper. Dispatch holds requestMu throughout.
 func HandleArchiveShareOpenProof(d Deps, req proto.ArchiveShareOpenProofRequest) proto.BaseResponse {
+	if err := req.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	if req.Decision == nil || d.ArchiveProofChallenges == nil || d.Store == nil || d.ServerKeyVerifier == nil {
 		return denyArchiveShareProof()
 	}
@@ -118,7 +124,7 @@ func openArchiveShareProof(d Deps, req proto.ArchiveShareOpenProofRequest, decis
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "parse account archive private key failed")
 	}
-	opened, err := crypto.HybridUnwrap(priv, req.WrappedKey, req.Ciphertext)
+	opened, err := crypto.HybridUnwrap(priv, req.WrappingAlg, req.WrappedKey, req.Ciphertext)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "share unwrap failed")
 	}

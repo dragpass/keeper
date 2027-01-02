@@ -70,7 +70,7 @@ func TestHandleAppRequest_DEKRewrapForMember_JSONDispatch(t *testing.T) {
 	wrappedJSON, _ := json.Marshal(wrappedB64)
 	pubJSON, _ := json.Marshal(otherKP.PublicKey)
 	msg := fmt.Sprintf(
-		`{"action":"dek_rewrap_for_member","request_id":"r-rewrap","payload":{"wrapped_for_me_b64":%s,"other_public_key":%s,`+
+		`{"action":"dek_rewrap_for_member","request_id":"r-rewrap","payload":{"wrapping_alg":"rsa-oaep-sha256-2048","wrapped_for_me_b64":%s,"other_public_key":%s,`+
 			`"owner_account_id":"11111111-1111-4111-8111-111111111111","other_account_id":"33333333-3333-4333-8333-333333333333"}}`,
 		wrappedJSON, pubJSON,
 	)
@@ -226,7 +226,7 @@ func TestHandleAppRequest_DEKRewrapForMember_NoAccountForeignKeyRefused(t *testi
 	wrappedJSON, _ := json.Marshal(base64.StdEncoding.EncodeToString(wrappedForMe))
 	pubJSON, _ := json.Marshal(otherKP.PublicKey)
 	msg := fmt.Sprintf(
-		`{"action":"dek_rewrap_for_member","request_id":"r-foreign","payload":{"wrapped_for_me_b64":%s,"other_public_key":%s}}`,
+		`{"action":"dek_rewrap_for_member","request_id":"r-foreign","payload":{"wrapping_alg":"rsa-oaep-sha256-2048","wrapped_for_me_b64":%s,"other_public_key":%s}}`,
 		wrappedJSON, pubJSON,
 	)
 	resp := app.HandleAppRequest(context.Background(), "facade-session", "", []byte(msg))

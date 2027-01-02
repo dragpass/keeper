@@ -51,7 +51,7 @@ func TestEveryOtherActionRefusesAnOperatorRecoveryRequest(t *testing.T) {
 		},
 		"dek_rewrap_with_old_key_to_self": func(token string) proto.BaseResponse {
 			return HandleDEKRewrapWithOldKeyToSelf(s.deps, proto.DEKRewrapWithOldKeyToSelfRequest{
-				ChallengeToken: token, Signature: "sig", RecoveryHandle: b64, EncryptedGroupDEK: b64,
+				ChallengeToken: token, Signature: "sig", RecoveryHandle: b64, EncryptedGroupDEK: b64, WrappingAlg: wrapLabel,
 			})
 		},
 		"rotate_user_keypair_prepare": func(token string) proto.BaseResponse {

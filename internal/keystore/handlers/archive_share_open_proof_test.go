@@ -44,8 +44,9 @@ func newProofFixture(t *testing.T) *proofFixture {
 	share := shares[1]
 	f := &proofFixture{splitFixture: sf, shares: shares, request: proto.ArchiveShareOpenProofRequest{
 		AccountID: sf.v.AccountID, OrgID: sf.v.OrgID, OperationID: splitTestOperation, ConfigDigest: splitTestConfig,
-		ShareIndex: share.ShareIndex, WrappedKey: share.WrappedKey, Ciphertext: share.Ciphertext,
+		ShareIndex: share.ShareIndex, WrappedKey: share.WrappedKey, Ciphertext: share.Ciphertext, WrappingAlg: envelopeLabel,
 		ProofPublicKey: share.ProofPublicKey,
+		ProofKeyAlg:    proofKeyLabel,
 	}}
 	f.reads = &archivePrivateReadProbe{SecretStore: sf.store}
 	f.deps.Store = f.reads

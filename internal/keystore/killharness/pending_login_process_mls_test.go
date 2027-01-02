@@ -258,7 +258,7 @@ func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 				staged.PublicKey: staged.PrivateKey,
 			} {
 				grant := encryptTo(t, testdouble.EncryptionPairOf(public).PublicKey, string(bytes.Repeat([]byte{7}, 32)))
-				if p.call(proto.ActionGroupSessionOpen, proto.GroupSessionOpenRequest{EncryptedGroupDEK: grant}).Success {
+				if p.call(proto.ActionGroupSessionOpen, proto.GroupSessionOpenRequest{EncryptedGroupDEK: grant, WrappingAlg: wrapLabel}).Success {
 					if opens != "" {
 						t.Fatal("grants to both generations open")
 					}

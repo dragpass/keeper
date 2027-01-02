@@ -54,16 +54,16 @@ func TestArchiveQuorumCombineRouteTakesOnlyPinnedRecipients(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		shares[i] = map[string]string{"wrapped_key": wrappedKey, "ciphertext": ciphertext}
+		shares[i] = map[string]string{"wrapped_key": wrappedKey, "ciphertext": ciphertext, "wrapping_alg": envelopeLabel}
 	}
 	archivePub, _ := cryptotest.ParsePublicKey(archive.PublicKey)
 	wrappedOld, _ := crypto.EncryptData(cryptotest.Public(archivePub), make([]byte, 32))
 	member, stranger := routeKeypair(t), routeKeypair(t)
 	combine := func(extra map[string]any) (int, routeResult, string) {
 		payload := map[string]any{
-			"app_login":           map[string]string{"account_id": binding.AccountID, "generation": binding.ChatStateGeneration},
-			"rewrapped_shares":    shares,
-			"wrapped_old_dek_b64": base64.StdEncoding.EncodeToString(wrappedOld),
+			"app_login":        map[string]string{"account_id": binding.AccountID, "generation": binding.ChatStateGeneration},
+			"rewrapped_shares": shares,
+			"wrapping_alg":     wrapLabel, "wrapped_old_dek_b64": base64.StdEncoding.EncodeToString(wrappedOld),
 		}
 		for key, value := range extra {
 			payload[key] = value

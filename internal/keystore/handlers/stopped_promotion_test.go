@@ -87,7 +87,7 @@ func TestNoActiveKeyIsUsedDuringAStoppedPromotion(t *testing.T) {
 			for _, public := range []string{oldPublic, device.staged.PublicKey} {
 				assertRefused(t, HandleGroupDEKGenerateAndOpen(device.deps, proto.GroupDEKGenerateAndOpenRequest{MyPublicKey: public}),
 					refusal, what+": generating a Group DEK")
-				assertRefused(t, HandleGroupSessionOpen(device.deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: wrapForStoredKey(t, public)}),
+				assertRefused(t, HandleGroupSessionOpen(device.deps, proto.GroupSessionOpenRequest{EncryptedGroupDEK: wrapForStoredKey(t, public), WrappingAlg: wrapLabel}),
 					refusal, what+": opening a grant")
 			}
 			assertRefused(t, HandleSignChallengeToken(device.deps, proto.SignChallengeTokenRequest{

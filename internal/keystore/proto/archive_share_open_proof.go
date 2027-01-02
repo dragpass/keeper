@@ -19,11 +19,28 @@ type ArchiveShareOpenProofRequest struct {
 	ShareIndex     int                            `json:"share_index"`
 	WrappedKey     string                         `json:"wrapped_key"`
 	Ciphertext     string                         `json:"ciphertext"`
+	WrappingAlg    string                         `json:"wrapping_alg"`
 	ProofPublicKey string                         `json:"proof_public_key"`
+	ProofKeyAlg    string                         `json:"proof_key_alg"`
 	Decision       *ArchiveShareOpenProofDecision `json:"decision,omitempty"`
 }
 
+// ValidateWrappingAlg checks the label of the share envelope and the one
+// of the raw proof key.
+func (r ArchiveShareOpenProofRequest) ValidateWrappingAlg() error {
+	if err := requireWrapLabel(r.WrappingAlg, "wrapping_alg"); err != nil {
+		return err
+	}
+	if !crypto.ShareProofKey.Accepts(r.ProofKeyAlg) {
+		return newValidationError("proof_key_alg", "is not an algorithm of a share proof key")
+	}
+	return nil
+}
+
 func (r ArchiveShareOpenProofRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	for _, id := range []string{r.AccountID, r.OrgID, r.OperationID} {
 		if err := requireMessageUUID(id, "request.identity"); err != nil {
 			return err
@@ -142,7 +159,15 @@ type ArchiveShareProofPrepareRequest struct {
 	SessionIssuedAtNanos int64                        `json:"session_issued_at_nanos,string"`
 }
 
+// ValidateWrappingAlg checks the labels of the request to prepare.
+func (r ArchiveShareProofPrepareRequest) ValidateWrappingAlg() error {
+	return r.Request.ValidateWrappingAlg()
+}
+
 func (r ArchiveShareProofPrepareRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	if _, err := ArchiveShareOpenProofRequestDigest(r.Request); err != nil {
 		return err
 	}

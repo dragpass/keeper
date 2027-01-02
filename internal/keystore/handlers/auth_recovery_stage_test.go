@@ -383,6 +383,7 @@ func TestDEKRewrapWithOldKeyToSelf(t *testing.T) {
 		Signature:         "server-signature",
 		RecoveryHandle:    prepared.RecoveryHandle,
 		EncryptedGroupDEK: base64.StdEncoding.EncodeToString(wrappedForOld),
+		WrappingAlg:       wrapLabel,
 		ServerKeyVersion:  1,
 	}
 
@@ -396,6 +397,9 @@ func TestDEKRewrapWithOldKeyToSelf(t *testing.T) {
 	response := HandleDEKRewrapWithOldKeyToSelf(stage.deps, request)
 	if !response.Success {
 		t.Fatalf("rewrap to self: %s", response.Error)
+	}
+	if label := response.Data.(proto.DEKRewrapWithOldKeyResponseData).WrappingAlg; label != wrapLabel {
+		t.Fatalf("the rewrap is labelled %q", label)
 	}
 	rewrapped, err := base64.StdEncoding.DecodeString(response.Data.(proto.DEKRewrapWithOldKeyResponseData).NewEncryptedGroupDEK)
 	if err != nil {
@@ -429,7 +433,7 @@ func TestDEKRewrapWithOldKeyToSelfRefusesTheUnrotatedKey(t *testing.T) {
 	}
 	response := HandleDEKRewrapWithOldKeyToSelf(stage.deps, proto.DEKRewrapWithOldKeyToSelfRequest{
 		ChallengeToken: "server-challenge", Signature: "server-signature", RecoveryHandle: handle,
-		EncryptedGroupDEK: base64.StdEncoding.EncodeToString(wrapped), ServerKeyVersion: 1,
+		EncryptedGroupDEK: base64.StdEncoding.EncodeToString(wrapped), WrappingAlg: wrapLabel, ServerKeyVersion: 1,
 	})
 	if response.Success {
 		t.Fatal("rewrap wrapped a grant back to the key being recovered")

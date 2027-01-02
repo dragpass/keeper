@@ -51,7 +51,7 @@ func newRotationRun(t *testing.T, f *splitFixture, split proto.ArchiveKeySplitRe
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Shares = append(req.Shares, proto.RotationShare{AccountID: splitTestRecipientAccounts[i], Index: i + 1, WrappedKey: wk, Ciphertext: ct})
+		req.Shares = append(req.Shares, proto.RotationShare{AccountID: splitTestRecipientAccounts[i], Index: i + 1, WrappedKey: wk, Ciphertext: ct, WrappingAlg: envelopeLabel})
 	}
 	return &rotationRun{f: f, req: req}
 }
@@ -68,7 +68,7 @@ func (r *rotationRun) addGrant(t *testing.T, sourcePublic string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.req.Grants = append(r.req.Grants, proto.RotationGrant{ID: splitTestOperation, GroupID: group.GroupID, Version: group.DekVersion, Policy: group.Policy, Wrapped: base64.StdEncoding.EncodeToString(cipher)})
+	r.req.Grants = append(r.req.Grants, proto.RotationGrant{ID: splitTestOperation, GroupID: group.GroupID, Version: group.DekVersion, Policy: group.Policy, Wrapped: base64.StdEncoding.EncodeToString(cipher), WrappingAlg: wrapLabel})
 }
 
 // decision prepares the request and returns a signed rotation decision.

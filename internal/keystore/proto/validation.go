@@ -21,6 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 )
 
 // ValidationError is a sentinel type so keeper handlers can use
@@ -72,6 +74,16 @@ func requireBase64(value, field string) ([]byte, error) {
 		return decoded, nil
 	}
 	return nil, newValidationError(field, "must be valid Base64")
+}
+
+// requireWrapLabel enforces the label of a wrap: an absent or unknown one is
+// refused before any key is read. A known label that is not the opening key's
+// passes here and is the same as a wrap that does not open.
+func requireWrapLabel(value, field string) error {
+	if !crypto.KnownWrapLabel(value) {
+		return newValidationError(field, "is not a known wrap label")
+	}
+	return nil
 }
 
 // requireBase64Len is requireBase64 + post-decode byte-length check. For

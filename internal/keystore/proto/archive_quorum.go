@@ -17,7 +17,8 @@
 //
 // Shares are ~1.7 KB (a Shamir share of the archive private-key PEM), far above
 // the RSA-OAEP plaintext limit, so every share is transported as a hybrid
-// envelope: wrapped_key = RSA-OAEP(AES key), ciphertext = AES-GCM(share).
+// envelope: wrapped_key = RSA-OAEP(AES key), ciphertext = AES-GCM(share),
+// wrapping_alg = the label of that construction.
 
 package proto
 
@@ -31,13 +32,15 @@ import (
 // share_index is echoed as metadata so the server can index shares per admin.
 type WrappedShare struct {
 	ShareIndex           int    `json:"share_index"`
-	WrappedKey           string `json:"wrapped_key"`           // Base64 RSA-OAEP(AES key)
-	Ciphertext           string `json:"ciphertext"`            // Base64 IV||AES-GCM(share)
+	WrappedKey           string `json:"wrapped_key"` // Base64 RSA-OAEP(AES key)
+	Ciphertext           string `json:"ciphertext"`  // Base64 IV||AES-GCM(share)
+	WrappingAlg          string `json:"wrapping_alg"`
 	RecipientFingerprint string `json:"recipient_fingerprint"` // hex(sha256(recipient PEM))
 	// ProofPublicKey is the Base64 raw Ed25519 public key derived from this
 	// share (see ArchiveShareProofKeyInfo). Its holder proves it opened the
 	// share by signing with the re-derived private key.
 	ProofPublicKey string `json:"proof_public_key"`
+	ProofKeyAlg    string `json:"proof_key_alg"`
 }
 
 // ArchiveKeySplitRequest — threshold_n of len(recipient_public_keys) split.
@@ -115,10 +118,21 @@ type ArchiveShareRewrapRequest struct {
 	Decision          *ArchiveShareDecision  `json:"decision,omitempty"`
 	WrappedKey        string                 `json:"wrapped_key"`
 	Ciphertext        string                 `json:"ciphertext"`
+	WrappingAlg       string                 `json:"wrapping_alg"`
 	SessionPublicKey  string                 `json:"session_public_key"`
 }
 
+// ValidateWrappingAlg checks the label of the share envelope. The
+// requester proof inside the decision was labelled by the server, so its
+// label is part of the decision's check.
+func (r ArchiveShareRewrapRequest) ValidateWrappingAlg() error {
+	return requireWrapLabel(r.WrappingAlg, "wrapping_alg")
+}
+
 func (r ArchiveShareRewrapRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	if _, err := requireBase64(r.WrappedKey, "wrapped_key"); err != nil {
 		return err
 	}
@@ -129,8 +143,9 @@ func (r ArchiveShareRewrapRequest) Validate() error {
 }
 
 type ArchiveShareRewrapResponseData struct {
-	WrappedKey string `json:"wrapped_key"`
-	Ciphertext string `json:"ciphertext"`
+	WrappedKey  string `json:"wrapped_key"`
+	Ciphertext  string `json:"ciphertext"`
+	WrappingAlg string `json:"wrapping_alg"`
 }
 
 // ArchiveSessionBeginRequest — generate the coordinator's ephemeral
@@ -370,8 +385,9 @@ type ArchiveSessionLegacyDiscardResponseData struct {
 // RewrappedShareInput — one share re-wrapped to the session public key, as
 // submitted by an approving admin. The x-coordinate is inside the ciphertext.
 type RewrappedShareInput struct {
-	WrappedKey string `json:"wrapped_key"`
-	Ciphertext string `json:"ciphertext"`
+	WrappedKey  string `json:"wrapped_key"`
+	Ciphertext  string `json:"ciphertext"`
+	WrappingAlg string `json:"wrapping_alg"`
 }
 
 // ArchiveQuorumCombineAndRewrapRequest — coordinator combine + re-grant.
@@ -389,6 +405,7 @@ type ArchiveQuorumCombineAndRewrapRequest struct {
 	Decision          *GroupRewrapDecision  `json:"decision,omitempty"`
 	RewrappedShares   []RewrappedShareInput `json:"rewrapped_shares"`
 	WrappedOldDEKB64  string                `json:"wrapped_old_dek_b64"`
+	WrappingAlg       string                `json:"wrapping_alg"` // the label of WrappedOldDEKB64
 	Recipients        []DEKRewrapRecipient  `json:"recipients"`
 	OwnerAccountID    string                `json:"owner_account_id,omitempty"`
 	// GrantContext (0.0.58, optional) is the context of wrapped_old_dek_b64;
@@ -396,7 +413,23 @@ type ArchiveQuorumCombineAndRewrapRequest struct {
 	GrantContext *GrantContext `json:"grant_context,omitempty"`
 }
 
+// ValidateWrappingAlg checks the label of the old grant and of every share.
+func (r ArchiveQuorumCombineAndRewrapRequest) ValidateWrappingAlg() error {
+	if err := requireWrapLabel(r.WrappingAlg, "wrapping_alg"); err != nil {
+		return err
+	}
+	for i, s := range r.RewrappedShares {
+		if err := requireWrapLabel(s.WrappingAlg, fmt.Sprintf("rewrapped_shares[%d].wrapping_alg", i)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (r ArchiveQuorumCombineAndRewrapRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	if err := validateGrantContext(r.GrantContext, "grant_context"); err != nil {
 		return err
 	}
@@ -427,6 +460,7 @@ func (r ArchiveQuorumCombineAndRewrapRequest) Validate() error {
 type QuorumRewrapGrant struct {
 	RecipientFingerprint string `json:"recipient_fingerprint"`
 	EncryptedGroupDEKB64 string `json:"encrypted_group_dek_b64"`
+	WrappingAlg          string `json:"wrapping_alg"`
 }
 
 type ArchiveQuorumCombineAndRewrapResponseData struct {

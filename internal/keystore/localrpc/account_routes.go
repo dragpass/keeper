@@ -68,7 +68,12 @@ func runDeviceForget(s *Server, request appRequest, _ any) (proto.BaseResponse, 
 
 type appRotationRewrap struct {
 	WrappedForMeB64 string              `json:"wrapped_for_me_b64"`
+	WrappingAlg     string              `json:"wrapping_alg"`
 	GrantContext    *proto.GrantContext `json:"grant_context,omitempty"`
+}
+
+func (r appRotationRewrap) ValidateWrappingAlg() error {
+	return proto.DEKRewrapForMemberRequest{WrappingAlg: r.WrappingAlg}.ValidateWrappingAlg()
 }
 
 // bindRotationRewrap wraps to this Keeper's own pending key. A self-wrap is
@@ -82,6 +87,7 @@ func bindRotationRewrap(s *Server, ctx context.Context, input any) (any, error) 
 	}
 	return proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64: in.WrappedForMeB64,
+		WrappingAlg:     in.WrappingAlg,
 		OtherPublicKey:  pending,
 		GrantContext:    in.GrantContext,
 	}, nil

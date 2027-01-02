@@ -221,8 +221,10 @@ func splitArchiveSlot(d Deps, req proto.ArchiveKeySplitRequest, binding archiveS
 			ShareIndex:           int(s.X),
 			WrappedKey:           wrappedKey,
 			Ciphertext:           ciphertext,
+			WrappingAlg:          string(pubs[i].EnvelopeAlgorithm()),
 			RecipientFingerprint: fingerprintBase64Public(req.RecipientPublicKeys[i]),
 			ProofPublicKey:       proofPublicKey,
+			ProofKeyAlg:          string(crypto.ShareProofKey.Algorithm()),
 		}
 	}
 
@@ -271,7 +273,7 @@ func rewrapArchiveShare(d Deps, req proto.ArchiveShareRewrapRequest) proto.BaseR
 			return errs.CodeResponse(errs.ErrCodeNotFound, "archive share authorization unavailable")
 		}
 	}
-	share, err := crypto.HybridUnwrap(priv, req.WrappedKey, req.Ciphertext)
+	share, err := crypto.HybridUnwrap(priv, req.WrappingAlg, req.WrappedKey, req.Ciphertext)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "share unwrap failed: "+err.Error())
 	}
@@ -284,7 +286,8 @@ func rewrapArchiveShare(d Deps, req proto.ArchiveShareRewrapRequest) proto.BaseR
 
 	d.Logger.Println("archive share rewrap successful (raw share never left Keeper)")
 	return proto.BaseResponse{Success: true, Data: proto.ArchiveShareRewrapResponseData{
-		WrappedKey: newWrappedKey,
-		Ciphertext: newCiphertext,
+		WrappedKey:  newWrappedKey,
+		Ciphertext:  newCiphertext,
+		WrappingAlg: string(sessionPub.EnvelopeAlgorithm()),
 	}}
 }

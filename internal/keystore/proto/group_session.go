@@ -16,6 +16,8 @@ package proto
 // in the response — only the handle ID.
 type GroupSessionOpenRequest struct {
 	EncryptedGroupDEK string `json:"encrypted_group_dek"`
+	// WrappingAlg is the label of EncryptedGroupDEK.
+	WrappingAlg string `json:"wrapping_alg"`
 	// OrgID (0.0.58, optional) names the org whose grant this is. Keeper cannot
 	// check it against the wrapped DEK. With GrantContext it must equal the
 	// context's org; without one nothing reads it, and it is accepted so the
@@ -28,7 +30,15 @@ type GroupSessionOpenRequest struct {
 	GrantContext *GrantContext `json:"grant_context,omitempty"`
 }
 
+// ValidateWrappingAlg checks the label next to the wrap to open.
+func (r GroupSessionOpenRequest) ValidateWrappingAlg() error {
+	return requireWrapLabel(r.WrappingAlg, "wrapping_alg")
+}
+
 func (r GroupSessionOpenRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	if _, err := requireBase64(r.EncryptedGroupDEK, "encrypted_group_dek"); err != nil {
 		return err
 	}

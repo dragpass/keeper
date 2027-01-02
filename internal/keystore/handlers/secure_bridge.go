@@ -78,13 +78,13 @@ func GetAccountArchivePrivateKeySecure(store keychain.SecretStore) (*memguard.Lo
 
 // openWithEncryptionKey decrypts with the encryption private key in a
 // LockedBuffer. The caller keeps the buffer and zeroizes the result.
-func openWithEncryptionKey(privKeyBuf *memguard.LockedBuffer, encryptedData []byte, gc *proto.GrantContext) ([]byte, error) {
+func openWithEncryptionKey(privKeyBuf *memguard.LockedBuffer, encryptedData []byte, wrappingAlg string, gc *proto.GrantContext) ([]byte, error) {
 	privateKey, err := crypto.AccountEncryptionKey.ParsePrivate(string(privKeyBuf.Bytes()))
 	if err != nil {
 		return nil, err
 	}
 	defer privateKey.Wipe()
-	return unwrapGrant(privateKey, encryptedData, gc)
+	return unwrapGrant(privateKey, encryptedData, wrappingAlg, gc)
 }
 
 // DecryptToSecureBuf decrypts data and returns the plaintext in a LockedBuffer.

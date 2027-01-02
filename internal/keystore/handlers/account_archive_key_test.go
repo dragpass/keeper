@@ -74,6 +74,7 @@ func TestHandleArchiveUnwrapAndRewrap_AccountSlotFallback(t *testing.T) {
 	memberKP, _ := crypto.GenerateRSAKeyPair()
 	resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 		WrappedForArchiveB64: base64.StdEncoding.EncodeToString(wrapped),
+		WrappingAlg:          wrapLabel,
 		RecipientPublicKey:   memberKP.PublicKey,
 	})
 	if !resp.Success {
@@ -110,6 +111,7 @@ func TestHandleArchiveUnwrapAndRewrap_FallbackErrorCodes(t *testing.T) {
 		memberKP, _ := crypto.GenerateRSAKeyPair()
 		resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 			WrappedForArchiveB64: base64.StdEncoding.EncodeToString(wrapped),
+			WrappingAlg:          wrapLabel,
 			RecipientPublicKey:   memberKP.PublicKey,
 		})
 		if resp.Success {
@@ -125,6 +127,7 @@ func TestHandleArchiveUnwrapAndRewrap_FallbackErrorCodes(t *testing.T) {
 		memberKP, _ := crypto.GenerateRSAKeyPair()
 		resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 			WrappedForArchiveB64: base64.StdEncoding.EncodeToString([]byte("x")),
+			WrappingAlg:          wrapLabel,
 			RecipientPublicKey:   memberKP.PublicKey,
 		})
 		if resp.Success {

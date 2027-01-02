@@ -560,6 +560,7 @@ type appArchiveRewrap struct {
 	Decision                        *proto.GroupRewrapDecision     `json:"decision,omitempty"`
 	OrgID                           string                         `json:"org_id,omitempty"`
 	WrappedForArchiveB64            string                         `json:"wrapped_for_archive_b64"`
+	WrappingAlg                     string                         `json:"wrapping_alg"`
 	ToStagedArchiveKey              bool                           `json:"to_staged_archive_key,omitempty"`
 	RecipientPublicKey              string                         `json:"recipient_public_key,omitempty"`
 	RecipientEncryptionPublicKey    string                         `json:"recipient_encryption_public_key,omitempty"`
@@ -569,6 +570,10 @@ type appArchiveRewrap struct {
 	RotationStatements              []proto.KeyRotationStatement   `json:"rotation_statements,omitempty"`
 	AccountArchivePublicKey         string                         `json:"account_archive_public_key,omitempty"`
 	GrantContext                    *proto.GrantContext            `json:"grant_context,omitempty"`
+}
+
+func (r appArchiveRewrap) ValidateWrappingAlg() error {
+	return proto.ArchiveUnwrapAndRewrapRequest{WrappingAlg: r.WrappingAlg}.ValidateWrappingAlg()
 }
 
 func bindArchiveRewrap(s *Server, ctx context.Context, input any) (any, error) {
@@ -594,6 +599,7 @@ func bindArchiveRewrap(s *Server, ctx context.Context, input any) (any, error) {
 			EncryptionKeyEvidence:           in.EncryptionKeyEvidence,
 			OrgID:                           in.OrgID,
 			WrappedForArchiveB64:            in.WrappedForArchiveB64,
+			WrappingAlg:                     in.WrappingAlg,
 			RecipientPublicKey:              in.RecipientPublicKey,
 			RecipientEncryptionPublicKey:    in.RecipientEncryptionPublicKey,
 			RecipientEncryptionKeySignature: in.RecipientEncryptionKeySignature,
@@ -621,6 +627,7 @@ func bindArchiveRewrap(s *Server, ctx context.Context, input any) (any, error) {
 		Decision: in.Decision, EnrollmentEvidence: in.EnrollmentEvidence,
 		OrgID:                     in.OrgID,
 		WrappedForArchiveB64:      in.WrappedForArchiveB64,
+		WrappingAlg:               in.WrappingAlg,
 		RecipientPublicKey:        target,
 		ToStagedArchiveKey:        in.ToStagedArchiveKey,
 		OwnerAccountID:            in.OwnerAccountID,
@@ -637,9 +644,16 @@ type appQuorumCombine struct {
 	Decision          *proto.GroupRewrapDecision  `json:"decision,omitempty"`
 	RewrappedShares   []proto.RewrappedShareInput `json:"rewrapped_shares"`
 	WrappedOldDEKB64  string                      `json:"wrapped_old_dek_b64"`
+	WrappingAlg       string                      `json:"wrapping_alg"`
 	OwnerAccountID    string                      `json:"owner_account_id"`
 	Recipients        []proto.DEKRewrapRecipient  `json:"recipients"`
 	GrantContext      *proto.GrantContext         `json:"grant_context,omitempty"`
+}
+
+func (r appQuorumCombine) ValidateWrappingAlg() error {
+	return proto.ArchiveQuorumCombineAndRewrapRequest{
+		WrappingAlg: r.WrappingAlg, RewrappedShares: r.RewrappedShares,
+	}.ValidateWrappingAlg()
 }
 
 func bindQuorumCombine(_ *Server, _ context.Context, input any) (any, error) {
@@ -657,6 +671,7 @@ func bindQuorumCombine(_ *Server, _ context.Context, input any) (any, error) {
 		RecoverySessionID: in.RecoverySessionID, Decision: in.Decision,
 		RewrappedShares:  in.RewrappedShares,
 		WrappedOldDEKB64: in.WrappedOldDEKB64,
+		WrappingAlg:      in.WrappingAlg,
 		OwnerAccountID:   in.OwnerAccountID,
 		Recipients:       in.Recipients,
 		GrantContext:     in.GrantContext,

@@ -35,9 +35,9 @@ func TestHandleDEKUnwrapAndRewrapForMany_Validation(t *testing.T) {
 		name string
 		req  proto.DEKUnwrapAndRewrapForManyRequest
 	}{
-		{"missing wrapped", proto.DEKUnwrapAndRewrapForManyRequest{Recipients: exemptRecipients(validPEM)}},
-		{"empty recipients", proto.DEKUnwrapAndRewrapForManyRequest{WrappedForMeB64: validWrap, Recipients: nil}},
-		{"non-pem recipient", proto.DEKUnwrapAndRewrapForManyRequest{WrappedForMeB64: validWrap, Recipients: exemptRecipients(validPEM, "not-a-pem")}},
+		{"missing wrapped", proto.DEKUnwrapAndRewrapForManyRequest{WrappingAlg: wrapLabel, Recipients: exemptRecipients(validPEM)}},
+		{"empty recipients", proto.DEKUnwrapAndRewrapForManyRequest{WrappedForMeB64: validWrap, WrappingAlg: wrapLabel, Recipients: nil}},
+		{"non-pem recipient", proto.DEKUnwrapAndRewrapForManyRequest{WrappedForMeB64: validWrap, WrappingAlg: wrapLabel, Recipients: exemptRecipients(validPEM, "not-a-pem")}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,6 +56,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_MissingPrivateKey(t *testing.T) {
 	recipientKP, _ := crypto.GenerateRSAKeyPair()
 	resp := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: base64.StdEncoding.EncodeToString([]byte("doesnt-matter")),
+		WrappingAlg:     wrapLabel,
 		Recipients:      archiveRecipient(recipientKP.PublicKey),
 	})
 	if resp.Success {
@@ -92,6 +93,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_RoundTrip(t *testing.T) {
 
 	resp := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: base64.StdEncoding.EncodeToString(wrappedForMe),
+		WrappingAlg:     wrapLabel,
 		OwnerAccountID:  pinOwnerA,
 		Recipients:      namedRecipients(recipients...),
 	})
@@ -143,6 +145,7 @@ func TestHandleDEKUnwrapAndRewrapForMany_NoRawInResponse(t *testing.T) {
 	recipientKP, _ := crypto.GenerateRSAKeyPair()
 	resp := HandleDEKUnwrapAndRewrapForMany(deps, proto.DEKUnwrapAndRewrapForManyRequest{
 		WrappedForMeB64: base64.StdEncoding.EncodeToString(wrappedForMe),
+		WrappingAlg:     wrapLabel,
 		Recipients:      archiveRecipient(recipientKP.PublicKey),
 	})
 	if !resp.Success {

@@ -686,13 +686,13 @@ func TestArchiveUnwrapAndRewrapBindsTheRotationTarget(t *testing.T) {
 	}
 
 	// No staged key yet: the rotation target does not exist.
-	if code, _, _ := rewrap(map[string]any{"wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "owner_account_id": routeOwner}); code != http.StatusBadRequest {
+	if code, _, _ := rewrap(map[string]any{"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "owner_account_id": routeOwner}); code != http.StatusBadRequest {
 		t.Fatalf("rotation rewrap with nothing staged: %d", code)
 	}
 	if code, begun, body := callRoute(t, server, session, csrf, "/v1/archive/archive_key_rotate_begin", map[string]any{}); code != http.StatusOK || !begun.Success {
 		t.Fatalf("rotate begin: %d %s", code, body)
 	}
-	code, result, body := rewrap(map[string]any{"wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "owner_account_id": routeOwner})
+	code, result, body := rewrap(map[string]any{"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "owner_account_id": routeOwner})
 	if code != http.StatusOK || result.Success || result.ErrorCode != "not_found" {
 		t.Fatalf("rotation rewrap: %d %s", code, body)
 	}
@@ -709,7 +709,7 @@ func TestArchiveUnwrapAndRewrapBindsTheRotationTarget(t *testing.T) {
 	member, stranger := routeKeypair(t), routeKeypair(t)
 	regrant := func(key string) map[string]any {
 		return map[string]any{
-			"wrapped_for_archive_b64": wrapped, "recipient_public_key": key,
+			"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "recipient_public_key": key,
 			"owner_account_id": routeOwner, "recipient_account_id": routePeer,
 		}
 	}
@@ -725,22 +725,22 @@ func TestArchiveUnwrapAndRewrapBindsTheRotationTarget(t *testing.T) {
 	// An ownership handoff goes to the new owner's account archive key, which
 	// no pin tracks; the route says so by name.
 	handoff := routeKeypair(t)
-	code, result, body = rewrap(map[string]any{"wrapped_for_archive_b64": wrapped, "account_archive_public_key": handoff.PublicKey, "owner_account_id": routeOwner, "archive_recipient_account_id": routePeer})
+	code, result, body = rewrap(map[string]any{"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "account_archive_public_key": handoff.PublicKey, "owner_account_id": routeOwner, "archive_recipient_account_id": routePeer})
 	if code != http.StatusOK || result.Success || result.ErrorCode != "not_found" {
 		t.Fatalf("handoff rewrap: %d %s", code, body)
 	}
 
 	for name, request := range map[string]map[string]any{
-		"both targets":             {"wrapped_for_archive_b64": wrapped, "account_archive_public_key": member.PublicKey, "to_staged_archive_key": true},
-		"no target":                {"wrapped_for_archive_b64": wrapped},
-		"a false flag":             {"wrapped_for_archive_b64": wrapped, "to_staged_archive_key": false},
-		"an extra field":           {"wrapped_for_archive_b64": wrapped, "account_archive_public_key": member.PublicKey, "target": "x"},
-		"an unnamed recipient":     {"wrapped_for_archive_b64": wrapped, "recipient_public_key": member.PublicKey},
-		"no owner":                 {"wrapped_for_archive_b64": wrapped, "recipient_public_key": member.PublicKey, "recipient_account_id": routePeer},
-		"no recipient account":     {"wrapped_for_archive_b64": wrapped, "recipient_public_key": member.PublicKey, "owner_account_id": routeOwner},
-		"a named handoff":          {"wrapped_for_archive_b64": wrapped, "account_archive_public_key": member.PublicKey, "recipient_account_id": routePeer, "owner_account_id": routeOwner},
-		"a member and a handoff":   {"wrapped_for_archive_b64": wrapped, "recipient_public_key": member.PublicKey, "account_archive_public_key": member.PublicKey, "owner_account_id": routeOwner, "recipient_account_id": routePeer},
-		"a staged key with a name": {"wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "owner_account_id": routeOwner, "recipient_account_id": routePeer},
+		"both targets":             {"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "account_archive_public_key": member.PublicKey, "to_staged_archive_key": true},
+		"no target":                {"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped},
+		"a false flag":             {"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "to_staged_archive_key": false},
+		"an extra field":           {"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "account_archive_public_key": member.PublicKey, "target": "x"},
+		"an unnamed recipient":     {"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "recipient_public_key": member.PublicKey},
+		"no owner":                 {"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "recipient_public_key": member.PublicKey, "recipient_account_id": routePeer},
+		"no recipient account":     {"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "recipient_public_key": member.PublicKey, "owner_account_id": routeOwner},
+		"a named handoff":          {"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "account_archive_public_key": member.PublicKey, "recipient_account_id": routePeer, "owner_account_id": routeOwner},
+		"a member and a handoff":   {"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "recipient_public_key": member.PublicKey, "account_archive_public_key": member.PublicKey, "owner_account_id": routeOwner, "recipient_account_id": routePeer},
+		"a staged key with a name": {"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "owner_account_id": routeOwner, "recipient_account_id": routePeer},
 	} {
 		if code, _, _ := rewrap(request); code != http.StatusBadRequest {
 			t.Fatalf("rewrap with %s: %d", name, code)
@@ -750,7 +750,7 @@ func TestArchiveUnwrapAndRewrapBindsTheRotationTarget(t *testing.T) {
 	if code, committed, body := callRoute(t, server, session, csrf, "/v1/archive/archive_key_rotate_commit", map[string]any{}); code != http.StatusOK || !committed.Success {
 		t.Fatalf("rotate commit: %d %s", code, body)
 	}
-	if code, _, _ := rewrap(map[string]any{"wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "owner_account_id": routeOwner}); code != http.StatusBadRequest {
+	if code, _, _ := rewrap(map[string]any{"wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "owner_account_id": routeOwner}); code != http.StatusBadRequest {
 		t.Fatalf("rotation rewrap after commit: %d", code)
 	}
 }
@@ -900,7 +900,7 @@ func TestArchiveRotationRoutesAreOrgScoped(t *testing.T) {
 	}
 
 	code, result, body := callRoute(t, server, session, csrf, "/v1/archive/archive_unwrap_and_rewrap", map[string]any{
-		"org_id": orgA, "wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "owner_account_id": routeOwner,
+		"org_id": orgA, "wrapping_alg": wrapLabel, "wrapped_for_archive_b64": wrapped, "to_staged_archive_key": true, "owner_account_id": routeOwner,
 	})
 	if code != http.StatusOK || result.Success || result.ErrorCode != "not_found" {
 		t.Fatalf("unsigned rotation rewrap A: %d %s", code, body)

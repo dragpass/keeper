@@ -43,7 +43,7 @@ func TestRotationToStagedUsesSignedRowsAndLocalTarget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Shares = append(req.Shares, proto.RotationShare{AccountID: splitTestRecipientAccounts[i], Index: i + 1, WrappedKey: wk, Ciphertext: ct})
+		req.Shares = append(req.Shares, proto.RotationShare{AccountID: splitTestRecipientAccounts[i], Index: i + 1, WrappedKey: wk, Ciphertext: ct, WrappingAlg: envelopeLabel})
 	}
 	group := sessionGrantContext(split.OrgID)
 	oldPub, _ := cryptotest.ParsePublicKey(f.archive)
@@ -51,7 +51,7 @@ func TestRotationToStagedUsesSignedRowsAndLocalTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Grants = []proto.RotationGrant{{ID: splitTestOperation, GroupID: group.GroupID, Version: group.DekVersion, Policy: group.Policy, Wrapped: base64.StdEncoding.EncodeToString(cipher)}}
+	req.Grants = []proto.RotationGrant{{ID: splitTestOperation, GroupID: group.GroupID, Version: group.DekVersion, Policy: group.Policy, Wrapped: base64.StdEncoding.EncodeToString(cipher), WrappingAlg: wrapLabel}}
 	get := func() proto.RotationDecision {
 		p := HandleArchiveRotationPrepare(f.deps, proto.ArchiveRotationPrepare{Request: req, TokenID: splitTestToken, SessionStart: 123})
 		if !p.Success {
@@ -103,7 +103,7 @@ func TestRotationToStagedUsesSignedRowsAndLocalTarget(t *testing.T) {
 	}
 	targetPriv, _ := cryptotest.ParsePrivateKey(targetPEM)
 	enc, _ := base64.StdEncoding.DecodeString(outputs[0].Wrapped)
-	recovered, err := unwrapGrant(cryptotest.Private(targetPriv), enc, group)
+	recovered, err := unwrapGrant(cryptotest.Private(targetPriv), enc, wrapLabel, group)
 	if err != nil || !bytes.Equal(recovered, sessionTestDEK()) {
 		t.Fatal("re-wrapped grant did not open with original policy")
 	}

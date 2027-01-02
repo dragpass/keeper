@@ -152,6 +152,7 @@ type ArchiveUnwrapAndRewrapRequest struct {
 	// device-wide one.
 	OrgID                string `json:"org_id,omitempty"`
 	WrappedForArchiveB64 string `json:"wrapped_for_archive_b64"`
+	WrappingAlg          string `json:"wrapping_alg"` // the label of WrappedForArchiveB64
 	RecipientPublicKey   string `json:"recipient_public_key"`
 	// RecipientEncryptionPublicKey and RecipientEncryptionKeySignature go with
 	// RecipientAccountID only: an archive key is one key.
@@ -167,7 +168,15 @@ type ArchiveUnwrapAndRewrapRequest struct {
 	GrantContext *GrantContext `json:"grant_context,omitempty"`
 }
 
+// ValidateWrappingAlg checks the label next to the wrap to open.
+func (r ArchiveUnwrapAndRewrapRequest) ValidateWrappingAlg() error {
+	return requireWrapLabel(r.WrappingAlg, "wrapping_alg")
+}
+
 func (r ArchiveUnwrapAndRewrapRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	if err := validateArchiveOrgID(r.OrgID); err != nil {
 		return err
 	}
@@ -218,6 +227,7 @@ func (r ArchiveUnwrapAndRewrapRequest) Validate() error {
 
 type ArchiveUnwrapAndRewrapResponseData struct {
 	EncryptedForOtherB64 string `json:"encrypted_for_other_b64"`
+	WrappingAlg          string `json:"wrapping_alg"`
 }
 
 // validateArchiveOrgID accepts an absent org id (the device-wide slots) and

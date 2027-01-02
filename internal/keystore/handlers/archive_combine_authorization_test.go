@@ -25,7 +25,8 @@ func TestArchiveCombineMissingAuthorityHasNoEffects(t *testing.T) {
 	req := proto.ArchiveQuorumCombineAndRewrapRequest{
 		OwnerAccountID: f.v.AccountID, GrantContext: legacyContext(f.v),
 		WrappedOldDEKB64: f.wrapToMe(t, f.pubPEM, legacyContext(f.v)),
-		RewrappedShares:  []proto.RewrappedShareInput{{WrappedKey: "AA==", Ciphertext: "AA=="}, {WrappedKey: "AQ==", Ciphertext: "AQ=="}},
+		WrappingAlg:      wrapLabel,
+		RewrappedShares:  []proto.RewrappedShareInput{{WrappedKey: "AA==", Ciphertext: "AA==", WrappingAlg: envelopeLabel}, {WrappedKey: "AQ==", Ciphertext: "AQ==", WrappingAlg: envelopeLabel}},
 		Recipients:       []proto.DEKRewrapRecipient{vouchedRecipient(target, "77777777-7777-4777-8777-777777777777")},
 	}
 	before := f.store.(*testdouble.MemorySecretStore).Snapshot()
@@ -66,6 +67,7 @@ func authorizedCombineFixture(t *testing.T) (*auditFixture, proto.ArchiveQuorumC
 		RecoverySessionID: "99999999-9999-4999-8999-999999999999",
 		OwnerAccountID:    f.v.AccountID, GrantContext: legacyContext(f.v),
 		WrappedOldDEKB64: f.wrapToMe(t, archive.PublicKey, legacyContext(f.v)),
+		WrappingAlg:      wrapLabel,
 		Recipients:       []proto.DEKRewrapRecipient{vouchedRecipient(f.pair, "77777777-7777-4777-8777-777777777777")},
 	}
 	for _, share := range shares {
@@ -74,7 +76,7 @@ func authorizedCombineFixture(t *testing.T) (*auditFixture, proto.ArchiveQuorumC
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.RewrappedShares = append(req.RewrappedShares, proto.RewrappedShareInput{WrappedKey: wk, Ciphertext: ct})
+		req.RewrappedShares = append(req.RewrappedShares, proto.RewrappedShareInput{WrappedKey: wk, Ciphertext: ct, WrappingAlg: envelopeLabel})
 	}
 	prepared := HandleGroupRewrapPrepare(f.deps, proto.GroupRewrapPrepareRequest{Operation: "quorum_combine", SourceKind: "archive_quorum", TokenID: "66666666-6666-4666-8666-666666666666", SessionIssuedAtNanos: 123, Combine: &req})
 	if !prepared.Success {
@@ -136,11 +138,11 @@ func TestArchiveCombinePreparedSignedRoundTripAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	priv := encryptionPrivateOf(t, f.pubPEM)
-	actual, err := unwrapGrant(priv, encrypted, legacyContext(f.v))
+	actual, err := unwrapGrant(priv, encrypted, wrapLabel, legacyContext(f.v))
 	if err != nil {
 		t.Fatal("result did not open")
 	}
-	expected, err := unwrapGrant(priv, source, legacyContext(f.v))
+	expected, err := unwrapGrant(priv, source, wrapLabel, legacyContext(f.v))
 	if err != nil || !bytes.Equal(actual, expected) {
 		t.Fatal("combined result changed the DEK")
 	}

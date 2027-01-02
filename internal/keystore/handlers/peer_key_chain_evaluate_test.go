@@ -40,6 +40,7 @@ func pinPeerTOFU(t *testing.T, fixture wrapFixture, key trustKey) {
 	t.Helper()
 	if resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              key.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(key.pair),
 		OtherEncryptionKeySignature: vouchFor(key.pair, pinPeer),
@@ -133,6 +134,7 @@ func TestHandlePeerKeyChainEvaluate_UnblocksTheWrap(t *testing.T) {
 	// With no chain the wrap is refused, which is the state the org is stuck in.
 	blocked := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              next.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
 		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
@@ -154,6 +156,7 @@ func TestHandlePeerKeyChainEvaluate_UnblocksTheWrap(t *testing.T) {
 
 	after := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              next.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
 		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),
@@ -306,6 +309,7 @@ func TestPeerKeyChainEvaluate_AgreesWithTheWrapPath(t *testing.T) {
 			}))
 			wrapResp := HandleDEKRewrapForMember(wrapped.deps, proto.DEKRewrapForMemberRequest{
 				WrappedForMeB64:             wrapped.wrapped,
+				WrappingAlg:                 wrapLabel,
 				OtherPublicKey:              c.observed.pair.PublicKey,
 				OtherEncryptionPublicKey:    encryptionPublicOf(c.observed.pair),
 				OtherEncryptionKeySignature: vouchFor(c.observed.pair, pinPeer),
@@ -400,6 +404,7 @@ func TestHandlePeerKeyChainEvaluate_StrictModeStillRefusesTheWrap(t *testing.T) 
 
 	resp := HandleDEKRewrapForMember(fixture.deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             fixture.wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              next.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(next.pair),
 		OtherEncryptionKeySignature: vouchFor(next.pair, pinPeer),

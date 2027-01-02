@@ -22,6 +22,7 @@ func TestApp_HandleGroupSessionOpen_DecodeFailureLogs(t *testing.T) {
 	// the RSA-OAEP step.
 	resp := HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{
 		EncryptedGroupDEK: "aGVsbG8=", // valid Base64 but RSA-OAEP will fail
+		WrappingAlg:       wrapLabel,
 	})
 
 	if resp.Success {
@@ -59,6 +60,7 @@ func TestHandleGroupSessionOpen_FreeFunctionDelegation(t *testing.T) {
 	deps, _, _ := newTestDeps(t)
 	resp := HandleGroupSessionOpen(deps, proto.GroupSessionOpenRequest{
 		EncryptedGroupDEK: "!!!not-base64!!!",
+		WrappingAlg:       wrapLabel,
 	})
 	if resp.Success {
 		t.Fatalf("expected validation failure")

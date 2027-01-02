@@ -50,13 +50,19 @@ func handleLabel(orgID string, gc *proto.GrantContext) sessions.Label {
 	}
 }
 
-// unwrapGrant opens one wrapped Group DEK under the label gc implies. The
-// caller zeroizes the result.
-func unwrapGrant(privKey crypto.Unwrapper, encrypted []byte, gc *proto.GrantContext) ([]byte, error) {
+// unwrapGrant opens one wrapped Group DEK under the OAEP label gc implies.
+// wrappingAlg is the algorithm label that came with the wrap; one other than
+// the key's own is crypto.ErrWrapAlgorithm, which callers answer as a grant
+// that does not open. The caller zeroizes the result.
+func unwrapGrant(privKey crypto.Unwrapper, encrypted []byte, wrappingAlg string, gc *proto.GrantContext) ([]byte, error) {
+	if wrappingAlg != string(privKey.WrapAlgorithm()) {
+		return nil, crypto.ErrWrapAlgorithm
+	}
 	return crypto.DecryptDataWithLabel(privKey, encrypted, proto.GroupDEKGrantLabel(gc))
 }
 
-// wrapGrant wraps a raw Group DEK to pub under the label gc implies.
+// wrapGrant wraps a raw Group DEK to pub under the OAEP label gc implies. The
+// wrap's algorithm label is pub.WrapAlgorithm().
 func wrapGrant(pub crypto.Wrapper, groupDEK []byte, gc *proto.GrantContext) ([]byte, error) {
 	return crypto.EncryptDataWithLabel(pub, groupDEK, proto.GroupDEKGrantLabel(gc))
 }

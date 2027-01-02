@@ -8,8 +8,8 @@ const (
 	// save_session_code promoted the recovered keypair; a caller cannot use
 	// the recovered old key to wrap grants to a key of its choosing.
 	//   Inputs: challenge_token + signature + recovery_handle +
-	//           encrypted_group_dek
-	//   Output: new_encrypted_group_dek
+	//           encrypted_group_dek + wrapping_alg
+	//   Output: new_encrypted_group_dek + wrapping_alg
 	ActionDEKRewrapWithOldKeyToSelf = "dek_rewrap_with_old_key_to_self"
 
 	// Group DEK opaque handle.

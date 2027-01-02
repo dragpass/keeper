@@ -13,7 +13,24 @@ type GroupRewrapPrepareRequest struct {
 	Many                 *DEKUnwrapAndRewrapForManyRequest     `json:"many,omitempty"`
 }
 
+// ValidateWrappingAlg checks the labels of the one nested request.
+func (r GroupRewrapPrepareRequest) ValidateWrappingAlg() error {
+	switch {
+	case r.Archive != nil:
+		return r.Archive.ValidateWrappingAlg()
+	case r.Combine != nil:
+		return r.Combine.ValidateWrappingAlg()
+	case r.Many != nil:
+		return r.Many.ValidateWrappingAlg()
+	default:
+		return r.Member.ValidateWrappingAlg()
+	}
+}
+
 func (r GroupRewrapPrepareRequest) Validate() error {
+	if err := r.ValidateWrappingAlg(); err != nil {
+		return err
+	}
 	if r.Archive != nil {
 		rotation := r.Operation == "archive_rotation" && r.Archive.ToStagedArchiveKey
 		member := r.Operation == "archive_member_regrant" && r.Archive.RecipientAccountID != "" && r.Archive.ArchiveRecipientAccountID == ""

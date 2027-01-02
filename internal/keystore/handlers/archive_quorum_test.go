@@ -49,7 +49,7 @@ func adminRewrapShare(t *testing.T, adminKP *crypto.KeyPair, share proto.Wrapped
 	if err != nil {
 		t.Fatalf("ParsePrivateKey admin: %v", err)
 	}
-	raw, err := crypto.HybridUnwrap(cryptotest.Private(adminPriv), share.WrappedKey, share.Ciphertext)
+	raw, err := crypto.HybridUnwrap(cryptotest.Private(adminPriv), share.WrappingAlg, share.WrappedKey, share.Ciphertext)
 	if err != nil {
 		t.Fatalf("admin HybridUnwrap: %v", err)
 	}
@@ -61,7 +61,7 @@ func adminRewrapShare(t *testing.T, adminKP *crypto.KeyPair, share proto.Wrapped
 	if err != nil {
 		t.Fatalf("admin HybridWrap to session: %v", err)
 	}
-	return proto.RewrappedShareInput{WrappedKey: wk, Ciphertext: ct}
+	return proto.RewrappedShareInput{WrappedKey: wk, Ciphertext: ct, WrappingAlg: envelopeLabel}
 }
 
 func TestArchiveQuorum_FullFlowRoundTrip(t *testing.T) {
@@ -125,6 +125,7 @@ func TestArchiveQuorum_FullFlowRoundTrip(t *testing.T) {
 	combResp := archiveQuorumCombineAndRewrap(deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
 		RewrappedShares:  rewrapped,
 		WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrappedOld),
+		WrappingAlg:      wrapLabel,
 		OwnerAccountID:   archivePinOwner,
 		Recipients:       namedRecipients(memberKP),
 	})
@@ -302,6 +303,7 @@ func TestArchiveQuorum_BelowThresholdCombineFails(t *testing.T) {
 	resp := archiveQuorumCombineAndRewrap(deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
 		RewrappedShares:  rewrapped,
 		WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrappedOld),
+		WrappingAlg:      wrapLabel,
 		OwnerAccountID:   archivePinOwner,
 		Recipients:       namedRecipients(memberKP),
 	})
@@ -348,6 +350,7 @@ func TestArchiveQuorum_CombineNoRawInResponse(t *testing.T) {
 	resp := archiveQuorumCombineAndRewrap(deps, testOrgA, proto.ArchiveQuorumCombineAndRewrapRequest{
 		RewrappedShares:  rewrapped,
 		WrappedOldDEKB64: base64.StdEncoding.EncodeToString(wrappedOld),
+		WrappingAlg:      wrapLabel,
 		OwnerAccountID:   archivePinOwner,
 		Recipients:       namedRecipients(memberKP),
 	})
@@ -400,6 +403,7 @@ func TestArchiveQuorum_ShareRewrapHandler(t *testing.T) {
 	resp := rewrapArchiveShare(adminDeps, proto.ArchiveShareRewrapRequest{
 		WrappedKey:       wk,
 		Ciphertext:       ct,
+		WrappingAlg:      envelopeLabel,
 		SessionPublicKey: sessionKP.PublicKey,
 	})
 	if !resp.Success {
@@ -408,7 +412,7 @@ func TestArchiveQuorum_ShareRewrapHandler(t *testing.T) {
 	out := resp.Data.(proto.ArchiveShareRewrapResponseData)
 
 	sessionPriv, _ := cryptotest.ParsePrivateKey(sessionKP.PrivateKey)
-	got, err := crypto.HybridUnwrap(cryptotest.Private(sessionPriv), out.WrappedKey, out.Ciphertext)
+	got, err := crypto.HybridUnwrap(cryptotest.Private(sessionPriv), out.WrappingAlg, out.WrappedKey, out.Ciphertext)
 	if err != nil {
 		t.Fatalf("session HybridUnwrap: %v", err)
 	}
@@ -499,6 +503,7 @@ func TestArchiveQuorum_ShareRewrapIgnoresOrgSlot(t *testing.T) {
 	resp := rewrapArchiveShare(adminDeps, proto.ArchiveShareRewrapRequest{
 		WrappedKey:       wk,
 		Ciphertext:       ct,
+		WrappingAlg:      envelopeLabel,
 		SessionPublicKey: sessionKP.PublicKey,
 	})
 	if resp.Success {

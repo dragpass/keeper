@@ -43,7 +43,7 @@ func TestHandleRequest_UnwrapGroupDEKWithKey_Unsupported(t *testing.T) {
 		"challenge_token":"some-token",
 		"signature":"AAAA-not-a-valid-server-signature",
 		"old_private_key_pem":"-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
-		"encrypted_group_dek":"aGVsbG8="
+		"wrapping_alg":"rsa-oaep-sha256-2048","encrypted_group_dek":"aGVsbG8="
 	}}`
 	resp := app.HandleRequest([]byte(msg))
 	if resp.Success {

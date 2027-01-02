@@ -38,7 +38,7 @@ func TestMemberRewrapDispatchRefusesUnsignedExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload, err := json.Marshal(proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: "YQ==", OtherPublicKey: key.PublicKey,
+		WrappedForMeB64: "YQ==", WrappingAlg: wrapLabel, OtherPublicKey: key.PublicKey,
 		OwnerAccountID: "11111111-1111-4111-8111-111111111111",
 		OtherAccountID: "22222222-2222-4222-8222-222222222222",
 	})
@@ -57,7 +57,7 @@ func TestPendingKeyRewrapDispatchRequiresKeeperState(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload, err := json.Marshal(proto.DEKRewrapForMemberRequest{
-		WrappedForMeB64: "YQ==", OtherPublicKey: key.PublicKey,
+		WrappedForMeB64: "YQ==", WrappingAlg: wrapLabel, OtherPublicKey: key.PublicKey,
 	})
 	if err != nil {
 		t.Fatal(err)

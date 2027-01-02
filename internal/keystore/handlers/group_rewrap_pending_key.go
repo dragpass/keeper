@@ -10,6 +10,9 @@ import (
 // HandleDEKRewrapToPendingKey wraps to the staged encryption key. The request
 // names the staged signing key; the action itself enforces that, including App dispatch calls that did not pass through local RPC.
 func HandleDEKRewrapToPendingKey(d Deps, req proto.DEKRewrapForMemberRequest) proto.BaseResponse {
+	if err := req.ValidateWrappingAlg(); err != nil {
+		return errs.Response(err)
+	}
 	deny := func() proto.BaseResponse {
 		return errs.CodeResponse(errs.ErrCodeNotFound, "Pending key rewrap unavailable")
 	}

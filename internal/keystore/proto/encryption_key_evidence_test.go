@@ -22,10 +22,10 @@ func testEvidence() *KeyTransparencyEvidence {
 // is no encryption key for it to be about.
 func TestEncryptionKeyEvidenceValidation(t *testing.T) {
 	member := DEKRewrapForMemberRequest{
-		WrappedForMeB64: "AA==", OtherPublicKey: evidencePEM, OwnerAccountID: evidenceOwner, OtherAccountID: evidencePeer,
+		WrappedForMeB64: "AA==", WrappingAlg: wrapLabel, OtherPublicKey: evidencePEM, OwnerAccountID: evidenceOwner, OtherAccountID: evidencePeer,
 	}
 	archive := ArchiveUnwrapAndRewrapRequest{
-		WrappedForArchiveB64: "AA==", RecipientPublicKey: evidencePEM, OwnerAccountID: evidenceOwner, RecipientAccountID: evidencePeer,
+		WrappedForArchiveB64: "AA==", WrappingAlg: wrapLabel, RecipientPublicKey: evidencePEM, OwnerAccountID: evidenceOwner, RecipientAccountID: evidencePeer,
 	}
 	evaluate := PeerKeyChainEvaluateRequest{
 		OwnerAccountID: evidenceOwner, AccountID: evidencePeer, PublicKey: evidencePEM,
@@ -33,12 +33,12 @@ func TestEncryptionKeyEvidenceValidation(t *testing.T) {
 	}
 	recipient := DEKRewrapRecipient{AccountID: evidencePeer, PublicKey: evidencePEM}
 	many := func(r DEKRewrapRecipient) error {
-		return DEKUnwrapAndRewrapForManyRequest{WrappedForMeB64: "AA==", OwnerAccountID: evidenceOwner, Recipients: []DEKRewrapRecipient{r}}.Validate()
+		return DEKUnwrapAndRewrapForManyRequest{WrappedForMeB64: "AA==", WrappingAlg: wrapLabel, OwnerAccountID: evidenceOwner, Recipients: []DEKRewrapRecipient{r}}.Validate()
 	}
 	combine := func(r DEKRewrapRecipient) error {
-		share := RewrappedShareInput{WrappedKey: "AA==", Ciphertext: "AA=="}
+		share := RewrappedShareInput{WrappedKey: "AA==", Ciphertext: "AA==", WrappingAlg: envelopeLabel}
 		return ArchiveQuorumCombineAndRewrapRequest{
-			RewrappedShares: []RewrappedShareInput{share, share}, WrappedOldDEKB64: "AA==",
+			RewrappedShares: []RewrappedShareInput{share, share}, WrappedOldDEKB64: "AA==", WrappingAlg: wrapLabel,
 			OwnerAccountID: evidenceOwner, Recipients: []DEKRewrapRecipient{r},
 		}.Validate()
 	}
@@ -124,7 +124,7 @@ func TestEncryptionKeyEvidenceValidation(t *testing.T) {
 // contributes nothing. Both change with the proof, which is what keeps one
 // from being replaced between the prepare and the wrap.
 func TestRewrapRequestDigestsCoverTheEncryptionKeyEvidence(t *testing.T) {
-	member := DEKRewrapForMemberRequest{WrappedForMeB64: "AA==", OtherPublicKey: "key", OwnerAccountID: "owner", OtherAccountID: "peer"}
+	member := DEKRewrapForMemberRequest{WrappedForMeB64: "AA==", WrappingAlg: wrapLabel, OtherPublicKey: "key", OwnerAccountID: "owner", OtherAccountID: "peer"}
 	digest := func(r DEKRewrapForMemberRequest) [32]byte {
 		sum, err := GroupRewrapMemberRequestDigest(r)
 		if err != nil {
@@ -132,7 +132,7 @@ func TestRewrapRequestDigestsCoverTheEncryptionKeyEvidence(t *testing.T) {
 		}
 		return sum
 	}
-	const canonical = `{"domain":"dragpass:group-rewrap-member-request:v1","wrapped_for_me_b64":"AA==","other_public_key":"key",` +
+	const canonical = `{"domain":"dragpass:group-rewrap-member-request:v1","wrapped_for_me_b64":"AA==","wrapping_alg":"rsa-oaep-sha256-2048","other_public_key":"key",` +
 		`"other_encryption_public_key":"","other_encryption_key_signature":"","owner_account_id":"owner","other_account_id":"peer",` +
 		`"rotation_statements":null,"enrollment_evidence":null,"encryption_key_evidence":null,"grant_context":null}`
 	if digest(member) != sha256.Sum256([]byte(canonical)) {
@@ -154,7 +154,7 @@ func TestRewrapRequestDigestsCoverTheEncryptionKeyEvidence(t *testing.T) {
 
 	many := func(evidence *KeyTransparencyEvidence) [32]byte {
 		sum, err := GroupRewrapManyRequestDigest(DEKUnwrapAndRewrapForManyRequest{
-			WrappedForMeB64: "AA==", OwnerAccountID: "owner",
+			WrappedForMeB64: "AA==", WrappingAlg: wrapLabel, OwnerAccountID: "owner",
 			Recipients: []DEKRewrapRecipient{{AccountID: "first", PublicKey: "a"}, {AccountID: "second", PublicKey: "b", EncryptionKeyEvidence: evidence}},
 		})
 		if err != nil {

@@ -45,6 +45,7 @@ func rewrapAndOpen(t *testing.T, deps Deps, orgID, wrapped string, recipient *cr
 	resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 		OrgID:                orgID,
 		WrappedForArchiveB64: wrapped,
+		WrappingAlg:          wrapLabel,
 		RecipientPublicKey:   recipient.PublicKey,
 	})
 	if !resp.Success {
@@ -145,6 +146,7 @@ func rewrapToStaged(t *testing.T, deps Deps, orgID, wrapped, stagedPEM string) s
 	resp := archiveUnwrapAndRewrap(deps, proto.ArchiveUnwrapAndRewrapRequest{
 		OrgID:                orgID,
 		WrappedForArchiveB64: wrapped,
+		WrappingAlg:          wrapLabel,
 		RecipientPublicKey:   stagedPEM,
 	})
 	if !resp.Success {

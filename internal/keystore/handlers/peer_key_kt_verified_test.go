@@ -81,6 +81,7 @@ func wrapTo(deps Deps, wrapped string, peer trustKey, evidence *proto.KeyTranspa
 func wrapWithProofs(deps Deps, wrapped string, peer trustKey, enrollment, encryptionKey *proto.KeyTransparencyEvidence) proto.BaseResponse {
 	return HandleDEKRewrapForMember(deps, proto.DEKRewrapForMemberRequest{
 		WrappedForMeB64:             wrapped,
+		WrappingAlg:                 wrapLabel,
 		OtherPublicKey:              peer.pair.PublicKey,
 		OtherEncryptionPublicKey:    encryptionPublicOf(peer.pair),
 		OtherEncryptionKeySignature: vouchFor(peer.pair, pinPeer),
@@ -239,6 +240,7 @@ func TestAWitnessedRotationCarriesTheProofOnlyFromAProvenKey(t *testing.T) {
 		before := mustGetPin(t, fixture.deps, pinOwnerA, account)
 		request := proto.DEKRewrapForMemberRequest{
 			WrappedForMeB64:             fixture.wrapped,
+			WrappingAlg:                 wrapLabel,
 			OtherPublicKey:              newPair.PublicKey,
 			OtherEncryptionPublicKey:    encryptionPublicOf(newPair),
 			OtherEncryptionKeySignature: vouchFor(newPair, account),
