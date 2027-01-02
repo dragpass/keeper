@@ -98,8 +98,9 @@ func TestApp_PromotePendingKeypair_MovesEntriesInMemoryStore(t *testing.T) {
 	}
 
 	// Copied to active and pending removed → only 4 active entries remain in store.
-	if store.Size() != 4 {
-		t.Fatalf("expected 4 active entries after promotion, got %d", store.Size())
+	// The four active items and the record of the generation.
+	if store.Size() != 5 {
+		t.Fatalf("expected 5 entries after promotion, got %d", store.Size())
 	}
 	if got, err := keychain.GetPrivateKey(app.Store); err != nil || got != pair.PrivateKey {
 		t.Fatalf("getPrivateKey after promote: %q err=%v", got, err)

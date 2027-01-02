@@ -5,11 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/dragpass/keeper/config"
 	keepercrypto "github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/crypto/cryptotest"
+	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/keytransparency"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -193,6 +198,145 @@ func TestKeyTransparencyMonitorKnowsTheEnrollmentOfItsOwnKey(t *testing.T) {
 	}
 	if event := response.Data.(proto.KeyTransparencyMonitorResponse).Events[0]; !event.KnownOnThisDevice {
 		t.Fatalf("the enrollment of this Keeper's own key reads as unfamiliar: %+v", event)
+	}
+}
+
+// monitorEvents runs the monitor over statements of one account and returns
+// its results in the same order.
+func monitorEvents(t *testing.T, deps Deps, accountID string, statements ...[]byte) []proto.KeyTransparencyMonitorEventResult {
+	t.Helper()
+	response := monitorResponse(t, deps, accountID, statements...)
+	if !response.Success {
+		t.Fatalf("monitor failed: %s (%s)", response.Error, response.ErrorCode)
+	}
+	return response.Data.(proto.KeyTransparencyMonitorResponse).Events
+}
+
+func monitorResponse(t *testing.T, deps Deps, accountID string, statements ...[]byte) proto.BaseResponse {
+	t.Helper()
+	proofs, trust := signedAccountEvidence(t, statements...)
+	deps.KeyTransparency = keytransparency.Gate{Trust: trust}
+	// Each call is a log of its own, so the checkpoint of an earlier one goes.
+	if err := deps.Store.Delete(config.Service, config.KeyTransparencyAnchorAccount); err != nil && !errors.Is(err, keychain.ErrSecretNotFound) {
+		t.Fatal(err)
+	}
+	request := proto.KeyTransparencyMonitorRequest{AccountID: accountID}
+	for i, proof := range proofs {
+		request.Events = append(request.Events, proto.KeyTransparencyMonitorEventRequest{
+			EventID:    fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1),
+			SourceType: strings.Split(string(statements[i]), "|")[2], Evidence: proof,
+		})
+	}
+	return HandleKeyTransparencyMonitor(deps, request)
+}
+
+// generatedStatement is the log's record of a pair Keeper answered with.
+func generatedStatement(t *testing.T, accountID, signingPEM, encryptionPEM, signatureB64 string) []byte {
+	t.Helper()
+	return encryptionKeyStatementOf(t, &keepercrypto.KeyPair{PublicKey: signingPEM}, accountID, encryptionPEM, signatureB64)
+}
+
+func assertEncryptionKeyEvent(t *testing.T, got proto.KeyTransparencyMonitorEventResult, encryptionPEM string, known bool, what string) {
+	t.Helper()
+	want := proto.KeyTransparencyMonitorEventResult{
+		EventID: got.EventID, SourceType: keytransparency.StatementAccountEncryptionKey,
+		Fingerprint: keepercrypto.AccountKeyFingerprint([]byte(encryptionPEM)), Reason: "enroll", KnownOnThisDevice: known,
+	}
+	if got != want {
+		t.Fatalf("%s: %+v, want %+v", what, got, want)
+	}
+}
+
+// Signup and rotation leave this device knowing both encryption keys and its
+// own enrollment, also once the enrolled key has been replaced. A second
+// encryption key validly signed by the own active key is not known, and the
+// answer names that key.
+func TestKeyTransparencyMonitorKnowsTheEncryptionKeysThisDeviceMade(t *testing.T) {
+	deps, store, signup := stagedSignup(t)
+	signupStatement := generatedStatement(t, signup.AccountID, signup.PublicKey, signup.EncryptionPublicKey, signup.EncryptionKeySignature)
+	assertEncryptionKeyEvent(t, monitorEvents(t, deps, signup.AccountID, signupStatement)[0], signup.EncryptionPublicKey, false, "a signup the server has not accepted")
+	if accepted, _, err := keychain.AcceptSessionCode(store, openAnySessionCode); err != nil || accepted != keychain.SessionCodeAcceptedSignup {
+		t.Fatalf("accept: %q %v", accepted, err)
+	}
+	assertEncryptionKeyEvent(t, monitorEvents(t, deps, signup.AccountID, signupStatement)[0], signup.EncryptionPublicKey, true, "the own signup")
+
+	enrollmentSignature, err := base64.StdEncoding.DecodeString(signup.EnrollmentSignature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrollment, err := keytransparency.EncodeAccountKeyEnrollmentStatement(signup.AccountID,
+		keepercrypto.AccountKeyFingerprint([]byte(signup.PublicKey)), []byte(signup.PublicKey), enrollmentSignature)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prepared := HandleRotateUserKeypairPrepare(deps, proto.RotateUserKeypairPrepareRequest{
+		AccountID: signup.AccountID, Reason: proto.KeyRotationReasonVoluntary, RotatedAt: 1758240000,
+		ChallengeToken: "c", ServerSignature: "s",
+	})
+	if !prepared.Success {
+		t.Fatal(prepared.Error)
+	}
+	rotated := prepared.Data.(proto.RotateUserKeypairPrepareResponseData)
+	if promoted := HandleRotateUserKeypairPromote(deps, proto.RotateUserKeypairPromoteRequest{
+		ConfirmationToken:     "done",
+		ConfirmationPayload:   futureRotateConfirmationPayloadForTest(t, "done", rotated.NewPublicKey),
+		ConfirmationSignature: "any",
+	}); !promoted.Success {
+		t.Fatal(promoted.Error)
+	}
+	active := &keepercrypto.KeyPair{PublicKey: rotated.NewPublicKey}
+	if active.PrivateKey, err = keychain.GetSigningPrivateKeyForUse(store); err != nil {
+		t.Fatal(err)
+	}
+	secondPEM, secondSignature := secondEncryptionKey(t, active, signup.AccountID)
+	events := monitorEvents(t, deps, signup.AccountID, enrollment, signupStatement,
+		generatedStatement(t, signup.AccountID, rotated.NewPublicKey, rotated.NewEncryptionPublicKey, rotated.NewEncryptionKeySignature),
+		encryptionKeyStatementOf(t, active, signup.AccountID, secondPEM, secondSignature))
+	if !events[0].KnownOnThisDevice {
+		t.Fatalf("the own enrollment after a rotation: %+v", events[0])
+	}
+	assertEncryptionKeyEvent(t, events[1], signup.EncryptionPublicKey, true, "the own signup after a rotation")
+	assertEncryptionKeyEvent(t, events[2], rotated.NewEncryptionPublicKey, true, "the own rotation")
+	assertEncryptionKeyEvent(t, events[3], secondPEM, false, "a second encryption key under the own active signing key")
+
+	// Another account's events are not this device's because the key is.
+	foreign := newTrustKey(t)
+	events = monitorEvents(t, deps, pinPeer, enrollmentStatementFor(t, foreign, pinPeer), encryptionKeyStatementFor(t, foreign.pair, pinPeer))
+	if events[0].KnownOnThisDevice || events[1].KnownOnThisDevice {
+		t.Fatalf("events of keys this device never held: %+v", events)
+	}
+}
+
+func TestKeyTransparencyMonitorKnowsTheEncryptionKeyOfItsOwnRecovery(t *testing.T) {
+	stage := newRecoveryStage(t, true)
+	data := stage.prepare(t)
+	if response := saveSessionCode(stage.deps, serverSessionCode(t, data.NewEncryptionPublicKey, stageNewSession)); !response.Success {
+		t.Fatal(response.Error)
+	}
+	events := monitorEvents(t, stage.deps, statementAccount,
+		generatedStatement(t, statementAccount, data.NewPublicKey, data.NewEncryptionPublicKey, data.NewEncryptionKeySignature))
+	assertEncryptionKeyEvent(t, events[0], data.NewEncryptionPublicKey, true, "the own recovery")
+}
+
+// A generation record that cannot be read is no answer, for either kind that
+// consults it.
+func TestKeyTransparencyMonitorRefusesAMalformedGenerationRecord(t *testing.T) {
+	deps, _, store := newTestDeps(t)
+	peer := newTrustKey(t)
+	statements := map[string][]byte{
+		"the encryption key": encryptionKeyStatementFor(t, peer.pair, pinPeer), "the enrollment": enrollmentStatementFor(t, peer, pinPeer),
+	}
+	for name, statement := range statements {
+		if event := monitorEvents(t, deps, pinPeer, statement)[0]; event.KnownOnThisDevice {
+			t.Fatalf("%s without a record: %+v", name, event)
+		}
+	}
+	if err := store.Set(config.Service, keychain.AccountKeyGenerationAccount(pinPeer, peer.fingerprint), `{"v":1}`); err != nil {
+		t.Fatal(err)
+	}
+	for name, statement := range statements {
+		assertRefused(t, monitorResponse(t, deps, pinPeer, statement), errs.ErrCodeStorageFailure, name)
 	}
 }
 

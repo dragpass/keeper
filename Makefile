@@ -447,6 +447,7 @@ KEEPER_KEYCHAIN_ACCOUNT_PREFIXES := \
 	org_archive_session_private_key: org_archive_session_public_key: \
 	peer-pin: peer-pin-index: mls-leaf-newest: \
 	key-transparency-known-event: key-transparency-pending-event: \
+	account-key-generation: \
 	chat-state-seal: chat-state-anchor:
 SECURITY ?= security
 KEYCHAIN_SLOTS = KEEPER_KEYCHAIN_SERVICE="$(KEEPER_KEYCHAIN_SERVICE)" \

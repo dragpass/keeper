@@ -159,6 +159,14 @@ const (
 	KeyTransparencyKnownEventPrefix   = "key-transparency-known-event:"
 	KeyTransparencyPendingEventPrefix = "key-transparency-pending-event:"
 
+	// The pairs of account keys this device made, one entry per signing key:
+	// `account-key-generation:<account>:<signing fingerprint>`, assembled in
+	// keychain/account_key_generation.go. The own-account monitor tells this
+	// device's keys from others by them, so they stay when the keys are
+	// replaced and when the device identity is reset. Not key material:
+	// hashes of public keys.
+	AccountKeyGenerationPrefix = "account-key-generation:"
+
 	// Peer key device policy (account key trust v1, strict mode).
 	//
 	// A single entry, deliberately not owner-scoped: this is a decision about

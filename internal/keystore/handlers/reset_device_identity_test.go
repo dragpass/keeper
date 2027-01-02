@@ -122,9 +122,19 @@ func TestResetDeviceIdentity_AllSlots_ClearsEverythingButServerKey(t *testing.T)
 	deps, log, store := newResetDeps(t)
 	sentinels := seedAllIdentitySlots(t, store)
 
+	// Which keys this device made stays true after a reset, and the log keeps
+	// the events the monitor compares with it.
+	generation := keychain.AccountKeyGenerationAccount(testdouble.AccountID, strings.Repeat("a", 64))
+	if err := store.Set(config.Service, generation, "record"); err != nil {
+		t.Fatal(err)
+	}
+
 	resp := HandleResetDeviceIdentity(deps, proto.ResetDeviceIdentityRequest{})
 	if !resp.Success {
 		t.Fatalf("expected success, got error %q", resp.Error)
+	}
+	if !slotStillPresent(t, store, generation) {
+		t.Errorf("the record of a key generation must be preserved but was wiped")
 	}
 
 	want := []string{

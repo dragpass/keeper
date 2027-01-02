@@ -3,6 +3,7 @@ package keychain
 import (
 	"encoding/base64"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -47,6 +48,9 @@ type writeLimitStore struct {
 	*MemorySecretStore
 	allowed int
 }
+
+// generationWrites is the record a promotion writes before the active items.
+const generationWrites = 1
 
 var errWriteRefused = errors.New("write refused")
 
@@ -123,7 +127,7 @@ func TestAStoppedPromotionIsRefusedThenFinished(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			limited := &writeLimitStore{MemorySecretStore: store, allowed: written}
+			limited := &writeLimitStore{MemorySecretStore: store, allowed: generationWrites + written}
 			err := slot.promote(limited, staged)
 			// The rotation writes nothing after the four; the recovery's
 			// next write is the session code.
@@ -170,6 +174,124 @@ func TestAStoppedPromotionIsRefusedThenFinished(t *testing.T) {
 	}
 }
 
+// The record that this device made the keys is written before the first active
+// item. Without it nothing is copied, and the promotion can be repeated.
+func TestAPromotionRecordsTheGenerationFirst(t *testing.T) {
+	old, staged := newTestAccountKeys(t), newTestAccountKeys(t)
+	store := NewMemorySecretStore()
+	if err := activeAccountKeys.write(store, old, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := StagePendingAccountKeys(store, staged); err != nil {
+		t.Fatal(err)
+	}
+	before := store.Snapshot()
+	if promoted, err := PromotePendingKeypair(&writeLimitStore{MemorySecretStore: store}); promoted || !errors.Is(err, errWriteRefused) {
+		t.Fatalf("a promotion without its record: %t %v", promoted, err)
+	}
+	if !maps.Equal(before, store.Snapshot()) {
+		t.Fatal("a promotion whose record was refused wrote something")
+	}
+
+	stopped := ""
+	t.Cleanup(func() { crashAt = func(string) {} })
+	crashAt = func(point string) {
+		if stopped != "" {
+			return
+		}
+		stopped = point
+		after := store.Snapshot()
+		delete(after, config.Service+"|"+AccountKeyGenerationAccount(staged.AccountID, signingFingerprintOf(staged)))
+		if !maps.Equal(before, after) {
+			t.Error("something other than the record was written before the first stop")
+		}
+	}
+	if promoted, err := PromotePendingKeypair(store); err != nil || !promoted {
+		t.Fatalf("the repeated promotion: %t %v", promoted, err)
+	}
+	if stopped != CrashAccountKeyPromotionAfter(0) {
+		t.Fatalf("the first stop is %q", stopped)
+	}
+	if got, complete := activeSet(t, store); !complete || got != staged {
+		t.Fatal("the repeated promotion did not finish")
+	}
+
+	raw, err := store.Get(config.Service, "account-key-generation:"+staged.AccountID+":"+signingFingerprintOf(staged))
+	want := `{"v":1,"account_id":"` + staged.AccountID + `","signing_fingerprint":"` + signingFingerprintOf(staged) +
+		`","encryption_fingerprint":"` + crypto.AccountKeyFingerprint([]byte(staged.EncryptionPublicKey)) + `"}`
+	if err != nil || raw != want {
+		t.Fatalf("record = %q (%v), want %q", raw, err, want)
+	}
+
+	// Every generation is kept.
+	next := newTestAccountKeys(t)
+	if err := StagePendingRecoveryKeypair(store, next); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := AcceptSessionCode(store, func(privateKeyPEM string) (string, bool) { return "code", privateKeyPEM == next.EncryptionPrivateKey }); err != nil {
+		t.Fatal(err)
+	}
+	for _, keys := range []AccountKeys{staged, next} {
+		fingerprint, found, err := GeneratedEncryptionKey(store, keys.AccountID, signingFingerprintOf(keys))
+		if err != nil || !found || fingerprint != crypto.AccountKeyFingerprint([]byte(keys.EncryptionPublicKey)) {
+			t.Fatalf("a generation is not recorded: %q %t %v", fingerprint, found, err)
+		}
+	}
+	// The one that was active from the start never went through a promotion.
+	if _, found, err := GeneratedEncryptionKey(store, old.AccountID, signingFingerprintOf(old)); err != nil || found {
+		t.Fatalf("a generation this test did not promote: %t %v", found, err)
+	}
+}
+
+func signingFingerprintOf(keys AccountKeys) string {
+	return crypto.AccountKeyFingerprint([]byte(keys.SigningPublicKey))
+}
+
+// Keys that do not belong together leave no record that this device made them.
+func TestAPromotionOfMismatchedKeysRecordsNothing(t *testing.T) {
+	keys := newTestAccountKeys(t)
+	keys.EncryptionKeySignature = newTestAccountKeys(t).EncryptionKeySignature
+	store := NewMemorySecretStore()
+	if err := promoteAccountKeys(store, keys); err == nil || store.Size() != 0 {
+		t.Fatalf("mismatched keys: %v, %d items written", err, store.Size())
+	}
+}
+
+func TestAnUnreadableGenerationRecordIsAnError(t *testing.T) {
+	const account = accountKeysTestAccount
+	signing, encryption := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	record := func(version, accountID, signing, encryption, rest string) string {
+		return `{"v":` + version + `,"account_id":"` + accountID + `","signing_fingerprint":"` + signing + `","encryption_fingerprint":"` + encryption + `"` + rest + `}`
+	}
+	store := NewMemorySecretStore()
+	if _, found, err := GeneratedEncryptionKey(store, account, signing); found || err != nil {
+		t.Fatalf("no record: %t %v", found, err)
+	}
+	for name, tc := range map[string]struct {
+		raw string
+		ok  bool
+	}{
+		"the record":            {record("1", account, signing, encryption, ""), true},
+		"another version":       {record("2", account, signing, encryption, ""), false},
+		"another account":       {record("1", "22222222-2222-4222-8222-222222222222", signing, encryption, ""), false},
+		"another signing key":   {record("1", account, encryption, encryption, ""), false},
+		"a short fingerprint":   {record("1", account, signing, encryption[1:], ""), false},
+		"an unknown field":      {record("1", account, signing, encryption, `,"x":1`), false},
+		"trailing data":         {record("1", account, signing, encryption, "") + "{}", false},
+		"no encryption key":     {`{"v":1,"account_id":"` + account + `","signing_fingerprint":"` + signing + `"}`, false},
+		"text that is not JSON": {"x", false},
+		"an empty record":       {"", false},
+	} {
+		if err := store.Set(config.Service, AccountKeyGenerationAccount(account, signing), tc.raw); err != nil {
+			t.Fatal(err)
+		}
+		fingerprint, found, err := GeneratedEncryptionKey(store, account, signing)
+		if tc.ok != (err == nil) || found != tc.ok || (tc.ok && fingerprint != encryption) {
+			t.Errorf("%s: %q %t %v", name, fingerprint, found, err)
+		}
+	}
+}
+
 // While a promotion is unfinished, every reader that hands out an active key
 // for use refuses it, also after the first write, when each active half still
 // looks whole by itself.
@@ -196,7 +318,7 @@ func TestEveryReaderForUseRefusesDuringAStoppedPromotion(t *testing.T) {
 			if err := slot.stage(store, staged); err != nil {
 				t.Fatal(err)
 			}
-			limited := &writeLimitStore{MemorySecretStore: store, allowed: written}
+			limited := &writeLimitStore{MemorySecretStore: store, allowed: generationWrites + written}
 			if err := promoteAccountKeys(limited, staged); (err == nil) != (written == AccountKeyPromotionWrites) {
 				t.Fatalf("%s after %d writes: %v", slot.name, written, err)
 			}
@@ -251,7 +373,7 @@ func TestStagingDoesNotReplaceAHalfPromotedSlot(t *testing.T) {
 				if err := slot.stage(store, staged); err != nil {
 					t.Fatal(err)
 				}
-				_ = promoteAccountKeys(&writeLimitStore{MemorySecretStore: store, allowed: written}, staged)
+				_ = promoteAccountKeys(&writeLimitStore{MemorySecretStore: store, allowed: generationWrites + written}, staged)
 
 				want := next
 				err := slot.stage(store, next)

@@ -7,12 +7,14 @@ package keychain
 
 import "strconv"
 
-// AccountKeyPromotionWrites is how many items a promotion writes.
+// AccountKeyPromotionWrites is how many active items a promotion writes. The
+// record of the generation, written before them, is not one.
 const AccountKeyPromotionWrites = 4
 
 // CrashAccountKeyPromotionAfter — staged account keys are being promoted:
 // this many of the active items are written, the rest and the session code
-// are not, and the staged slot is still there.
+// are not, and the staged slot is still there. At 0 only the record of the
+// generation is written.
 func CrashAccountKeyPromotionAfter(written int) string {
 	return "account-key-promotion.after-" + strconv.Itoa(written)
 }

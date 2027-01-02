@@ -198,12 +198,14 @@ func TestKeeperKilledDuringAPendingSignInNeverPromotesAKeyTheServerDidNotAccept(
 	p.refused(proto.ActionAuthLoginPendingSignAlias, proto.AuthLoginPendingSignAliasRequest{Alias: "alice"}, "not_found")
 }
 
-// Killed after each of the four writes of a promotion: the staged slot is
-// still complete, no use of the active keys mixes the two generations, and
-// the sign-in the client is sent to works and its save finishes it.
+// Killed after the record of the generation (0) and after each of the four
+// writes of a promotion: the staged slot is still complete, no use of the
+// active keys mixes the two generations, and the sign-in the client is sent to
+// works and its save finishes it. At 0 nothing is copied yet, so the old keys
+// are still whole and usable.
 func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 	item := func(name string) string { return config.Service + "|" + name }
-	for written := 1; written <= keychain.AccountKeyPromotionWrites; written++ {
+	for written := 0; written <= keychain.AccountKeyPromotionWrites; written++ {
 		t.Run(strconv.Itoa(written), func(t *testing.T) {
 			d := newDevice(t, hAlice)
 			staged, err := crypto.GenerateRSAKeyPair()
@@ -230,6 +232,10 @@ func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 			}
 			if changed != written {
 				t.Fatalf("%d active items were written at the crash point, want %d", changed, written)
+			}
+			generation := item(keychain.AccountKeyGenerationAccount(hAlice, crypto.AccountKeyFingerprint([]byte(staged.PublicKey))))
+			if before[generation] != "" || mid[generation] == "" {
+				t.Fatal("the generation was not recorded before the first active item")
 			}
 			for _, name := range []string{
 				config.PendingRecoveryKeeperPrivateKey, config.PendingRecoveryKeeperPublicKey,
@@ -261,6 +267,9 @@ func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 			if signs != "" && opens != "" && signs != opens {
 				t.Fatal("one generation's key signs while another generation's key opens grants")
 			}
+			if old := before[item(config.DragPassKeeperPrivateKey)]; written == 0 && (signs != old || opens != old) {
+				t.Fatal("the old keys are not usable before the first write")
+			}
 			if written == keychain.AccountKeyPromotionWrites && (signs != staged.PrivateKey || opens != staged.PrivateKey) {
 				t.Fatal("a promotion with all four items written is not usable")
 			}
@@ -275,7 +284,7 @@ func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 					ChallengeToken: challenge.ChallengeToken, Signature: challenge.Signature, ServerKeyVersion: 1,
 				}, nil)
 			} else {
-				if signs != "" {
+				if written > 0 && signs != "" {
 					t.Fatal("the login alias was signed during a stopped promotion")
 				}
 				var aliasData proto.AuthLoginPendingSignAliasResponseData
@@ -294,6 +303,9 @@ func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 				done[item(config.DragPassKeeperEncryptionPublicKey)] != before[item(config.PendingRecoveryKeeperEncryptionPublicKey)] ||
 				done[item(config.SessionCode)] != "reissued-session-code" {
 				t.Fatal("the repeated save did not finish the promotion")
+			}
+			if done[generation] != mid[generation] {
+				t.Fatal("the repeated save changed the record of the generation")
 			}
 			if _, left := done[item(config.PendingRecoveryKeeperPrivateKey)]; left {
 				t.Fatal("the staged slot outlived the promotion")

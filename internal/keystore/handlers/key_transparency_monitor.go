@@ -38,18 +38,9 @@ func HandleKeyTransparencyMonitor(d Deps, request proto.KeyTransparencyMonitorRe
 		if err != nil {
 			return keyTransparencyRefusal(d, err)
 		}
-		known, err := keychain.HasKnownKeyTransparencyEvent(d.Store, request.AccountID, statement)
+		known, err := isOwnKeyTransparencyEvent(d, request.AccountID, statement, verified)
 		if err != nil {
 			return errs.CodeResponse(errs.ErrCodeStorageFailure, "key transparency event state is unavailable")
-		}
-		if !known && verified.SourceType == keytransparency.StatementAccountKeyEnrollment {
-			known = isOwnActiveKey(d, verified.Fingerprint)
-		}
-		if !known && verified.SourceType == keytransparency.StatementDeviceRequestKeyBinding {
-			deviceID, found, deviceErr := keychain.GetDeviceID(d.Store)
-			pub, pubErr := keychain.GetRequestSigningPublicKey(d.Store)
-			known = deviceErr == nil && pubErr == nil && found && deviceID == verified.DeviceID &&
-				pub != "" && pub == verified.DevicePublicKey && isOwnActiveKey(d, verified.AccountKeyFingerprint)
 		}
 		response.Events = append(response.Events, proto.KeyTransparencyMonitorEventResult{
 			EventID: event.EventID, SourceType: verified.SourceType, DeviceID: verified.DeviceID,
@@ -59,6 +50,37 @@ func HandleKeyTransparencyMonitor(d Deps, request proto.KeyTransparencyMonitorRe
 		response.CheckpointSize = checkpoint.Checkpoint.Size
 	}
 	return proto.BaseResponse{Success: true, Data: response}
+}
+
+// isOwnKeyTransparencyEvent reports whether this device made the key the event
+// is about.
+func isOwnKeyTransparencyEvent(d Deps, accountID string, statement []byte, verified keytransparency.VerifiedStatement) (bool, error) {
+	// An encryption key is this device's only when it made this very pair.
+	// The statement alone, or the signing key being the active one, would
+	// pass a second encryption key that someone else got signed.
+	if verified.SourceType == keytransparency.StatementAccountEncryptionKey {
+		made, found, err := keychain.GeneratedEncryptionKey(d.Store, accountID, verified.AccountKeyFingerprint)
+		return found && made == verified.Fingerprint, err
+	}
+	known, err := keychain.HasKnownKeyTransparencyEvent(d.Store, accountID, statement)
+	if err != nil || known {
+		return known, err
+	}
+	switch verified.SourceType {
+	case keytransparency.StatementAccountKeyEnrollment:
+		if isOwnActiveKey(d, verified.Fingerprint) {
+			return true, nil
+		}
+		// The key this device signed up with, once it has been replaced.
+		_, found, err := keychain.GeneratedEncryptionKey(d.Store, accountID, verified.Fingerprint)
+		return found, err
+	case keytransparency.StatementDeviceRequestKeyBinding:
+		deviceID, found, deviceErr := keychain.GetDeviceID(d.Store)
+		pub, pubErr := keychain.GetRequestSigningPublicKey(d.Store)
+		return deviceErr == nil && pubErr == nil && found && deviceID == verified.DeviceID &&
+			pub != "" && pub == verified.DevicePublicKey && isOwnActiveKey(d, verified.AccountKeyFingerprint), nil
+	}
+	return false, nil
 }
 
 // isOwnActiveKey reports whether fingerprint is the account key this Keeper

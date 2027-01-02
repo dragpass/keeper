@@ -207,9 +207,20 @@ func (s accountKeySlot) stageLocked(store SecretStore, keys AccountKeys, refusal
 	return s.write(store, keys, nil)
 }
 
-// promoteAccountKeys copies the staged keys over the active items. The caller removes
-// the staged slot afterwards.
+// promoteAccountKeys records that this device made the staged keys and copies
+// them over the active items. The caller removes the staged slot afterwards.
+//
+// The record comes first, so there is no active pair without one: a promotion
+// that stopped after it is repeated from the staged slot and writes the same
+// record again. Keys that do not belong together get none.
 func promoteAccountKeys(store SecretStore, keys AccountKeys) error {
+	if err := keys.check(); err != nil {
+		return err
+	}
+	if err := saveAccountKeyGeneration(store, keys); err != nil {
+		return err
+	}
+	crashAt(CrashAccountKeyPromotionAfter(0))
 	return activeAccountKeys.write(store, keys, func(written int) {
 		crashAt(CrashAccountKeyPromotionAfter(written))
 	})
