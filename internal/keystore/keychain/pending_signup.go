@@ -45,6 +45,7 @@ func DiscardPendingSignup(store SecretStore, publicKey string) (bool, error) {
 	for _, drop := range []func(SecretStore) error{
 		func(store SecretStore) error { _, err := RemovePendingAccountKeys(store); return err },
 		DeletePendingSignupDeviceWrappedDEK, DeletePendingSignupPrepareInput,
+		func(store SecretStore) error { return deleteItem(store, config.PendingSignupPersonalDEKCommitment) },
 	} {
 		if err := drop(store); err != nil && !errors.Is(err, ErrSecretNotFound) {
 			return false, err

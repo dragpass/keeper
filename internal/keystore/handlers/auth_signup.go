@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"errors"
 	"unicode/utf8"
 
 	"github.com/awnumar/memguard"
@@ -97,6 +96,13 @@ func HandleAuthSignupPrepare(d Deps, req proto.AuthSignupPrepareRequest) proto.B
 		d.Logger.Printf("signup prepare error: staging the account keys failed: %v", err)
 		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the account keys failed: "+err.Error()))
 	}
+	commitment, response := stagedDEKCommitment(d, accountID, dekData.DeviceWrappedDEKB64)
+	if !response.Success {
+		return response
+	}
+	if err := keychain.StagePendingSignupDEKCommitment(d.Store, accountID, keys.signingPublicPEM, commitment); err != nil {
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to record the personal key of the signup")
+	}
 	// Written last: a prepare that stops before this leaves a staged key no
 	// retry can match, which the App aborts or signs in with.
 	record, err := newSignupInputRecord(d, keys.signingPublicPEM, accountID, req.Alias, normalizedRecoveryKey, passwordBuffer)
@@ -107,7 +113,7 @@ func HandleAuthSignupPrepare(d Deps, req proto.AuthSignupPrepareRequest) proto.B
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to record the signup input")
 	}
 
-	proof, response := signSignup(d, req.Alias, accountID, keys.signingPublicPEM, keys.signingPrivate, keys.encryptionPrivate, wrapKey)
+	proof, response := signSignup(d, req.Alias, accountID, keys.signingPublicPEM, keys.signingPrivate, keys.encryptionPrivate, wrapKey, commitment)
 	if !response.Success {
 		return response
 	}
@@ -137,7 +143,7 @@ type signupProof struct {
 
 func signSignup(
 	d Deps, alias, accountID, signingPublicPEM string,
-	signingPrivate, encryptionPrivate *memguard.LockedBuffer, wrapKey []byte,
+	signingPrivate, encryptionPrivate *memguard.LockedBuffer, wrapKey []byte, dekCommitment string,
 ) (signupProof, proto.BaseResponse) {
 	aliasSignature, err := signDataSecure(signingPrivate, alias)
 	if err != nil {
@@ -148,7 +154,7 @@ func signSignup(
 	if err != nil {
 		return signupProof{}, errs.CodeResponse(errs.ErrCodeCryptoFailure, "failed to sign the account enrollment")
 	}
-	wrappedKeeper, err := wrapRecoveryBundle(d, wrapKey, signingPrivate, encryptionPrivate)
+	wrappedKeeper, err := wrapRecoveryBundle(d, wrapKey, signingPrivate, encryptionPrivate, dekCommitment)
 	if err != nil {
 		return signupProof{}, errs.CodeResponse(errs.ErrCodeCryptoFailure, "wrapping the account keys for recovery failed")
 	}
@@ -166,95 +172,4 @@ func signupAllowed(d Deps) proto.BaseResponse {
 		return errs.CodeResponse(errs.ErrCodeInternal, "keypair exists without session. please contact support or use account recovery")
 	}
 	return proto.BaseResponse{Success: true}
-}
-
-// HandleAuthRecoveryReissuePrepare derives the replacement recovery material
-// and returns only the verifier seed and the wrapped active private keys.
-func HandleAuthRecoveryReissuePrepare(d Deps, req proto.AuthRecoveryReissuePrepareRequest) proto.BaseResponse {
-	if err := req.Validate(); err != nil {
-		return errs.Response(err)
-	}
-	// While a recovery is staged the active key is not the account's key any
-	// more (the server may already hold the staged one), so a reissue would
-	// hand the server the wrong private key under the new RK24.
-	if staged, err := keychain.HasPendingRecoveryKeypair(d.Store); err != nil || staged {
-		secure.WipeString(&req.RecoveryKey)
-		if err != nil {
-			return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the recovery state")
-		}
-		return errs.CodeResponse(errs.ErrCodeAccountKeyStaged, "a recovery is not complete on this device")
-	}
-	// A signup the server accepted but save_session_code never promoted: the
-	// sign-in promotes it, and only then is there an active key to wrap.
-	if _, staged, err := keychain.StagedSignupKeypair(d.Store); err != nil || staged {
-		secure.WipeString(&req.RecoveryKey)
-		if err != nil {
-			return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the signup state")
-		}
-		return errs.CodeResponse(errs.ErrCodeAccountKeyStaged, "a signup is not complete on this device")
-	}
-	// A rotation the server may already have completed has not been promoted
-	// yet: the active key may be the account's previous key. The App resumes
-	// or drops the rotation first.
-	if _, err := keychain.GetPendingPrivateKey(d.Store); err == nil || !errors.Is(err, keychain.ErrSecretNotFound) {
-		secure.WipeString(&req.RecoveryKey)
-		if err != nil {
-			return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the rotation state")
-		}
-		return errs.CodeResponse(errs.ErrCodeAccountKeyRotationPending, "a key rotation is not complete on this device")
-	}
-	recoveryKey := []byte(req.RecoveryKey)
-	secure.WipeString(&req.RecoveryKey)
-	defer secure.Zeroize(recoveryKey)
-	authSeed, wrapKey, err := recoverykey.Derive(recoveryKey, req.Alias, recoverykey.Version)
-	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeValidation, "invalid recovery key")
-	}
-	defer secure.Zeroize(wrapKey)
-
-	wrappedKeeper, keyProof, response := wrapActiveKeysWithProof(d, wrapKey, authSeed, recoverykey.Version)
-	if !response.Success {
-		return response
-	}
-
-	return proto.BaseResponse{Success: true, Data: proto.AuthRecoveryReissuePrepareResponseData{
-		RecoveryAuthSeed:      authSeed,
-		RecoveryWrappedKeeper: wrappedKeeper,
-		RecoveryKeyVersion:    recoverykey.Version,
-		KeyProofSignature:     keyProof,
-	}}
-}
-
-// wrapActiveKeysWithProof wraps the active signing and encryption private
-// keys with wrapKey as one recovery bundle and signs
-// RecoveryKeyReissueCanonical with the signing key, read once, so the proof is
-// from the key that was wrapped. The keys themselves are unchanged; only the
-// wrap key is swapped, which is what an RK24 re-issue needs.
-func wrapActiveKeysWithProof(d Deps, wrapKey []byte, authSeed string, version uint) (string, string, proto.BaseResponse) {
-	signingPrivate, err := getSigningPrivateKeySecure(d.Store)
-	if err != nil {
-		d.Logger.Printf("wrap active keys error: signing key: %v", err)
-		return "", "", activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure,
-			"active signing key not readable in keychain: "+err.Error()))
-	}
-	defer signingPrivate.Destroy()
-	encryptionPrivate, err := getEncryptionPrivateKeySecure(d.Store)
-	if err != nil {
-		d.Logger.Printf("wrap active keys error: encryption key: %v", err)
-		return "", "", activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure,
-			"active encryption key not readable in keychain: "+err.Error()))
-	}
-	defer encryptionPrivate.Destroy()
-
-	wrappedB64, err := wrapRecoveryBundle(d, wrapKey, signingPrivate, encryptionPrivate)
-	if err != nil {
-		d.Logger.Printf("wrap active keys error: %v", err)
-		return "", "", errs.CodeResponse(errs.ErrCodeCryptoFailure,
-			"wrapping the account keys failed: "+err.Error())
-	}
-	proof, err := signDataSecure(signingPrivate, proto.RecoveryKeyReissueCanonical(version, authSeed, wrappedB64))
-	if err != nil {
-		return "", "", errs.CodeResponse(errs.ErrCodeCryptoFailure, "recovery key proof signature failed")
-	}
-	return wrappedB64, proof, proto.BaseResponse{Success: true}
 }

@@ -12,8 +12,11 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
+	"math/big"
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
@@ -121,4 +124,51 @@ func WeakPublicKeyPEM(t testing.TB) string {
 		t.Fatal(err)
 	}
 	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+}
+
+// ForgedPrivateKeyPEM returns a PKCS#8 "private key" that anybody can write
+// who knows only the public key: the modulus and exponent are the account's,
+// everything else is made up. With three primes Go's parser and Validate accept
+// it and its public half equals the account's; with two they refuse it.
+func ForgedPrivateKeyPEM(t testing.TB, publicKeyPEM string, primes int) string {
+	t.Helper()
+	public, err := ParsePublicKey(publicKeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type additionalPrime struct{ Prime, Exp, Coeff *big.Int }
+	key := struct {
+		Version              int
+		N                    *big.Int
+		E                    int
+		D, P, Q, Dp, Dq, Inv *big.Int
+		Additional           []additionalPrime `asn1:"optional,omitempty"`
+	}{
+		N: public.N, E: public.E, D: big.NewInt(3),
+		P: big.NewInt(3), Q: big.NewInt(5), Dp: big.NewInt(1), Dq: big.NewInt(3), Inv: big.NewInt(2),
+	}
+	switch primes {
+	case 2:
+	case 3:
+		key.Version = 1
+		key.Additional = []additionalPrime{{big.NewInt(7), big.NewInt(3), big.NewInt(1)}}
+	default:
+		t.Fatalf("%d primes", primes)
+	}
+	pkcs1, err := asn1.Marshal(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := asn1.Marshal(struct {
+		Version   int
+		Algorithm pkix.AlgorithmIdentifier
+		Key       []byte
+	}{
+		Algorithm: pkix.AlgorithmIdentifier{Algorithm: asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}, Parameters: asn1.NullRawValue},
+		Key:       pkcs1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 }

@@ -10,8 +10,16 @@ package proto
 const (
 	ActionAuthSignupPrepare          = "auth_signup_prepare"
 	ActionAuthRecoveryReissuePrepare = "auth_recovery_reissue_prepare"
-	ActionAuthRecoveryBegin          = "auth_recovery_begin"
-	ActionAuthRecoveryPrepare        = "auth_recovery_prepare"
+	// AuthRecoveryReissueConfirmationOpen checks a server-signed re-issue
+	// request of the password basis and keeps it in memory for
+	// `dragpass-keeper account replace-recovery-key`, where the password is
+	// typed. AuthRecoveryReissueConfirmationResult reports its state. Neither
+	// takes or returns the password, and neither writes.
+	ActionAuthRecoveryReissueConfirmationOpen   = "auth_recovery_reissue_confirmation_open"
+	ActionAuthRecoveryReissueConfirmationResult = "auth_recovery_reissue_confirmation_result"
+
+	ActionAuthRecoveryBegin   = "auth_recovery_begin"
+	ActionAuthRecoveryPrepare = "auth_recovery_prepare"
 	// OrgEmergencySeedDerive derives the organization emergency recovery code
 	// seed (App only). It writes nothing and opens no handle.
 	ActionOrgEmergencySeedDerive = "org_emergency_seed_derive"

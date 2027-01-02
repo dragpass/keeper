@@ -6,18 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/awnumar/memguard"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/localrpc"
-	"github.com/dragpass/keeper/internal/keystore/localsecret"
-	"github.com/dragpass/keeper/internal/keystore/proc"
 	"github.com/dragpass/keeper/internal/keystore/proto"
 	"github.com/dragpass/keeper/internal/keystore/recoverykey"
 	"github.com/dragpass/keeper/internal/keystore/secure"
@@ -32,13 +26,6 @@ import (
 
 const operatorRecoveryKeyTries = 5
 
-// terminalLineMax holds an RK24 with any separators a person would type.
-const terminalLineMax = 128
-
-// operatorExpiredWait is how long an expired command keeps the echo off and
-// waits for Enter, for a person who still types the key.
-const operatorExpiredWait = 30 * time.Second
-
 var (
 	errOperatorUsage = errors.New("usage: dragpass-keeper operator recovery-key\n" +
 		"It takes no arguments. Never put a recovery key on a command line; the command asks for it")
@@ -50,29 +37,6 @@ var (
 		"ask for a new one in the operator console")
 	errRecoveryKeyMismatch = errors.New("the typed key does not match")
 )
-
-// terminalLine is one typed line. The caller destroys buffer.
-type terminalLine struct {
-	buffer *memguard.LockedBuffer
-	length int
-	err    error
-}
-
-func (l terminalLine) bytes() []byte { return l.buffer.Bytes()[:l.length] }
-
-func (l terminalLine) destroy() {
-	if l.buffer != nil {
-		l.buffer.Destroy()
-	}
-}
-
-// operatorTerminal is the person's own terminal. ReadLine prints prompt and
-// delivers one line; hidden turns the echo off first. Restore puts the
-// terminal back and drops what was typed but not read.
-type operatorTerminal interface {
-	ReadLine(prompt string, hidden bool) <-chan terminalLine
-	Restore()
-}
 
 type operatorKeeper interface {
 	Read() (proto.OperatorCommandReadData, error)
@@ -94,39 +58,18 @@ func runOperatorCommand(args []string, out io.Writer) error {
 	if len(args) != 1 || args[0] != "recovery-key" {
 		return errOperatorUsage
 	}
-	// Before anything else, so a key piped into the command is never read.
-	terminal, err := openOperatorTerminal()
-	if err != nil {
-		return err
+	return withTerminalCommand(openOperatorTerminal, func(t terminalCommand) error {
+		return (&operatorCommand{
+			keeper: t.keeper, terminal: t.terminal, out: out, interrupted: t.interrupted, now: time.Now, expiredWait: commandExpiredWait,
+		}).run()
+	})
+}
+
+func (c *operatorCommand) session() commandSession {
+	return commandSession{
+		out: c.out, interrupted: c.interrupted, now: func() time.Time { return c.now() }, expiredWait: c.expiredWait,
+		typing: "the key", cancelled: errOperatorCancelled, expired: errOperatorExpired,
 	}
-	if !localRPCEnabled(os.Getenv) {
-		return errors.New("an e2e Keeper needs an isolated local secret directory for this command")
-	}
-	address, err := localrpc.Address(e2eModeEnabled(os.Getenv), os.Getenv)
-	if err != nil {
-		return err
-	}
-	secret, err := localsecret.Load()
-	if err != nil {
-		return fmt.Errorf("could not read the Keeper local secret; is Keeper set up for this user? %w", err)
-	}
-	keeper, err := localrpc.DialOperatorCommand(address, secret)
-	if errors.Is(err, localrpc.ErrOperatorCommandNoKeeper) {
-		return errors.New("Keeper is not running. Open the DragPass app and run this command again")
-	}
-	if err != nil {
-		return fmt.Errorf("could not reach this user's Keeper: %w", err)
-	}
-	if err := proc.DisableCoreDumps(); err != nil {
-		log.Printf("Warning: Failed to disable core dumps: %v", err)
-	}
-	// Every signal that would end the process has to restore the echo first.
-	interrupted := make(chan os.Signal, 1)
-	signal.Notify(interrupted, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
-	defer signal.Stop(interrupted)
-	defer memguard.Purge()
-	command := &operatorCommand{keeper: keeper, terminal: terminal, out: out, interrupted: interrupted, now: time.Now, expiredWait: operatorExpiredWait}
-	return command.run()
 }
 
 func (c *operatorCommand) run() error {
@@ -171,8 +114,9 @@ func (c *operatorCommand) run() error {
 }
 
 func (c *operatorCommand) answer(data proto.OperatorCommandReadData, request proto.OperatorRecoveryRequest, deadline <-chan time.Time) error {
+	session := c.session()
 	fmt.Fprint(c.out, operatorRequestText(request))
-	line, err := c.wait(c.terminal.ReadLine(`Type "yes" to continue: `, false), deadline)
+	line, err := session.wait(c.terminal.ReadLine(`Type "yes" to continue: `, false), deadline)
 	if err != nil {
 		return err
 	}
@@ -184,9 +128,9 @@ func (c *operatorCommand) answer(data proto.OperatorCommandReadData, request pro
 	fmt.Fprintln(c.out)
 	for try := 1; ; try++ {
 		typed := c.terminal.ReadLine("Recovery key (not shown as you type): ", true)
-		line, err := c.wait(typed, deadline)
+		line, err := session.wait(typed, deadline)
 		if errors.Is(err, errOperatorExpired) {
-			c.discardRest(typed)
+			session.discardRest(typed)
 		}
 		// The typed line break is not echoed either.
 		fmt.Fprintln(c.out)
@@ -195,7 +139,7 @@ func (c *operatorCommand) answer(data proto.OperatorCommandReadData, request pro
 		}
 		answer, err := proveRecoveryKey(data, request, line.bytes())
 		line.destroy()
-		if stop := c.stopped(time.Unix(request.ExpiresAt, 0)); stop != nil {
+		if stop := session.stopped(time.Unix(request.ExpiresAt, 0)); stop != nil {
 			return stop
 		}
 		if err == nil {
@@ -227,52 +171,6 @@ func (c *operatorCommand) showRecordedKey(publicKeyB64 string) error {
 		"The operator console shows this fingerprint when the second security key\n"+
 		"confirms the recording; use that key only if the two are the same.\n\n", fingerprint)
 	return nil
-}
-
-// wait takes a line, or ends at a signal, at the request's expiry or at the
-// end of the input.
-func (c *operatorCommand) wait(typed <-chan terminalLine, deadline <-chan time.Time) (terminalLine, error) {
-	select {
-	case line := <-typed:
-		if line.err != nil {
-			line.destroy()
-			return terminalLine{}, errOperatorCancelled
-		}
-		return line, nil
-	case <-c.interrupted:
-		return terminalLine{}, errOperatorCancelled
-	case <-deadline:
-		return terminalLine{}, errOperatorExpired
-	}
-}
-
-// discardRest takes the rest of a key that was half typed when the request
-// expired. A command that ended at once would leave it to the shell, which
-// shows it and may keep it in its history.
-func (c *operatorCommand) discardRest(typed <-chan terminalLine) {
-	fmt.Fprint(c.out, "\n\nThe request has expired. Do not type the rest of the key. Press Enter.\n")
-	limit := time.NewTimer(c.expiredWait)
-	defer limit.Stop()
-	select {
-	case line := <-typed:
-		line.destroy()
-	case <-c.interrupted:
-	case <-limit.C:
-	}
-}
-
-// stopped looks once more before anything leaves the command: the check of a
-// typed key takes a moment, and Ctrl+C in it means no.
-func (c *operatorCommand) stopped(expires time.Time) error {
-	if !c.now().Before(expires) {
-		return errOperatorExpired
-	}
-	select {
-	case <-c.interrupted:
-		return errOperatorCancelled
-	default:
-		return nil
-	}
 }
 
 // operatorAnswer is what leaves the command. verifierSignature is set only for
@@ -351,7 +249,7 @@ func openAccountKey(wrapKey []byte, wrappedKeeperB64 string) ([]byte, error) {
 // signingKeyOfBundle wipes bundle. The caller wipes the PEM it returns.
 func signingKeyOfBundle(bundle []byte) ([]byte, error) {
 	defer secure.Zeroize(bundle)
-	signingKey, encryptionKey, err := recoverykey.ParseBundle(bundle)
+	signingKey, encryptionKey, _, err := recoverykey.ParseBundle(bundle)
 	secure.Zeroize(encryptionKey)
 	return signingKey, err
 }

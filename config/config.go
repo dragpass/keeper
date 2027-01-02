@@ -9,6 +9,12 @@ const (
 	// prepared. It becomes the personal DEK only when save_session_code
 	// promotes the signup's pending keypair.
 	PendingSignupPersonalDEK = "pending_signup_personal_device_wrapped_dek"
+	// PersonalDEKCommitment is the hash by which Keeper knows the account's
+	// personal DEK. Only a signup or a recovery sets it; the two pending items
+	// wait for the promotion of the account keys they were staged with.
+	PersonalDEKCommitment                = "personal_dek_commitment"
+	PendingSignupPersonalDEKCommitment   = "pending_signup_personal_dek_commitment"
+	PendingRecoveryPersonalDEKCommitment = "pending_recovery_personal_dek_commitment"
 
 	// The account's two key pairs (docs/protocol.md "An account's two keys").
 	// keeper_private_key / keeper_public_key is the signing key, the

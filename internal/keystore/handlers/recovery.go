@@ -62,7 +62,7 @@ func signRecoveryChallenge(d Deps, challenge accountChallenge, recoveryHandle st
 // the store holds its mutex. The key is wiped afterwards.
 func useRecoverySigningKey(d Deps, handle string, use func(*crypto.SigningPrivateKey) error) error {
 	return d.RecoverySessions.Use(handle, func(bundle []byte) error {
-		return useRecoveryBundle(bundle, func(signingPrivate, _ *memguard.LockedBuffer) error {
+		return useRecoveryBundle(bundle, func(signingPrivate, _ *memguard.LockedBuffer, _ string) error {
 			key, err := crypto.AccountSigningKey.ParsePrivate(string(signingPrivate.Bytes()))
 			if err != nil {
 				return errors.New("failed to parse old signing key")
@@ -76,7 +76,7 @@ func useRecoverySigningKey(d Deps, handle string, use func(*crypto.SigningPrivat
 // useRecoveryEncryptionKey is the same for the old encryption key.
 func useRecoveryEncryptionKey(d Deps, handle string, use func(*crypto.EncryptionPrivateKey) error) error {
 	return d.RecoverySessions.Use(handle, func(bundle []byte) error {
-		return useRecoveryBundle(bundle, func(_, encryptionPrivate *memguard.LockedBuffer) error {
+		return useRecoveryBundle(bundle, func(_, encryptionPrivate *memguard.LockedBuffer, _ string) error {
 			key, err := crypto.AccountEncryptionKey.ParsePrivate(string(encryptionPrivate.Bytes()))
 			if err != nil {
 				return errors.New("failed to parse old encryption key")
@@ -85,6 +85,19 @@ func useRecoveryEncryptionKey(d Deps, handle string, use func(*crypto.Encryption
 			return use(key)
 		})
 	})
+}
+
+// recoveredDEKCommitment reads from the bundle behind handle which personal
+// DEK is the account's. The typed RK24 opened it, so no password wrap that
+// somebody stored meanwhile can say otherwise.
+func recoveredDEKCommitment(d Deps, handle string) (commitment string, err error) {
+	err = d.RecoverySessions.Use(handle, func(bundle []byte) error {
+		return useRecoveryBundle(bundle, func(_, _ *memguard.LockedBuffer, value string) error {
+			commitment = value
+			return nil
+		})
+	})
+	return commitment, err
 }
 
 // recoveryStatementInput is what the keypair step needs to produce the
@@ -107,7 +120,11 @@ func generateKeypairWithRecoveryWrapKey(
 	}
 	defer keys.destroy()
 
-	wrappedB64, err := wrapRecoveryBundle(d, wrapKey.Bytes(), keys.signingPrivate, keys.encryptionPrivate)
+	commitment, err := recoveredDEKCommitment(d, statementInput.recoveryHandle)
+	if err != nil {
+		return sessionUseError(err, "recovery wrap")
+	}
+	wrappedB64, err := wrapRecoveryBundle(d, wrapKey.Bytes(), keys.signingPrivate, keys.encryptionPrivate, commitment)
 	if err != nil {
 		d.Logger.Printf("recovery wrap error: %v", err)
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "wrapping the account keys failed: "+err.Error())
@@ -132,6 +149,13 @@ func generateKeypairWithRecoveryWrapKey(
 		}
 		d.Logger.Printf("recovery wrap error: staging the new keypair failed: %v", err)
 		return activeKeyFailure(err, errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the recovery keypair failed: "+err.Error()))
+	}
+
+	// After the keys it names: a prepare refused above leaves the value staged
+	// before as it was. Without the value the recovery does not go on.
+	if err := keychain.StagePendingRecoveryDEKCommitment(d.Store, statementInput.accountID, keys.signingPublicPEM, commitment); err != nil {
+		_, _ = keychain.DiscardPendingRecoveryKeypair(d.Store, keys.signingPublicPEM)
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "staging the recovered account state failed")
 	}
 
 	d.Logger.Println("recovery keypair generated, wrapped, staged, and declared")

@@ -57,8 +57,13 @@ func encryptionPrivateOf(t *testing.T, signingPEM string) *crypto.PrivateKey {
 // recoveryBundleOf is the plaintext of the account's recovery_wrapped_keeper.
 func recoveryBundleOf(t *testing.T, signing *crypto.KeyPair) string {
 	t.Helper()
+	return recoveryBundleWith(t, signing, testdouble.DEKCommitment)
+}
+
+func recoveryBundleWith(t *testing.T, signing *crypto.KeyPair, dekCommitment string) string {
+	t.Helper()
 	bundle, err := recoverykey.BuildBundle([]byte(signing.PrivateKey),
-		[]byte(testdouble.EncryptionPairOf(signing.PublicKey).PrivateKey))
+		[]byte(testdouble.EncryptionPairOf(signing.PublicKey).PrivateKey), dekCommitment)
 	if err != nil {
 		t.Fatal(err)
 	}

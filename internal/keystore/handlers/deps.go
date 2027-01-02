@@ -78,7 +78,10 @@ type Deps struct {
 	// OperatorRecoveryProofs holds the one open request for a recovery key
 	// proof. A nil store fails closed.
 	OperatorRecoveryProofs *OperatorRecoveryProofStore
-	KeyTransparency        keytransparency.Gate
+	// RecoveryReissueConfirmations holds the one open request for a new
+	// recovery key that the password has to confirm. A nil store fails closed.
+	RecoveryReissueConfirmations *RecoveryReissueConfirmationStore
+	KeyTransparency              keytransparency.Gate
 }
 
 func (d Deps) Now() time.Time {

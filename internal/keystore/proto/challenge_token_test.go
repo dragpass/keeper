@@ -83,7 +83,7 @@ func TestNoAccountStatementIsAChallenge(t *testing.T) {
 		"account encryption key": AccountEncryptionKeyCanonical(account, fingerprintA, fingerprintB, string(crypto.AccountEncryptionKey.Algorithm())),
 		"key rotation":           KeyRotationCanonical(account, fingerprintA, fingerprintB, at, KeyRotationReasonVoluntary),
 		"key enrollment":         AccountKeyEnrollmentCanonical(account, fingerprintA),
-		"recovery key re-issue":  RecoveryKeyReissueCanonical(1, "seed", "wrapped"),
+		"recovery key re-issue":  RecoveryKeyReissueCanonical(RecoveryKeyReissueRequest{ChallengeID: conversation, Basis: RecoveryKeyReissueBasisPassword, WrappedKeyHash: fingerprintA}, 1, "seed", "wrapped"),
 		"request key binding":    requestKeyBinding,
 		"operator verifier":      OperatorRecoveryVerifierCanonical(conversation, base64.StdEncoding.EncodeToString(requestKey)),
 		"mls leaf declaration":   MLSLeafCanonical(account, device, fingerprintA, at, at+1, MLSLeafReasonEnroll),

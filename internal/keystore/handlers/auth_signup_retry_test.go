@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"testing"
+	"time"
 
 	"github.com/awnumar/memguard"
 
@@ -99,7 +100,7 @@ func TestAuthSignupPrepareRetryWithTheSameInputAnswersForTheStagedKey(t *testing
 	if err != nil || !present {
 		t.Fatalf("staged signup: %t %v", present, err)
 	}
-	signingKey, encryptionKey, err := recoverykey.ParseBundle(unwrapped)
+	signingKey, encryptionKey, _, err := recoverykey.ParseBundle(unwrapped)
 	if err != nil || string(signingKey) != stagedKeys.SigningPrivateKey || string(encryptionKey) != stagedKeys.EncryptionPrivateKey {
 		t.Fatal("the retry's recovery bundle does not hold the staged private keys")
 	}
@@ -220,11 +221,11 @@ func TestAuthSignupAbortLeavesARegisteredDeviceAlone(t *testing.T) {
 // An RK24 reissue while only a staged key exists is refused with a code that
 // tells the App to sign in (which promotes the key) first.
 func TestRecoveryKeyReissueWithOnlyAStagedSignupKeyAsksForTheSignIn(t *testing.T) {
-	deps, store, _ := stagedSignup(t)
+	deps, store, prepared := stagedSignup(t)
 	before := store.Snapshot()
-	response := HandleAuthRecoveryReissuePrepare(deps, proto.AuthRecoveryReissuePrepareRequest{
-		Alias: signupRequest().Alias, RecoveryKey: "ZZZZ-EFGH-JKLM-NPQR-STUV-WXYZ",
-	})
+	pair := &crypto.KeyPair{PublicKey: prepared.PublicKey}
+	response := HandleAuthRecoveryReissuePrepare(deps, recoveryBasisRequest(
+		prepared.AccountID, pair, pair, prepared.RecoveryWrappedKeeper, signupRequest().RecoveryKey, time.Now().Unix()))
 	assertRefused(t, response, errs.ErrCodeAccountKeyStaged, "a reissue with only a staged signup key")
 	assertSnapshot(t, store, before, "a refused reissue")
 }

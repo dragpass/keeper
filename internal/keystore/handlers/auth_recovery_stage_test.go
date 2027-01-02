@@ -442,9 +442,8 @@ func TestRecoveryKeyReissueRefusedWhileARecoveryIsStaged(t *testing.T) {
 	stage := newRecoveryStage(t, true)
 	stage.prepare(t)
 	before := stage.store.Snapshot()
-	response := HandleAuthRecoveryReissuePrepare(stage.deps, proto.AuthRecoveryReissuePrepareRequest{
-		Alias: stageAlias, RecoveryKey: stageNewRecovery,
-	})
+	response := HandleAuthRecoveryReissuePrepare(stage.deps, recoveryBasisRequest(
+		testdouble.AccountID, stage.oldKey.pair, stage.oldKey.pair, stage.wrappedOld, stageRecoveryKey, stageRotatedAtNow))
 	assertRefused(t, response, errs.ErrCodeAccountKeyStaged, "a reissue while the recovery is staged")
 	assertSnapshot(t, stage.store, before, "a refused reissue")
 }

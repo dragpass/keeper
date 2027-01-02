@@ -124,25 +124,20 @@ func answerStagedSignup(d Deps, alias string, keys keychain.AccountKeys, passwor
 	defer signingPrivate.Destroy()
 	encryptionPrivate := memguard.NewBufferFromBytes([]byte(keys.EncryptionPrivateKey))
 	defer encryptionPrivate.Destroy()
-	proof, response := signSignup(d, alias, accountID, keys.SigningPublicKey, signingPrivate, encryptionPrivate, wrapKey)
-	if !response.Success {
-		return response
-	}
-
 	deviceWrapped, err := keychain.GetPendingSignupDeviceWrappedDEK(d.Store)
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "the staged signup DEK is missing")
 	}
-	deviceKey, err := loadDeviceKeyFromKeychain(d.Store)
-	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeStorageFailure, err.Error())
-	}
-	defer secure.Zeroize(deviceKey)
-	dek, err := unwrapDeviceWrappedDEK(deviceKey, deviceWrapped)
-	if err != nil {
-		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "the staged signup DEK does not open")
+	dek, response := openStagedSignupDEK(d, deviceWrapped)
+	if !response.Success {
+		return response
 	}
 	defer secure.Zeroize(dek)
+	proof, response := signSignup(d, alias, accountID, keys.SigningPublicKey, signingPrivate, encryptionPrivate, wrapKey,
+		keychain.PersonalDEKCommitment(accountID, dek))
+	if !response.Success {
+		return response
+	}
 	passwordWrapped, response := passwordWrapDEK(d, password, dek)
 	if !response.Success {
 		return response
@@ -162,6 +157,29 @@ func answerStagedSignup(d Deps, alias string, keys keychain.AccountKeys, passwor
 		EncryptionKeySignature: keys.EncryptionKeySignature,
 		EncryptionKeyAlg:       string(crypto.AccountEncryptionKey.Algorithm()),
 	}}
+}
+
+// openStagedSignupDEK opens the DEK a signup staged. The caller wipes it.
+func openStagedSignupDEK(d Deps, deviceWrapped string) ([]byte, proto.BaseResponse) {
+	deviceKey, err := loadDeviceKeyFromKeychain(d.Store)
+	if err != nil {
+		return nil, errs.CodeResponse(errs.ErrCodeStorageFailure, err.Error())
+	}
+	defer secure.Zeroize(deviceKey)
+	dek, err := unwrapDeviceWrappedDEK(deviceKey, deviceWrapped)
+	if err != nil {
+		return nil, errs.CodeResponse(errs.ErrCodeCryptoFailure, "the staged signup DEK does not open")
+	}
+	return dek, proto.BaseResponse{Success: true}
+}
+
+func stagedDEKCommitment(d Deps, accountID, deviceWrapped string) (string, proto.BaseResponse) {
+	dek, response := openStagedSignupDEK(d, deviceWrapped)
+	defer secure.Zeroize(dek)
+	if !response.Success {
+		return "", response
+	}
+	return keychain.PersonalDEKCommitment(accountID, dek), response
 }
 
 // passwordWrapDEK is the server copy's format: salt(16) || iv(12) || ct.

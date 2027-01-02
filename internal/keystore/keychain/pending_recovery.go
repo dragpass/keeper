@@ -73,6 +73,9 @@ func DiscardPendingRecoveryKeypair(store SecretStore, publicKey string) (bool, e
 		if err := removeStagedAccountKeysLocked(store, pendingRecoveryAccountKeys, publicKey, ErrAccountKeyStaged); err != nil {
 			return err
 		}
+		if err := deleteItem(store, config.PendingRecoveryPersonalDEKCommitment); err != nil {
+			return err
+		}
 		discarded = true
 		return nil
 	})
@@ -114,7 +117,7 @@ func AcceptSessionCode(store SecretStore, open SessionCodeOpener) (SessionCodeAc
 		if ok {
 			candidates++
 			if code, opened := open(recovery.EncryptionPrivateKey); opened {
-				if err := activateStagedKeysLocked(store, recovery, code); err != nil {
+				if err := activateStagedKeysLocked(store, SessionCodeAcceptedRecovery, recovery, code); err != nil {
 					return err
 				}
 				// A signup DEK still pending belongs to an abandoned signup.
@@ -124,6 +127,9 @@ func AcceptSessionCode(store SecretStore, open SessionCodeOpener) (SessionCodeAc
 				if err := pendingRecoveryAccountKeys.remove(store); err != nil {
 					return err
 				}
+				// After the slot: a repeated promotion needs the value as long
+				// as the slot is there. One left over names other keys.
+				_ = deleteItem(store, config.PendingRecoveryPersonalDEKCommitment)
 				accepted, sessionCode = SessionCodeAcceptedRecovery, code
 				return nil
 			}
@@ -136,13 +142,14 @@ func AcceptSessionCode(store SecretStore, open SessionCodeOpener) (SessionCodeAc
 		if ok {
 			candidates++
 			if code, opened := open(pending.EncryptionPrivateKey); opened {
-				if err := activateStagedKeysLocked(store, pending, code); err != nil {
+				if err := activateStagedKeysLocked(store, SessionCodeAcceptedSignup, pending, code); err != nil {
 					return err
 				}
 				if err := promotePendingSignupDEKLocked(store, true); err != nil {
 					return err
 				}
 				_ = pendingAccountKeys.remove(store)
+				_ = deleteItem(store, config.PendingSignupPersonalDEKCommitment)
 				_ = DeletePendingSignupPrepareInput(store)
 				accepted, sessionCode = SessionCodeAcceptedSignup, code
 				return nil
@@ -179,7 +186,7 @@ func AcceptSessionCode(store SecretStore, open SessionCodeOpener) (SessionCodeAc
 // finishes. A rotation or a recovery staged a Key Transparency event under
 // its signing key; it becomes known with the key, whichever way the key is
 // promoted. A signup staged none.
-func activateStagedKeysLocked(store SecretStore, keys AccountKeys, sessionCode string) error {
+func activateStagedKeysLocked(store SecretStore, stage SessionCodeAcceptance, keys AccountKeys, sessionCode string) error {
 	pendingEventID, err := PendingKeyTransparencyEventID([]byte(keys.SigningPublicKey))
 	if err != nil {
 		return err
@@ -188,6 +195,9 @@ func activateStagedKeysLocked(store SecretStore, keys AccountKeys, sessionCode s
 		return err
 	}
 	if err := promoteAccountKeys(store, keys); err != nil {
+		return err
+	}
+	if err := promotePersonalDEKCommitmentLocked(store, stage, keys); err != nil {
 		return err
 	}
 	return SaveSessionCode(store, sessionCode)

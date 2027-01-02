@@ -71,6 +71,9 @@ func HandleRotateDeviceKey(d Deps, req proto.RotateDeviceKeyRequest) proto.BaseR
 	if len(dek) != 32 {
 		return errs.CodeResponse(errs.ErrCodeCryptoFailure, "unwrapped dek must be 32 bytes")
 	}
+	if response, ok := accountPersonalDEK(d, dek); !ok {
+		return response
+	}
 
 	// 4) generate new 32B deviceKey
 	newDeviceKey := make([]byte, 32)

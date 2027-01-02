@@ -82,11 +82,11 @@ func ParseOperatorRecoveryRequest(token string) (OperatorRecoveryRequest, error)
 	if len(fields) != operatorRecoveryFieldCount {
 		return OperatorRecoveryRequest{}, newValidationError("challenge_token", "has the wrong number of fields")
 	}
-	issued, err := operatorRecoveryTime(fields[13], "issued")
+	issued, err := requestTime(fields[13], "issued")
 	if err != nil {
 		return OperatorRecoveryRequest{}, err
 	}
-	expires, err := operatorRecoveryTime(fields[14], "expires")
+	expires, err := requestTime(fields[14], "expires")
 	if err != nil {
 		return OperatorRecoveryRequest{}, err
 	}
@@ -159,8 +159,8 @@ func (r OperatorRecoveryRequest) validate() error {
 	return requireMessageDigest(r.VerifierFingerprint, "verifier fingerprint")
 }
 
-// operatorRecoveryTime is a positive Unix second in its only decimal form.
-func operatorRecoveryTime(value, field string) (int64, error) {
+// requestTime is a positive Unix second in its only decimal form.
+func requestTime(value, field string) (int64, error) {
 	seconds, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || seconds <= 0 || strconv.FormatInt(seconds, 10) != value {
 		return 0, newValidationError(field, "must be a decimal Unix time in seconds")
@@ -198,16 +198,15 @@ func requireConsoleOrigin(value string) error {
 // text of recovery_wrapped_keeper as the server stores it, the same form
 // RecoveryKeyReissueCanonical uses.
 func OperatorRecoveryWrappedKeyHash(wrappedKeeperB64 string) string {
-	sum := sha256.Sum256([]byte(wrappedKeeperB64))
-	return hex.EncodeToString(sum[:])
+	return RecoveryWrappedKeeperHash(wrappedKeeperB64)
 }
 
 // OperatorRecoveryVerifierCanonical is what the account key signs in the
 // record step. It binds the verifier to a holder of the account key. It does
-// not prove that the account's recorded RK24 was typed: the RK24 re-issue
-// action gives a paired App the account's signing key (with its encryption
-// key) wrapped under a recovery key of the App's choosing. publicKeyB64 is the
-// standard Base64 of the raw key.
+// not prove that the account's recorded RK24 was typed: with the current RK24,
+// or the password and the local secret, a re-issue gives the account's keys
+// under a recovery key of the caller's choosing. publicKeyB64 is the standard
+// Base64 of the raw key.
 func OperatorRecoveryVerifierCanonical(challengeID, publicKeyB64 string) string {
 	return operatorRecoveryVerifierPrefix + challengeID + "|" + publicKeyB64
 }

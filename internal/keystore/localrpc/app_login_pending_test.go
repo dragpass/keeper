@@ -181,7 +181,7 @@ func TestAppSignupRoutesRefuseAnotherInputWhileStagedAndAbort(t *testing.T) {
 		t.Fatal("a refused prepare changed the keyring")
 	}
 	if code, result, body := callRoute(t, server, session, csrf, "/v1/auth/recovery-key/reissue-prepare",
-		map[string]string{"alias": "alice", "recovery_key": "ZZZZ-EFGH-JKLM-NPQR-STUV-WXYZ"}); code != http.StatusOK || result.ErrorCode != "account_key_staged" {
+		reissueBody(t, signup.PublicKey, signup.AccountID, signup.RecoveryWrappedKeeper, "ABCD-EFGH-JKLM-NPQR-STUV-WXYZ", "ZZZZ-EFGH-JKLM-NPQR-STUV-WXYZ", server.app.Clock())); code != http.StatusOK || result.ErrorCode != "account_key_staged" {
 		t.Fatalf("reissue while staged: %d %s", code, body)
 	}
 	code, aborted, body := callRoute(t, server, session, csrf, "/v1/auth/signup/abort", map[string]string{"publickey": signup.PublicKey})

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -45,11 +46,19 @@ func (t *consoleTerminal) ReadLine(prompt string, hidden bool) <-chan terminalLi
 	t.flush()
 	fmt.Fprint(os.Stdout, prompt)
 	go func() {
-		result <- readTerminalLine(func(one []byte) (int, error) {
+		// ReadFile would answer in the console's code page, in which a
+		// password with other than ASCII characters is another password.
+		result <- readTerminalLine(utf8FromUTF16(func() (uint16, error) {
+			var unit uint16
 			var n uint32
-			err := windows.ReadFile(t.in, one, &n, nil)
-			return int(n), err
-		})
+			if err := windows.ReadConsole(t.in, &unit, 1, &n, nil); err != nil {
+				return 0, err
+			}
+			if n != 1 {
+				return 0, io.EOF
+			}
+			return unit, nil
+		}))
 	}()
 	return result
 }

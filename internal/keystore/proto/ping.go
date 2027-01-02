@@ -49,6 +49,12 @@ var OperatorCapabilities = []string{
 	"recovery_proof_v1", // the five steps of the operator recovery proof and its command
 }
 
+// RecoveryCapabilities names what this build does with an account's recovery
+// key, a compatibility signal like the lists above.
+var RecoveryCapabilities = []string{
+	"reissue_proof_v1", // a re-issue needs the current RK24 or a confirmation with the password
+}
+
 type PingResponseData struct {
 	Version              string   `json:"version"`
 	Hash                 string   `json:"hash"`
@@ -57,6 +63,7 @@ type PingResponseData struct {
 	ChatCapabilities     []string `json:"chat_capabilities"`
 	GroupCapabilities    []string `json:"group_capabilities"`
 	OperatorCapabilities []string `json:"operator_capabilities"`
+	RecoveryCapabilities []string `json:"recovery_capabilities"`
 	// BinaryReplaced is sent, as true, only when the file this process
 	// was started from is no longer the one at Path (lv220).
 	BinaryReplaced bool `json:"binary_replaced,omitempty"`

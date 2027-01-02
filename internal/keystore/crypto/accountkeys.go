@@ -201,6 +201,25 @@ func SamePrivateKey(a, b []byte) (bool, error) {
 	return first.Public().Equal(second.Public()), nil
 }
 
+// ParsePrivateBytes is ParsePrivate for a PEM in memory the caller wipes: it
+// makes no string of it and wipes what it decodes.
+func (r signingRole) ParsePrivateBytes(privateKeyPEM []byte) (*SigningPrivateKey, error) {
+	key, err := parsePrivatePEMBytes(privateKeyPEM)
+	if key, err = r.parameters.acceptPrivate(key, err); err != nil {
+		return nil, err
+	}
+	return &SigningPrivateKey{key: key}, nil
+}
+
+// ParsePrivateBytes is the same for the encryption key.
+func (r encryptionRole) ParsePrivateBytes(privateKeyPEM []byte) (*EncryptionPrivateKey, error) {
+	key, err := parsePrivatePEMBytes(privateKeyPEM)
+	if key, err = r.parameters.acceptPrivate(key, err); err != nil {
+		return nil, err
+	}
+	return &EncryptionPrivateKey{key: key}, nil
+}
+
 func parsePrivatePEMBytes(privateKeyPEM []byte) (*PrivateKey, error) {
 	block, _ := pem.Decode(privateKeyPEM)
 	if block == nil {
@@ -212,6 +231,10 @@ func parsePrivatePEMBytes(privateKeyPEM []byte) (*PrivateKey, error) {
 
 func (r PEMRole) parsePrivate(privateKeyPEM string) (*PrivateKey, error) {
 	key, err := ParsePrivateKey(privateKeyPEM)
+	return r.acceptPrivate(key, err)
+}
+
+func (r PEMRole) acceptPrivate(key *PrivateKey, err error) (*PrivateKey, error) {
 	if err != nil {
 		return nil, err
 	}

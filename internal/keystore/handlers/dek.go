@@ -5,6 +5,7 @@ package handlers
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"github.com/dragpass/keeper/internal/keystore/crypto"
 
 	"github.com/awnumar/memguard"
@@ -46,6 +47,10 @@ func rotateDEKToDeviceKey(d Deps, encryptedDEKB64 string, pwBuf *memguard.Locked
 		return response
 	}
 	defer secure.Zeroize(dek)
+	// Before the device key below is made, so that a refusal writes nothing.
+	if response, ok := accountPersonalDEK(d, dek); !ok {
+		return response
+	}
 
 	// A device that got the account through an App recovery never ran signup
 	// and has no device key yet. Minted only after the password opened the
@@ -63,6 +68,11 @@ func rotateDEKToDeviceKey(d Deps, encryptedDEKB64 string, pwBuf *memguard.Locked
 		}
 		deviceKeyBuf := memguard.NewBufferFromBytes(deviceKey)
 		defer deviceKeyBuf.Destroy()
+		// Again under the lock of the write: another Keeper process may have
+		// promoted a signup or a recovery since.
+		if err := keychain.CheckPersonalDEK(d.Store, dek); err != nil {
+			return "", err
+		}
 		wrapped, err := crypto.AESGCMEncryptBase64(d.Random(), deviceKeyBuf.Bytes(), dek)
 		if err != nil {
 			sealErr = err
@@ -80,6 +90,20 @@ func rotateDEKToDeviceKey(d Deps, encryptedDEKB64 string, pwBuf *memguard.Locked
 	return proto.BaseResponse{Success: true, Data: proto.DEKRotateToDeviceKeyResponseData{
 		DeviceWrappedDEKB64: devWrapped,
 	}}
+}
+
+// accountPersonalDEK refuses a DEK that is not the account's (keychain,
+// PersonalDEKCommitment). Every action that puts a DEK into this device's
+// slot, or wraps one for a password or a new device key, asks it.
+func accountPersonalDEK(d Deps, dek []byte) (proto.BaseResponse, bool) {
+	err := keychain.CheckPersonalDEK(d.Store, dek)
+	if errors.Is(err, keychain.ErrPersonalDEKMismatch) {
+		return errs.CodeResponse(errs.ErrCodeCryptoFailure, err.Error()), false
+	}
+	if err != nil {
+		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the personal key commitment"), false
+	}
+	return proto.BaseResponse{}, true
 }
 
 // openPasswordWrappedDEK unwraps the server's password-wrapped DEK
@@ -151,6 +175,9 @@ func HandleDEKRotateToNewPassword(d Deps, req proto.DEKRotateToNewPasswordReques
 			"unwrap device-wrapped DEK failed: "+err.Error())
 	}
 	defer secure.Zeroize(dek)
+	if response, ok := accountPersonalDEK(d, dek); !ok {
+		return response
+	}
 
 	salt := make([]byte, dekSaltLength)
 	if err := d.FillRandom(salt); err != nil {

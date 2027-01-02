@@ -59,10 +59,10 @@ func slotPresent(get func(keychain.SecretStore) (string, error)) func(keychain.S
 	}
 }
 
-// encryptionKeySlot is one item of an account encryption key slot, which has
-// no accessor of its own: the keychain package reads and writes the account's
-// keys as a set.
-func encryptionKeySlot(name string) resetIdentitySlot {
+// plainSlot is an item without an accessor of its own: the keychain package
+// reads and writes the account's encryption keys as a set, and the commitment
+// to its personal DEK with them.
+func plainSlot(name string) resetIdentitySlot {
 	return resetIdentitySlot{
 		name: name,
 		present: slotPresent(func(store keychain.SecretStore) (string, error) {
@@ -81,12 +81,12 @@ var resetIdentitySlots = []resetIdentitySlot{
 	{config.DragPassKeeperPublicKey, slotPresent(keychain.GetPublicKey), keychain.DeletePublicKey},
 	{config.PendingDragPassKeeperPrivateKey, slotPresent(keychain.GetPendingPrivateKey), keychain.DeletePendingPrivateKey},
 	{config.PendingDragPassKeeperPublicKey, slotPresent(keychain.GetPendingPublicKey), keychain.DeletePendingPublicKey},
-	encryptionKeySlot(config.DragPassKeeperEncryptionPrivateKey),
-	encryptionKeySlot(config.DragPassKeeperEncryptionPublicKey),
-	encryptionKeySlot(config.PendingDragPassKeeperEncryptionPrivateKey),
-	encryptionKeySlot(config.PendingDragPassKeeperEncryptionPublicKey),
-	encryptionKeySlot(config.PendingRecoveryKeeperEncryptionPrivateKey),
-	encryptionKeySlot(config.PendingRecoveryKeeperEncryptionPublicKey),
+	plainSlot(config.DragPassKeeperEncryptionPrivateKey),
+	plainSlot(config.DragPassKeeperEncryptionPublicKey),
+	plainSlot(config.PendingDragPassKeeperEncryptionPrivateKey),
+	plainSlot(config.PendingDragPassKeeperEncryptionPublicKey),
+	plainSlot(config.PendingRecoveryKeeperEncryptionPrivateKey),
+	plainSlot(config.PendingRecoveryKeeperEncryptionPublicKey),
 	{config.PendingSignupPrepareInput, slotPresent(keychain.GetPendingSignupPrepareInput), keychain.DeletePendingSignupPrepareInput},
 	{config.PendingRecoveryKeeperPrivateKey, slotPresent(keychain.GetPendingRecoveryPrivateKey), keychain.DeletePendingRecoveryPrivateKey},
 	{config.PendingRecoveryKeeperPublicKey, slotPresent(keychain.GetPendingRecoveryPublicKey), keychain.DeletePendingRecoveryPublicKey},
@@ -94,6 +94,9 @@ var resetIdentitySlots = []resetIdentitySlot{
 	{config.PendingPersonalKeyBundle, slotPresent(keychain.GetPendingPersonalKeyBundle), keychain.DeletePendingPersonalKeyBundle},
 	{config.PendingSignupPersonalDEK, slotPresent(keychain.GetPendingSignupDeviceWrappedDEK), keychain.DeletePendingSignupDeviceWrappedDEK},
 	{config.PersonalDeviceWrappedDEK, slotPresent(keychain.GetPersonalDeviceWrappedDEK), keychain.DeletePersonalDeviceWrappedDEK},
+	plainSlot(config.PersonalDEKCommitment),
+	plainSlot(config.PendingSignupPersonalDEKCommitment),
+	plainSlot(config.PendingRecoveryPersonalDEKCommitment),
 	{config.DeviceKey, slotPresent(keychain.GetDeviceKey), keychain.DeleteDeviceKey},
 	// A reset device is a new device to the server and to MLS: the next
 	// device_id_ensure chooses a new id, and the App writes a new binding.

@@ -75,10 +75,11 @@ func (k *newAccountKeys) stored() keychain.AccountKeys {
 	}
 }
 
-// wrapRecoveryBundle encrypts both private keys under the RK24 wrap key
+// wrapRecoveryBundle encrypts both private keys and the commitment to the
+// account's personal DEK under the RK24 wrap key
 // (recovery_wrapped_keeper). The caller keeps and wipes its inputs.
-func wrapRecoveryBundle(d Deps, wrapKey []byte, signingPrivate, encryptionPrivate *memguard.LockedBuffer) (string, error) {
-	plaintext, err := recoverykey.BuildBundle(signingPrivate.Bytes(), encryptionPrivate.Bytes())
+func wrapRecoveryBundle(d Deps, wrapKey []byte, signingPrivate, encryptionPrivate *memguard.LockedBuffer, dekCommitment string) (string, error) {
+	plaintext, err := recoverykey.BuildBundle(signingPrivate.Bytes(), encryptionPrivate.Bytes(), dekCommitment)
 	if err != nil {
 		return "", err
 	}
@@ -86,10 +87,11 @@ func wrapRecoveryBundle(d Deps, wrapKey []byte, signingPrivate, encryptionPrivat
 	return crypto.AESGCMEncryptBase64(d.Random(), wrapKey, plaintext)
 }
 
-// useRecoveryBundle hands use the two private keys of an opened recovery
-// bundle, in protected memory for the length of the call.
-func useRecoveryBundle(plaintext []byte, use func(signingPrivate, encryptionPrivate *memguard.LockedBuffer) error) error {
-	signingPEM, encryptionPEM, err := recoverykey.ParseBundle(plaintext)
+// useRecoveryBundle hands use the content of an opened recovery bundle: the
+// two private keys, in protected memory for the length of the call, and the
+// commitment to the account's personal DEK.
+func useRecoveryBundle(plaintext []byte, use func(signingPrivate, encryptionPrivate *memguard.LockedBuffer, dekCommitment string) error) error {
+	signingPEM, encryptionPEM, dekCommitment, err := recoverykey.ParseBundle(plaintext)
 	if err != nil {
 		return err
 	}
@@ -98,7 +100,7 @@ func useRecoveryBundle(plaintext []byte, use func(signingPrivate, encryptionPriv
 	defer signingPrivate.Destroy()
 	encryptionPrivate := memguard.NewBufferFromBytes(encryptionPEM)
 	defer encryptionPrivate.Destroy()
-	return use(signingPrivate, encryptionPrivate)
+	return use(signingPrivate, encryptionPrivate, dekCommitment)
 }
 
 // activeKeyFailure answers a failed read of an active private key. An

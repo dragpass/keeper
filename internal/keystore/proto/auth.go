@@ -45,28 +45,6 @@ type AuthSignupAbortResponseData struct {
 	Discarded bool `json:"discarded"`
 }
 
-type AuthRecoveryReissuePrepareRequest struct {
-	Alias       string `json:"alias"`
-	RecoveryKey string `json:"recovery_key"`
-}
-
-func (r AuthRecoveryReissuePrepareRequest) Validate() error {
-	if err := requireString(r.Alias, "alias"); err != nil {
-		return err
-	}
-	return requireString(r.RecoveryKey, "recovery_key")
-}
-
-type AuthRecoveryReissuePrepareResponseData struct {
-	RecoveryAuthSeed      string `json:"recovery_auth_seed"`
-	RecoveryWrappedKeeper string `json:"recovery_wrapped_keeper"`
-	RecoveryKeyVersion    uint   `json:"recovery_key_version"`
-	// KeyProofSignature signs RecoveryKeyReissueCanonical with the wrapped
-	// key; the server stores the RK24 only if it verifies against the
-	// account's current public key.
-	KeyProofSignature string `json:"key_proof_signature"`
-}
-
 type AuthRecoveryBeginRequest struct {
 	Alias       string `json:"alias"`
 	RecoveryKey string `json:"recovery_key"`

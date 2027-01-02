@@ -31,6 +31,7 @@ func TestErrorCodeWireValues(t *testing.T) {
 		{ErrCodeArchiveSessionActive, "archive_session_active"},
 		{ErrCodeArchiveSessionChanged, "archive_session_changed"},
 		{ErrCodePasswordInvalid, "password_invalid"},
+		{ErrCodeRecoveryKeyMismatch, "recovery_key_mismatch"},
 		{ErrCodeSignupPending, "signup_pending"},
 		{ErrCodeAccountKeyStaged, "account_key_staged"},
 		{ErrCodeAccountKeyRotationPending, "account_key_rotation_pending"},

@@ -83,8 +83,18 @@ func configureE2E(deps *keystore.Deps) func(*keystore.App) {
 // confirmation is answered too. Without it an E2E build uses the terminal.
 const e2eOperatorKeyFileEnvVar = "KEEPER_E2E_OPERATOR_RECOVERY_KEY_FILE"
 
-func openOperatorTerminal() (operatorTerminal, error) {
-	if path := os.Getenv(e2eOperatorKeyFileEnvVar); e2eModeEnabled(os.Getenv) && path != "" {
+// e2eAccountPasswordFileEnvVar is the same for the password of
+// `account replace-recovery-key`.
+const e2eAccountPasswordFileEnvVar = "KEEPER_E2E_ACCOUNT_PASSWORD_FILE"
+
+func openOperatorTerminal() (operatorTerminal, error) { return openFileOrTTY(e2eOperatorKeyFileEnvVar) }
+
+func openPasswordTerminal() (operatorTerminal, error) {
+	return openFileOrTTY(e2eAccountPasswordFileEnvVar)
+}
+
+func openFileOrTTY(variable string) (operatorTerminal, error) {
+	if path := os.Getenv(variable); e2eModeEnabled(os.Getenv) && path != "" {
 		return &fileTerminal{path: path}, nil
 	}
 	return openTTY(os.Stdin, os.Stdout)

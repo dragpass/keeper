@@ -36,8 +36,8 @@ func acceptAccountChallengeOrRequest(d Deps, token, sig string, version uint, co
 }
 
 func acceptAccountChallengeOfForm(d Deps, token, sig string, version uint, context string, form func(string) error) (accountChallenge, proto.BaseResponse, bool) {
-	// First, so that an operator recovery request is named as one.
-	if resp, refused := refuseOperatorRequest(d, token, context); refused {
+	// First, so that a request with an action of its own is named as one.
+	if resp, refused := refuseDedicatedRequest(d, token, context); refused {
 		return accountChallenge{}, resp, false
 	}
 	if err := form(token); err != nil {
