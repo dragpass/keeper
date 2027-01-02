@@ -87,7 +87,7 @@ func activeUse(t *testing.T, store SecretStore, refusal error) (signs, opens str
 	return signs, opens
 }
 
-// A promotion that stops after any of its writes leaves the staged slot
+// A promotion that stops after its record or any of its copies leaves the staged slot
 // complete, never lets the two generations be used together, refuses to drop
 // the staged keys, and is finished by the next one.
 func TestAStoppedPromotionIsRefusedThenFinished(t *testing.T) {
@@ -143,12 +143,14 @@ func TestAStoppedPromotionIsRefusedThenFinished(t *testing.T) {
 					t.Fatalf("%s after %d writes: one generation signs and the other opens", slot.name, written)
 				}
 			}
-			if partial := written > 0 && written < AccountKeyPromotionWrites; partial {
-				if _, complete := activeSet(t, store); complete {
-					t.Fatalf("%s after %d writes: the active items read as a set", slot.name, written)
+			if partial := written < AccountKeyPromotionWrites; partial {
+				// Before the first copy the active items are still the old
+				// set, which the server has replaced.
+				if got, complete := activeSet(t, store); complete != (written == 0) || (complete && got != old) {
+					t.Fatalf("%s after %d writes: the active items read as a set: %t", slot.name, written, complete)
 				}
-				if signs != "" && opens != "" {
-					t.Fatalf("%s after %d writes: both keys are usable", slot.name, written)
+				if signs != "" || opens != "" {
+					t.Fatalf("%s after %d writes: an active key is usable", slot.name, written)
 				}
 				if err := slot.discard(store, staged); !errors.Is(err, slot.refusal) {
 					t.Fatalf("%s after %d writes: dropping the staged keys: %v", slot.name, written, err)
@@ -191,6 +193,13 @@ func TestAPromotionRecordsTheGenerationFirst(t *testing.T) {
 	}
 	if !maps.Equal(before, store.Snapshot()) {
 		t.Fatal("a promotion whose record was refused wrote something")
+	}
+	// It has not begun: the old keys are usable and the staged ones can go.
+	if signs, opens := activeUse(t, store, nil); signs != old.SigningPrivateKey || opens != old.EncryptionPrivateKey {
+		t.Fatal("the active keys are not usable after a promotion that did not begin")
+	}
+	if stopped, err := pendingAccountKeys.promotionStopped(store); err != nil || stopped {
+		t.Fatalf("a promotion without its record counts as begun: %v", err)
 	}
 
 	stopped := ""
@@ -240,6 +249,155 @@ func TestAPromotionRecordsTheGenerationFirst(t *testing.T) {
 	// The one that was active from the start never went through a promotion.
 	if _, found, err := GeneratedEncryptionKey(store, old.AccountID, signingFingerprintOf(old)); err != nil || found {
 		t.Fatalf("a generation this test did not promote: %t %v", found, err)
+	}
+}
+
+// acceptSessionCodeFor is a sign-in whose session code the server encrypted to
+// keys.
+func acceptSessionCodeFor(store SecretStore, keys AccountKeys) (SessionCodeAcceptance, error) {
+	accepted, _, err := AcceptSessionCode(store, func(privateKeyPEM string) (string, bool) {
+		return "code", privateKeyPEM == keys.EncryptionPrivateKey
+	})
+	return accepted, err
+}
+
+func assertActiveAndNothingStaged(t *testing.T, store SecretStore, want AccountKeys, what string) {
+	t.Helper()
+	if _, err := GetActivePublicKeys(store); err != nil {
+		t.Fatalf("%s: active public keys: %v", what, err)
+	}
+	if signs, opens := activeUse(t, store, nil); signs != want.SigningPrivateKey || opens != want.EncryptionPrivateKey {
+		t.Fatalf("%s: other keys are active", what)
+	}
+	if staged, err := StagedAccountKeypairs(store); err != nil || len(staged) != 0 {
+		t.Fatalf("%s: %d staged sets are left (%v)", what, len(staged), err)
+	}
+}
+
+// A record says a promotion began, and only for its own pair and only until
+// that pair is active. Otherwise it would lock the active keys for good.
+func TestAGenerationRecordDoesNotOutliveItsPromotion(t *testing.T) {
+	type slotCase struct {
+		name    string
+		slot    accountKeySlot
+		stage   func(SecretStore, AccountKeys) error
+		discard func(SecretStore, AccountKeys) error
+	}
+	rotation := slotCase{"rotation", pendingAccountKeys, StagePendingAccountKeys,
+		func(store SecretStore, _ AccountKeys) error { _, err := RemovePendingAccountKeys(store); return err }}
+	recovery := slotCase{"recovery", pendingRecoveryAccountKeys, StagePendingRecoveryKeypair,
+		func(store SecretStore, keys AccountKeys) error {
+			_, err := DiscardPendingRecoveryKeypair(store, keys.SigningPublicKey)
+			return err
+		}}
+
+	for _, first := range []slotCase{rotation, recovery} {
+		store := NewMemorySecretStore()
+		promoted, other := newTestAccountKeys(t), newTestAccountKeys(t)
+		if err := first.stage(store, promoted); err != nil {
+			t.Fatal(err)
+		}
+		if err := promoteAccountKeys(store, promoted); err != nil {
+			t.Fatal(err)
+		}
+		// Finished, its slot not yet removed.
+		if stopped, err := first.slot.promotionStopped(store); err != nil || stopped {
+			t.Fatalf("%s: a finished promotion counts as stopped: %v", first.name, err)
+		}
+		// Another pair staged beside or over it is only staged.
+		for _, next := range []slotCase{rotation, recovery} {
+			if err := next.stage(store, other); err != nil {
+				t.Fatalf("%s then %s: %v", first.name, next.name, err)
+			}
+			if stopped, err := next.slot.promotionStopped(store); err != nil || stopped {
+				t.Fatalf("%s then %s: another pair counts as stopped: %v", first.name, next.name, err)
+			}
+			if signs, opens := activeUse(t, store, nil); signs != promoted.SigningPrivateKey || opens != promoted.EncryptionPrivateKey {
+				t.Fatalf("%s then %s: the active keys are not usable", first.name, next.name)
+			}
+			if err := next.discard(store, other); err != nil {
+				t.Fatalf("%s then %s: dropping keys that are only staged: %v", first.name, next.name, err)
+			}
+		}
+	}
+
+	// A crash between the last copy and the removal of the slot leaves that
+	// slot behind. The next generation, promoted from the other one, takes it
+	// away, or its record would read as an unfinished promotion.
+	for _, leftover := range []slotCase{rotation, recovery} {
+		store := NewMemorySecretStore()
+		finished, next := newTestAccountKeys(t), newTestAccountKeys(t)
+		if err := leftover.stage(store, finished); err != nil {
+			t.Fatal(err)
+		}
+		if err := promoteAccountKeys(store, finished); err != nil {
+			t.Fatal(err)
+		}
+		if leftover.name == "rotation" {
+			if err := StagePendingRecoveryKeypair(store, next); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := acceptSessionCodeFor(store, next); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := StagePendingAccountKeys(store, next); err != nil {
+				t.Fatal(err)
+			}
+			if promoted, err := PromotePendingKeypair(store); err != nil || !promoted {
+				t.Fatalf("promote: %t %v", promoted, err)
+			}
+		}
+		assertActiveAndNothingStaged(t, store, next, "a finished "+leftover.name+" left staged")
+	}
+}
+
+// A recovery is the way out of a rotation that stopped: the server's key is
+// then the recovered one, and the superseded keys go. The other way round, an
+// old confirmation that still promotes a rotation does not lose the recovered
+// keys, which the next sign-in makes active.
+func TestARecoverySupersedesAStoppedRotation(t *testing.T) {
+	for written := 0; written < AccountKeyPromotionWrites; written++ {
+		store := NewMemorySecretStore()
+		old, rotated, recovered := newTestAccountKeys(t), newTestAccountKeys(t), newTestAccountKeys(t)
+		if err := activeAccountKeys.write(store, old, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := StagePendingAccountKeys(store, rotated); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := PromotePendingKeypair(&writeLimitStore{MemorySecretStore: store, allowed: generationWrites + written}); !errors.Is(err, errWriteRefused) {
+			t.Fatal(err)
+		}
+		if err := StagePendingRecoveryKeypair(store, recovered); err != nil {
+			t.Fatalf("after %d writes: staging the recovery: %v", written, err)
+		}
+		if accepted, err := acceptSessionCodeFor(store, recovered); err != nil || accepted != SessionCodeAcceptedRecovery {
+			t.Fatalf("after %d writes: %q %v", written, accepted, err)
+		}
+		assertActiveAndNothingStaged(t, store, recovered, "a recovery over a stopped rotation")
+
+		store = NewMemorySecretStore()
+		if err := activeAccountKeys.write(store, old, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := StagePendingAccountKeys(store, rotated); err != nil {
+			t.Fatal(err)
+		}
+		if err := StagePendingRecoveryKeypair(store, recovered); err != nil {
+			t.Fatal(err)
+		}
+		_ = promoteAccountKeys(&writeLimitStore{MemorySecretStore: store, allowed: generationWrites + written}, recovered)
+		if promoted, err := PromotePendingKeypair(store); err != nil || !promoted {
+			t.Fatalf("after %d writes: promote: %t %v", written, promoted, err)
+		}
+		if signs, opens := activeUse(t, store, ErrAccountKeyStaged); signs != "" || opens != "" {
+			t.Fatalf("after %d writes: the rotated keys are usable while the recovery is unfinished", written)
+		}
+		if _, err := acceptSessionCodeFor(store, recovered); err != nil {
+			t.Fatal(err)
+		}
+		assertActiveAndNothingStaged(t, store, recovered, "a stopped recovery finished after a stale promote")
 	}
 }
 
@@ -293,8 +451,8 @@ func TestAnUnreadableGenerationRecordIsAnError(t *testing.T) {
 }
 
 // While a promotion is unfinished, every reader that hands out an active key
-// for use refuses it, also after the first write, when each active half still
-// looks whole by itself.
+// for use refuses it: also before the first copy, when the active items are the
+// whole old pair, and after it, when each half still looks whole by itself.
 func TestEveryReaderForUseRefusesDuringAStoppedPromotion(t *testing.T) {
 	readers := map[string]func(SecretStore) error{
 		"public keys":            func(store SecretStore) error { _, err := GetActivePublicKeys(store); return err },
@@ -322,7 +480,7 @@ func TestEveryReaderForUseRefusesDuringAStoppedPromotion(t *testing.T) {
 			if err := promoteAccountKeys(limited, staged); (err == nil) != (written == AccountKeyPromotionWrites) {
 				t.Fatalf("%s after %d writes: %v", slot.name, written, err)
 			}
-			stopped := written > 0 && written < AccountKeyPromotionWrites
+			stopped := written < AccountKeyPromotionWrites
 			for name, read := range readers {
 				if err := read(store); stopped != errors.Is(err, slot.refusal) || (!stopped && err != nil) {
 					t.Errorf("%s after %d writes, %s: %v", slot.name, written, name, err)
@@ -350,7 +508,7 @@ func TestEveryReaderForUseRefusesDuringAStoppedPromotion(t *testing.T) {
 
 // A staged slot whose promotion stopped is the only complete set of keys on
 // the device, and the server already holds them. Staging another set over it
-// is refused; before the first write and after the last one it is not.
+// is refused from the promotion's record on, and after its last copy no more.
 func TestStagingDoesNotReplaceAHalfPromotedSlot(t *testing.T) {
 	for _, slot := range []struct {
 		name    string
@@ -377,7 +535,7 @@ func TestStagingDoesNotReplaceAHalfPromotedSlot(t *testing.T) {
 
 				want := next
 				err := slot.stage(store, next)
-				if written > 0 && written < AccountKeyPromotionWrites {
+				if written < AccountKeyPromotionWrites {
 					want = staged
 					if !errors.Is(err, slot.refusal) {
 						t.Errorf("%s, active %t, after %d writes: %v, want %v", slot.name, withActive, written, err, slot.refusal)

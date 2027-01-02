@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
 	"github.com/dragpass/keeper/config"
+	"github.com/dragpass/keeper/internal/keystore/crypto"
 	"github.com/dragpass/keeper/internal/keystore/errs"
 	"github.com/dragpass/keeper/internal/keystore/keychain"
 	"github.com/dragpass/keeper/internal/keystore/proto"
@@ -12,8 +14,8 @@ import (
 )
 
 // stopPromotionAfter leaves store as a promotion that stopped after that many
-// of its writes does: the first active items are the staged ones, and the
-// staged slot is complete. stage is a pendingDevice's: "signup" is the slot a
+// of its copies does: the generation is recorded, the first active items are
+// the staged ones, and the staged slot is complete. At 0 nothing is copied. stage is a pendingDevice's: "signup" is the slot a
 // rotation uses too.
 func stopPromotionAfter(t *testing.T, store *testdouble.MemorySecretStore, stage string, written int) {
 	t.Helper()
@@ -31,6 +33,27 @@ func stopPromotionAfter(t *testing.T, store *testdouble.MemorySecretStore, stage
 		config.DragPassKeeperEncryptionPrivateKey, config.DragPassKeeperEncryptionPublicKey,
 		config.DragPassKeeperPublicKey, config.DragPassKeeperPrivateKey,
 	}
+	var record struct {
+		AccountID string `json:"account_id"`
+		PublicKey string `json:"public_key"`
+	}
+	encryption, err := store.Get(config.Service, staged[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(encryption), &record); err != nil {
+		t.Fatal(err)
+	}
+	signing, err := store.Get(config.Service, staged[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := crypto.AccountKeyFingerprint([]byte(signing))
+	if err := store.Set(config.Service, keychain.AccountKeyGenerationAccount(record.AccountID, fingerprint), fmt.Sprintf(
+		`{"v":1,"account_id":%q,"signing_fingerprint":%q,"encryption_fingerprint":%q}`,
+		record.AccountID, fingerprint, crypto.AccountKeyFingerprint([]byte(record.PublicKey)))); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < written; i++ {
 		value, err := store.Get(config.Service, staged[i])
 		if err != nil {
@@ -42,16 +65,17 @@ func stopPromotionAfter(t *testing.T, store *testdouble.MemorySecretStore, stage
 	}
 }
 
-// During a stopped promotion no active key is used, from the first write on:
-// then the active public half still matches itself, and only the encryption
-// private key behind it is gone. A self-grant wrapped to the old encryption
-// key would never open again.
+// During a stopped promotion no active key is used, from its record on. Before
+// the first copy the active pair is whole, but the server has replaced it.
+// After that the active public half still matches itself, and only the
+// encryption private key behind it is gone: a self-grant wrapped to the old
+// encryption key would never open again.
 func TestNoActiveKeyIsUsedDuringAStoppedPromotion(t *testing.T) {
 	for stage, refusal := range map[string]errs.ErrorCode{
 		"recovery": errs.ErrCodeAccountKeyStaged,
 		"signup":   errs.ErrCodeAccountKeyRotationPending,
 	} {
-		for written := 1; written < keychain.AccountKeyPromotionWrites; written++ {
+		for written := 0; written < keychain.AccountKeyPromotionWrites; written++ {
 			what := fmt.Sprintf("%s after %d writes", stage, written)
 			device := newPendingDevice(t, stage, true)
 			oldPublic, err := keychain.GetPublicKey(device.store)
@@ -83,7 +107,7 @@ func TestNoActiveKeyIsUsedDuringAStoppedPromotion(t *testing.T) {
 func TestThePendingSignInResumesAStoppedPromotion(t *testing.T) {
 	for _, stage := range []string{"recovery", "signup"} {
 		for _, withActive := range []bool{false, true} {
-			for written := 1; written <= keychain.AccountKeyPromotionWrites; written++ {
+			for written := 0; written <= keychain.AccountKeyPromotionWrites; written++ {
 				t.Run(fmt.Sprintf("%s/active=%t/%d", stage, withActive, written), func(t *testing.T) {
 					device := newPendingDevice(t, stage, withActive)
 					stopPromotionAfter(t, device.store, stage, written)
@@ -137,7 +161,7 @@ func TestThePendingSignInResumesAStoppedPromotion(t *testing.T) {
 // Another RK24 recovery does not replace the staged keys of one whose
 // promotion stopped, and that one can still be finished.
 func TestARecoveryDoesNotReplaceAHalfPromotedOne(t *testing.T) {
-	for written := 1; written < keychain.AccountKeyPromotionWrites; written++ {
+	for written := 0; written < keychain.AccountKeyPromotionWrites; written++ {
 		stage := newRecoveryStage(t, true)
 		first := stage.prepare(t)
 		stopPromotionAfter(t, stage.store, "recovery", written)
@@ -159,7 +183,7 @@ func TestARecoveryDoesNotReplaceAHalfPromotedOne(t *testing.T) {
 // Nor does another signup: on a device without an active key the staged
 // signup answers first, whatever its promotion reached.
 func TestASignupDoesNotReplaceAHalfPromotedOne(t *testing.T) {
-	for written := 1; written < keychain.AccountKeyPromotionWrites; written++ {
+	for written := 0; written < keychain.AccountKeyPromotionWrites; written++ {
 		device := newPendingDevice(t, "signup", false)
 		stopPromotionAfter(t, device.store, "signup", written)
 		before := device.store.Snapshot()
@@ -168,5 +192,61 @@ func TestASignupDoesNotReplaceAHalfPromotedOne(t *testing.T) {
 		})
 		assertRefused(t, response, errs.ErrCodeSignupPending, fmt.Sprintf("another signup after %d writes", written))
 		assertSnapshot(t, device.store, before, "a refused signup")
+	}
+}
+
+// Nothing drops the staged set of a promotion that began: not the abort of a
+// rotation, a recovery or a signup, and not another rotation. Promoting again
+// finishes the rotation from every stop.
+func TestAStoppedPromotionIsNotAborted(t *testing.T) {
+	for written := 0; written < keychain.AccountKeyPromotionWrites; written++ {
+		what := fmt.Sprintf(" after %d writes", written)
+
+		recovery := newPendingDevice(t, "recovery", true)
+		stopPromotionAfter(t, recovery.store, "recovery", written)
+		before := recovery.store.Snapshot()
+		assertRefused(t, HandleAuthRecoveryAbort(recovery.deps, proto.AuthRecoveryAbortRequest{NewPublicKey: recovery.staged.PublicKey}),
+			errs.ErrCodeAccountKeyStaged, "aborting the recovery"+what)
+		assertSnapshot(t, recovery.store, before, "a refused recovery abort"+what)
+
+		signup := newPendingDevice(t, "signup", false)
+		stopPromotionAfter(t, signup.store, "signup", written)
+		before = signup.store.Snapshot()
+		assertRefused(t, HandleAuthSignupAbort(signup.deps, proto.AuthSignupAbortRequest{PublicKey: signup.staged.PublicKey}),
+			errs.ErrCodeAccountKeyRotationPending, "aborting the signup"+what)
+		assertSnapshot(t, signup.store, before, "a refused signup abort"+what)
+
+		deps, _, store := newTestDeps(t)
+		setupHandlerKeyPair(t, store)
+		prepare := proto.RotateUserKeypairPrepareRequest{
+			AccountID: testdouble.AccountID, Reason: proto.KeyRotationReasonVoluntary, RotatedAt: 1758240000,
+			ChallengeToken: "c", ServerSignature: "s",
+		}
+		prepared := HandleRotateUserKeypairPrepare(deps, prepare)
+		if !prepared.Success {
+			t.Fatal(prepared.Error)
+		}
+		rotated := prepared.Data.(proto.RotateUserKeypairPrepareResponseData)
+		stopPromotionAfter(t, store, "signup", written)
+		before = store.Snapshot()
+		assertRefused(t, HandleRotateUserKeypairAbort(deps, proto.RotateUserKeypairAbortRequest{}),
+			errs.ErrCodeAccountKeyRotationPending, "aborting the rotation"+what)
+		assertRefused(t, HandleRotateUserKeypairPrepare(deps, prepare),
+			errs.ErrCodeAccountKeyRotationPending, "preparing another rotation"+what)
+		assertSnapshot(t, store, before, "a refused abort or prepare"+what)
+		if response := HandleRotateUserKeypairPromote(deps, proto.RotateUserKeypairPromoteRequest{
+			ConfirmationToken:     "resume",
+			ConfirmationPayload:   futureRotateConfirmationPayloadForTest(t, "resume", rotated.NewPublicKey),
+			ConfirmationSignature: "any",
+		}); !response.Success {
+			t.Fatalf("promoting again%s: %s (%s)", what, response.Error, response.ErrorCode)
+		}
+		public, err := keychain.GetPublicKey(store)
+		if err != nil || public != rotated.NewPublicKey {
+			t.Fatalf("the rotation is not finished%s: %v", what, err)
+		}
+		if _, err := keychain.GetActivePublicKeys(store); err != nil {
+			t.Fatalf("the rotated keys are not usable%s: %v", what, err)
+		}
 	}
 }

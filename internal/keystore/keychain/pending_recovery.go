@@ -121,6 +121,20 @@ func AcceptSessionCode(store SecretStore, open SessionCodeOpener) (SessionCodeAc
 				if err := promotePendingSignupDEKLocked(store, false); err != nil {
 					return err
 				}
+				// The server's key is the recovered one, so a rotation or
+				// signup whose promotion stopped before it is superseded.
+				// Left behind, it would read as unfinished for good. Dropped
+				// before the recovery's slot: a crash in between leaves that
+				// one to sign in and save with again.
+				superseded, err := pendingAccountKeys.promotionStopped(store)
+				if err != nil {
+					return err
+				}
+				if superseded {
+					if err := pendingAccountKeys.remove(store); err != nil {
+						return err
+					}
+				}
 				if err := pendingRecoveryAccountKeys.remove(store); err != nil {
 					return err
 				}

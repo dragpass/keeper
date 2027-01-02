@@ -7,6 +7,9 @@
 // its pair, and a record is kept after the pair is replaced, since the log
 // keeps its events too.
 //
+// The record is also how a promotion that stopped before its first copy is
+// told from keys that are only staged (promotionStopped).
+//
 // Not key material: two hashes of public keys.
 
 package keychain
@@ -56,6 +59,13 @@ func saveAccountKeyGeneration(store SecretStore, keys AccountKeys) error {
 		return err
 	}
 	return store.Set(config.Service, AccountKeyGenerationAccount(record.AccountID, record.SigningFingerprint), string(encoded))
+}
+
+// generationRecorded reports whether the record of exactly this pair is
+// written, which is when its promotion began.
+func generationRecorded(store SecretStore, keys AccountKeys) (bool, error) {
+	fingerprint, found, err := GeneratedEncryptionKey(store, keys.AccountID, crypto.AccountKeyFingerprint([]byte(keys.SigningPublicKey)))
+	return found && fingerprint == crypto.AccountKeyFingerprint([]byte(keys.EncryptionPublicKey)), err
 }
 
 // GeneratedEncryptionKey returns the fingerprint of the encryption key this

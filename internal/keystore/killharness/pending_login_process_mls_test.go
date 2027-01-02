@@ -201,8 +201,9 @@ func TestKeeperKilledDuringAPendingSignInNeverPromotesAKeyTheServerDidNotAccept(
 // Killed after the record of the generation (0) and after each of the four
 // writes of a promotion: the staged slot is still complete, no use of the
 // active keys mixes the two generations, and the sign-in the client is sent to
-// works and its save finishes it. At 0 nothing is copied yet, so the old keys
-// are still whole and usable.
+// works and its save finishes it. At 0 nothing is copied yet and the old keys
+// are still whole, but the server has replaced them, so they are refused too.
+// Until the last write the staged keys cannot be aborted.
 func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 	item := func(name string) string { return config.Service + "|" + name }
 	for written := 0; written <= keychain.AccountKeyPromotionWrites; written++ {
@@ -267,8 +268,11 @@ func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 			if signs != "" && opens != "" && signs != opens {
 				t.Fatal("one generation's key signs while another generation's key opens grants")
 			}
-			if old := before[item(config.DragPassKeeperPrivateKey)]; written == 0 && (signs != old || opens != old) {
-				t.Fatal("the old keys are not usable before the first write")
+			if written < keychain.AccountKeyPromotionWrites {
+				if signs != "" || opens != "" {
+					t.Fatal("an active key is usable during a stopped promotion")
+				}
+				p.refused(proto.ActionAuthRecoveryAbort, proto.AuthRecoveryAbortRequest{NewPublicKey: staged.PublicKey}, "account_key_staged")
 			}
 			if written == keychain.AccountKeyPromotionWrites && (signs != staged.PrivateKey || opens != staged.PrivateKey) {
 				t.Fatal("a promotion with all four items written is not usable")
@@ -284,9 +288,6 @@ func TestKeeperKilledBetweenTheWritesOfAPromotionResumesIt(t *testing.T) {
 					ChallengeToken: challenge.ChallengeToken, Signature: challenge.Signature, ServerKeyVersion: 1,
 				}, nil)
 			} else {
-				if written > 0 && signs != "" {
-					t.Fatal("the login alias was signed during a stopped promotion")
-				}
 				var aliasData proto.AuthLoginPendingSignAliasResponseData
 				p.must(proto.ActionAuthLoginPendingSignAlias, proto.AuthLoginPendingSignAliasRequest{Alias: "alice"}, &aliasData)
 				if len(aliasData.Candidates) != 1 || aliasData.Candidates[0].PublicKeyFingerprint != challenge.AccountKeyFingerprint {

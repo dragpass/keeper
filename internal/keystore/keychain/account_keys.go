@@ -6,10 +6,11 @@
 // A slot counts only when the four belong together; the statement is what
 // shows that across items, because it names both public keys.
 //
-// Promotion copies a staged slot over the active one, item by item. There is
-// no commit item: the staged slot stays until all four are written, so a
-// promotion that stopped anywhere is repeated from it. In between the active
-// items are of two generations, and every read for use below refuses them.
+// Promotion records the pair (account_key_generation.go) and then copies a
+// staged slot over the active one, item by item. There is no commit item: the
+// staged slot stays until all four are written, so a promotion that stopped
+// anywhere is repeated from it. From the record until the last item, every
+// read for use below refuses the active items.
 
 package keychain
 
@@ -167,29 +168,42 @@ func (s accountKeySlot) remove(store SecretStore) error {
 	return first
 }
 
-// promotionStopped reports that copying this staged slot over the active one
-// began and did not finish: some active items are already its own and some
-// are not. Removing the slot then would lose the only complete set.
-func (s accountKeySlot) promotionStopped(store SecretStore) (bool, error) {
-	keys, ok, err := s.read(store)
-	if err != nil || !ok {
-		return false, err
-	}
+// activeItemsOf counts how many of the active items are keys' own, and how
+// many there are.
+func activeItemsOf(store SecretStore, keys AccountKeys) (same, all int, err error) {
 	items, err := activeAccountKeys.items(keys)
 	if err != nil {
-		return false, err
+		return 0, 0, err
 	}
-	same := 0
 	for _, item := range items {
 		value, err := store.Get(config.Service, item.name)
 		if err != nil && !errors.Is(err, ErrSecretNotFound) {
-			return false, err
+			return 0, 0, err
 		}
 		if err == nil && value == item.value {
 			same++
 		}
 	}
-	return same > 0 && same < len(items), nil
+	return same, len(items), nil
+}
+
+// promotionStopped reports that promoting this staged slot began and did not
+// finish: the record of its generation is written and the active items are not
+// all its own. A promotion begins only for keys the server holds, so removing
+// the slot then would lose the only complete set of the account's keys.
+//
+// The record alone is enough. Before the first copy the active items are still
+// the whole pair the server has replaced.
+func (s accountKeySlot) promotionStopped(store SecretStore) (bool, error) {
+	keys, ok, err := s.read(store)
+	if err != nil || !ok {
+		return false, err
+	}
+	same, all, err := activeItemsOf(store, keys)
+	if err != nil || same > 0 {
+		return same < all && err == nil, err
+	}
+	return generationRecorded(store, keys)
 }
 
 // stageLocked replaces the slot's keys. It refuses with refusal while their
@@ -212,9 +226,13 @@ func (s accountKeySlot) stageLocked(store SecretStore, keys AccountKeys, refusal
 //
 // The record comes first, so there is no active pair without one: a promotion
 // that stopped after it is repeated from the staged slot and writes the same
-// record again. Keys that do not belong together get none.
+// record again. Keys that do not belong together get none. From the record on
+// the promotion counts as begun (promotionStopped).
 func promoteAccountKeys(store SecretStore, keys AccountKeys) error {
 	if err := keys.check(); err != nil {
+		return err
+	}
+	if err := removeFinishedSlots(store, keys); err != nil {
 		return err
 	}
 	if err := saveAccountKeyGeneration(store, keys); err != nil {
@@ -224,6 +242,32 @@ func promoteAccountKeys(store SecretStore, keys AccountKeys) error {
 	return activeAccountKeys.write(store, keys, func(written int) {
 		crashAt(CrashAccountKeyPromotionAfter(written))
 	})
+}
+
+// removeFinishedSlots drops a staged slot whose own promotion finished but
+// which was not removed then, as after a crash in between. Once other keys are
+// active, its record would make that promotion look unfinished for good. The
+// slot of the keys being promoted is the caller's.
+func removeFinishedSlots(store SecretStore, promoting AccountKeys) error {
+	for _, slot := range []accountKeySlot{pendingRecoveryAccountKeys, pendingAccountKeys} {
+		keys, ok, err := slot.read(store)
+		if err != nil {
+			return err
+		}
+		if !ok || keys == promoting {
+			continue
+		}
+		same, all, err := activeItemsOf(store, keys)
+		if err != nil {
+			return err
+		}
+		if same == all {
+			if err := slot.remove(store); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func decodeAccountEncryptionRecord(raw string) (accountEncryptionRecord, error) {
@@ -333,8 +377,9 @@ func refuseMixedActiveKeys(store SecretStore, err error) error {
 
 // refuseStoppedPromotion reports a promotion that began and did not finish, as
 // errAccountKeysMismatch. The items a reader looked at can still belong
-// together then: after the first write only the encryption private key is new,
-// and the public half names a key nobody here can open with any more.
+// together then. Before the first write they are the whole pair the server has
+// already replaced, and after it only the encryption private key is new, and
+// the public half names a key nobody here can open with any more.
 //
 // A reader calls it after its own reads. A promotion another process begins
 // later then counts as later than the whole read. Without a staged slot it
