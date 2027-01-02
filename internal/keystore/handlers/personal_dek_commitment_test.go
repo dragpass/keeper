@@ -89,28 +89,33 @@ func TestEveryWriterOfThePersonalDEKKeepsTheAccounts(t *testing.T) {
 				return HandlePersonalDEKAdopt(d, proto.PersonalDEKAdoptRequest{DeviceWrappedDEKB64: deviceWrap})
 			}},
 	} {
-		for _, own := range []bool{false, true} {
-			s := newReissueStage(t)
-			dek := thiefDEK
-			if own {
-				dek = s.dek
-			}
-			passwordWrap, deviceWrap := wrapsOf(t, s.deps, thiefPassword, deviceKey, dek)
-			if w.prepare != nil {
-				if err := w.prepare(s, deviceWrap); err != nil {
-					t.Fatal(err)
+		// A subtest each, so that one writer's failure hides no other's.
+		t.Run(w.name, func(t *testing.T) {
+			for _, own := range []bool{true, false} {
+				s := newReissueStage(t)
+				dek := thiefDEK
+				if own {
+					dek = s.dek
 				}
-			}
-			if own {
-				if response := w.run(s.deps, passwordWrap, deviceWrap); !response.Success {
-					t.Errorf("%s refuses the account's own DEK: %+v", w.name, response)
+				passwordWrap, deviceWrap := wrapsOf(t, s.deps, thiefPassword, deviceKey, dek)
+				if w.prepare != nil {
+					if err := w.prepare(s, deviceWrap); err != nil {
+						t.Fatal(err)
+					}
 				}
-				continue
+				run := func() proto.BaseResponse { return w.run(s.deps, passwordWrap, deviceWrap) }
+				if own {
+					if response := run(); !response.Success {
+						t.Errorf("the account's own DEK is refused: %+v", response)
+					}
+					continue
+				}
+				s.reads.fail = config.PersonalDEKCommitment
+				s.wantRefused(t, "an unreadable commitment", errs.ErrCodeStorageFailure, run)
+				s.reads.fail = ""
+				s.wantRefused(t, "another DEK", errs.ErrCodeCryptoFailure, run)
 			}
-			s.wantRefused(t, w.name, errs.ErrCodeCryptoFailure, func() proto.BaseResponse { return w.run(s.deps, passwordWrap, deviceWrap) })
-			s.reads.fail = config.PersonalDEKCommitment
-			s.wantRefused(t, w.name+", unreadable commitment", errs.ErrCodeStorageFailure, func() proto.BaseResponse { return w.run(s.deps, passwordWrap, deviceWrap) })
-		}
+		})
 	}
 }
 

@@ -93,7 +93,7 @@ func ParsePrivateKeyDER(der []byte) (*PrivateKey, error) {
 	// Go checks that the primes belong to the modulus only for two of them.
 	// With more, anybody can write a "private key" around a public key they
 	// know, and its public half equals the real one. Validate passes it too.
-	if len(privateKey.Primes) < 2 {
+	if len(privateKey.Primes) != 2 {
 		return nil, errPrimeCount
 	}
 

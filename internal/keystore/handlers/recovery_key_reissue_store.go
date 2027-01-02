@@ -67,7 +67,7 @@ func (s *RecoveryReissueConfirmationStore) open(token string, request proto.Reco
 			return errReissueRequestUsed
 		}
 		if s.current.state == proto.RecoveryReissueStateWaiting || s.current.state == proto.RecoveryReissueStateConfirmed {
-			replaced = 0
+			replaced = s.current.openedAt.Unix()
 		}
 	}
 	s.current = &reissueConfirmation{

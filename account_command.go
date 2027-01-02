@@ -166,5 +166,8 @@ account. Continue only if you started this in the DragPass app yourself.
 
 Nobody from DragPass will ask you to run this command.
 
-%.0s%.0s`, data.Alias, r.AccountID[:4], operatorClock(time.Unix(r.ExpiresAt, 0)), replaced, operatorRequestCode(r.ChallengeID))
+%sRequest code: %s
+Continue only if the DragPass app shows the same request code.
+
+`, data.Alias, r.AccountID[:4], operatorClock(time.Unix(r.ExpiresAt, 0)), replaced, operatorRequestCode(r.ChallengeID))
 }

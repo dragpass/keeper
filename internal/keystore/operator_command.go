@@ -33,7 +33,7 @@ func runCommand[T any](a *App, ctx context.Context, msg []byte, handle func(hand
 	// The handler wipes what it takes over; a message refused before it gets
 	// there has a typed password in it all the same.
 	if typed, ok := any(&request).(interface{ Wipe() }); ok {
-		_ = typed
+		defer typed.Wipe()
 	}
 	decoder := json.NewDecoder(bytes.NewReader(msg))
 	decoder.DisallowUnknownFields()

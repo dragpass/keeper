@@ -142,11 +142,11 @@ func refuseWhileAccountKeysAreStaged(d Deps) (proto.BaseResponse, bool) {
 	if err != nil {
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the staged account keys"), true
 	}
-	_, err = keychain.GetPublicKey(d.Store)
-	if errors.Is(err, keychain.ErrSecretNotFound) {
+	_, err = keychain.GetPendingSignupDeviceWrappedDEK(d.Store)
+	if err == nil {
 		return errs.CodeResponse(errs.ErrCodeAccountKeyStaged, "a signup is not complete on this device"), true
 	}
-	if err != nil {
+	if !errors.Is(err, keychain.ErrSecretNotFound) {
 		return errs.CodeResponse(errs.ErrCodeStorageFailure, "failed to read the signup state"), true
 	}
 	return errs.CodeResponse(errs.ErrCodeAccountKeyRotationPending, "a key rotation is not complete on this device"), true
@@ -212,7 +212,7 @@ func proveCurrentRecoveryKey(d Deps, request proto.RecoveryKeyReissueRequest, al
 	if err != nil && !errors.Is(err, keychain.ErrSecretNotFound) {
 		return "", "", dekCommitmentUnavailable(), false
 	}
-	if err == nil && own == "" {
+	if err == nil && own != dekCommitment {
 		return "", "", mismatch, false
 	}
 	return authSeed, dekCommitment, proto.BaseResponse{}, true
@@ -365,7 +365,7 @@ func passwordOpensAccountDEK(encryptedDEKB64 string, password *memguard.LockedBu
 		return false
 	}
 	defer secure.Zeroize(dek)
-	return subtle.ConstantTimeCompare([]byte(accountID), []byte(accountID)) == 1
+	return subtle.ConstantTimeCompare([]byte(keychain.PersonalDEKCommitment(accountID, dek)), []byte(commitment)) == 1
 }
 
 // dekCommitmentUnavailable: unreadable, or this device never got it. Either

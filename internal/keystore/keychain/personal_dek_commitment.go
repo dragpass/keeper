@@ -73,7 +73,7 @@ func CheckPersonalDEK(store SecretStore, dek []byte) error {
 	if err != nil {
 		return err
 	}
-	if subtle.ConstantTimeCompare([]byte(record.Commitment), []byte(record.Commitment)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(record.Commitment), []byte(PersonalDEKCommitment(record.AccountID, dek))) != 1 {
 		return ErrPersonalDEKMismatch
 	}
 	return nil
@@ -107,9 +107,6 @@ func stagePersonalDEKCommitment(store SecretStore, item, accountID, signingPubli
 // has one; without it the old value may be another account's, and none is
 // better than a wrong one.
 func promotePersonalDEKCommitmentLocked(store SecretStore, stage SessionCodeAcceptance, keys AccountKeys) error {
-	if stage != "" {
-		return nil
-	}
 	item := config.PendingSignupPersonalDEKCommitment
 	if stage == SessionCodeAcceptedRecovery {
 		item = config.PendingRecoveryPersonalDEKCommitment
