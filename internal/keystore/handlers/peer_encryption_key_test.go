@@ -93,6 +93,50 @@ func TestAWrapRefusesASecondEncryptionKeyUnderThePinnedSigningKey(t *testing.T) 
 	}
 }
 
+// The same signing key in another PEM spelling has another fingerprint. A
+// "rotation" to it would make the recorded encryption key stop counting, so it
+// is refused as an unexplained change, and no second encryption key gets in.
+func TestARotationToTheSameKeyDoesNotLiftTheEncryptionKeyComparison(t *testing.T) {
+	f, wraps := newPeerWraps(t)
+	peer := newTrustKey(t)
+	again := respelled(t, peer)
+	if response, _ := wraps[0].call(vouchedRecipient(peer.pair, statementPeer)); !response.Success {
+		t.Fatalf("the first wrap: %s (%s)", response.Error, response.ErrorCode)
+	}
+	chain := []proto.KeyRotationStatement{statementFor(t, peer, again, statementPeer, proto.KeyRotationReasonVoluntary)}
+	// The fixture makes another encryption key for the other spelling.
+	recipient := vouchedRecipient(again.pair, statementPeer)
+	if recipient.EncryptionPublicKey == encryptionPublicOf(peer.pair) {
+		t.Fatal("the fixture gave both spellings one encryption key")
+	}
+	recipient.RotationStatements = chain
+	before := pinsOf(f.store)
+	for _, wrap := range wraps {
+		response, wrapped := wrap.call(recipient)
+		if response.Success || response.ErrorCode != string(errs.ErrCodePeerKeyChanged) || wrapped != "" {
+			t.Fatalf("%s = %+v, want peer_key_changed", wrap.name, response)
+		}
+		if !maps.Equal(before, pinsOf(f.store)) {
+			t.Fatalf("%s: a refused wrap wrote a pin", wrap.name)
+		}
+	}
+	for _, withEncryptionKey := range []bool{false, true} {
+		request := proto.PeerKeyChainEvaluateRequest{
+			OwnerAccountID: archivePinOwner, AccountID: statementPeer, PublicKey: again.pair.PublicKey, RotationStatements: chain,
+		}
+		if withEncryptionKey {
+			request.EncryptionPublicKey, request.EncryptionKeySignature = recipient.EncryptionPublicKey, recipient.EncryptionKeySignature
+		}
+		data := evaluateData(t, HandlePeerKeyChainEvaluate(f.deps, request))
+		if data.State != string(keychain.PeerKeyPinStateChanged) || data.Advanced || data.EncryptionKeyFingerprint != "" {
+			t.Fatalf("evaluate = %+v, want changed", data)
+		}
+		if !maps.Equal(before, pinsOf(f.store)) {
+			t.Fatal("a refused evaluation wrote a pin")
+		}
+	}
+}
+
 // The own account's encryption key comes from the keychain, so a self pin's
 // record is neither compared nor written nor cleared.
 func TestTheOwnAccountIsExemptFromTheEncryptionKeyComparison(t *testing.T) {
@@ -409,6 +453,15 @@ func TestOneUnprovenEncryptionKeyRefusesTheWholeBatch(t *testing.T) {
 		return HandleDEKUnwrapAndRewrapForMany(fixture.deps, proto.DEKUnwrapAndRewrapForManyRequest{
 			WrappedForMeB64: fixture.wrapped, OwnerAccountID: pinOwnerA, Recipients: recipients,
 		})
+	}
+	// The first recipient's proofs are good: on its own it is wrapped to, so
+	// the batch below is refused at the second one.
+	alone := newWrapFixture(t)
+	alone.deps.KeyTransparency = keytransparency.Gate{Trust: trust}
+	if response := HandleDEKUnwrapAndRewrapForMany(alone.deps, proto.DEKUnwrapAndRewrapForManyRequest{
+		WrappedForMeB64: alone.wrapped, OwnerAccountID: pinOwnerA, Recipients: []proto.DEKRewrapRecipient{one},
+	}); !response.Success {
+		t.Fatalf("the first recipient alone: %s (%s)", response.Error, response.ErrorCode)
 	}
 	refused := wrap(one, two)
 	if refused.Success || refused.ErrorCode != string(errs.ErrCodeKeyTransparencyUnverified) || refused.Data != nil {

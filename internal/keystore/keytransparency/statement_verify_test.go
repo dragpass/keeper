@@ -204,6 +204,34 @@ func TestVerifyAccountStatementRotation(t *testing.T) {
 	if _, err := VerifyAccountStatement(canonical, "00000000-0000-4000-8000-000000000002"); err == nil {
 		t.Fatal("accepted a statement for another account")
 	}
+
+	// The same key in another PEM spelling has another fingerprint and is
+	// still no rotation, however well signed.
+	lines := strings.Split(strings.TrimSpace(oldKey.PublicKey), "\n")
+	respelled := []byte(lines[0] + "\n" + strings.Join(lines[1:len(lines)-1], "") + "\n" + lines[len(lines)-1] + "\n")
+	same := rotation
+	same.NewPublicKey = base64.StdEncoding.EncodeToString(respelled)
+	same.NewFingerprint = keepercrypto.AccountKeyFingerprint(respelled)
+	if same.NewFingerprint == same.OldFingerprint {
+		t.Fatal("the other spelling has the same fingerprint")
+	}
+	if same.OldSignature, err = signStatement(t, oldPrivate, same.Canonical()); err != nil {
+		t.Fatal(err)
+	}
+	if same.NewSignature, err = signStatement(t, oldPrivate, same.Canonical()); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyAccountSignature(string(respelled), same.NewSignature, same.Canonical()); err != nil {
+		t.Fatalf("the signature under the other spelling: %v", err)
+	}
+	sameStatement, err := EncodeAccountKeyRotationStatement(same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyAccountStatement(sameStatement, monitorAccountID); !errors.Is(err, ErrInvalidCheckpoint) {
+		t.Fatalf("a rotation to the same key: %v, want ErrInvalidCheckpoint", err)
+	}
+
 	parts := strings.Split(string(canonical), "|")
 	parts[6] = base64.RawURLEncoding.EncodeToString([]byte("01700000000"))
 	if _, err := VerifyAccountStatement([]byte(strings.Join(parts, "|")), monitorAccountID); err == nil {

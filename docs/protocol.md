@@ -2989,7 +2989,9 @@ by the key being left, `new_signature` by the key being taken up. `reason` is
 3. Pin differs → verify the chain. It has to start at the pinned fingerprint,
    end at the observed one, link end to end, name this account in every
    statement, carry fingerprints that its own public keys actually hash to, and
-   have both signatures verify. Then the pin advances to `rotated` and
+   have both signatures verify. No signing key may appear in it twice, compared
+   as a key and not as PEM text: one key in another PEM spelling has another
+   fingerprint, and a move to it is not a rotation. Then the pin advances to `rotated` and
    `verified_at` is dropped: a human checked the previous key, not this one.
 4. Anything else → `peer_key_changed`. No wrap output, no pin mutation, no
    retry that launders it. Only `peer_key_pin_verify` moves a pin across a

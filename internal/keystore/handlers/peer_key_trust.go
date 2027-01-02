@@ -188,6 +188,40 @@ func verifyRotationChain(statements []proto.KeyRotationStatement, accountID, fro
 			return err
 		}
 	}
+	return requireDistinctChainKeys(statements)
+}
+
+// requireDistinctChainKeys refuses a chain in which one signing key appears
+// twice, compared as a key. Fingerprints are over PEM text, so the same key in
+// another spelling has another fingerprint: without this a holder of the key
+// could "rotate" to it, and everything the pin remembers about that key, its
+// encryption key above all, would stop counting. A rotation always makes a new
+// key, so no honest chain comes back to one.
+//
+// The caller has verified every link, so each key parses.
+func requireDistinctChainKeys(statements []proto.KeyRotationStatement) error {
+	encoded := make([]string, 0, len(statements)+1)
+	encoded = append(encoded, statements[0].OldPublicKey)
+	for _, statement := range statements {
+		encoded = append(encoded, statement.NewPublicKey)
+	}
+	seen := make([]*crypto.SigningPublicKey, 0, len(encoded))
+	for _, value := range encoded {
+		publicPEM, err := base64.StdEncoding.DecodeString(value)
+		if err != nil {
+			return errors.New("rotation statement public key is not Base64")
+		}
+		key, err := crypto.AccountSigningKey.ParsePublic(string(publicPEM))
+		if err != nil {
+			return errors.New("rotation statement public key does not parse")
+		}
+		for _, earlier := range seen {
+			if earlier.Equal(key) {
+				return errors.New("rotation chain does not change the key: one signing key appears in it twice")
+			}
+		}
+		seen = append(seen, key)
+	}
 	return nil
 }
 

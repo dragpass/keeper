@@ -151,6 +151,18 @@ func verifyRotation(statement proto.KeyRotationStatement) error {
 	if err != nil || crypto.AccountKeyFingerprint(newPEM) != statement.NewFingerprint {
 		return errors.New("invalid new account key")
 	}
+	oldKey, err := crypto.AccountSigningKey.ParsePublic(string(oldPEM))
+	if err != nil {
+		return err
+	}
+	newKey, err := crypto.AccountSigningKey.ParsePublic(string(newPEM))
+	if err != nil {
+		return err
+	}
+	// The fingerprints are over PEM text, so they can differ for one key.
+	if oldKey.Equal(newKey) {
+		return errors.New("the rotation does not change the account key")
+	}
 	canonical := statement.Canonical()
 	if err := verifyAccountSignature(string(oldPEM), statement.OldSignature, canonical); err != nil {
 		return err

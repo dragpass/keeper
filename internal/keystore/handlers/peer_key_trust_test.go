@@ -10,6 +10,7 @@ package handlers
 import (
 	"crypto/rsa"
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/crypto"
@@ -58,6 +59,29 @@ func signTrust(t *testing.T, priv *rsa.PrivateKey, data string) string {
 		t.Fatalf("SignData: %v", err)
 	}
 	return base64.StdEncoding.EncodeToString(signature)
+}
+
+// respelled is the same key with its PEM body on one line: other text, and so
+// another fingerprint, for one key.
+func respelled(t *testing.T, key trustKey) trustKey {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(key.pair.PublicKey), "\n")
+	text := lines[0] + "\n" + strings.Join(lines[1:len(lines)-1], "") + "\n" + lines[len(lines)-1] + "\n"
+	original, err := crypto.AccountSigningKey.ParsePublic(key.pair.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := crypto.AccountSigningKey.ParsePublic(text)
+	if err != nil || !again.Equal(original) {
+		t.Fatalf("the other spelling is not the same key: %v", err)
+	}
+	if text == key.pair.PublicKey {
+		t.Fatal("the other spelling is the same text")
+	}
+	return trustKey{
+		pair: &crypto.KeyPair{PrivateKey: key.pair.PrivateKey, PublicKey: text}, priv: key.priv,
+		fingerprint: crypto.AccountKeyFingerprint([]byte(text)), publicB64: base64.StdEncoding.EncodeToString([]byte(text)),
+	}
 }
 
 // statementFor builds a well-formed, correctly signed statement carrying old
@@ -310,5 +334,28 @@ func TestEvaluatePeerKeyTrust_RefusesUnexplainedChange(t *testing.T) {
 				t.Fatalf("refusal handed back a pin to persist: %+v", outcome.Pin)
 			}
 		})
+	}
+}
+
+// A chain that leads back to a key it already had, in any spelling, is no
+// rotation, whether in one link or around another key.
+func TestEvaluatePeerKeyTrust_RefusesAChainBackToTheSameKey(t *testing.T) {
+	old, middle := newTrustKey(t), newTrustKey(t)
+	again := respelled(t, old)
+	link := func(from, to trustKey) proto.KeyRotationStatement {
+		return statementFor(t, from, to, trustPeerAccount, proto.KeyRotationReasonVoluntary)
+	}
+	for name, chain := range map[string][]proto.KeyRotationStatement{
+		"one link":           {link(old, again)},
+		"around another key": {link(old, middle), link(middle, again)},
+	} {
+		outcome := evaluatePeerKeyTrust(verifiedPin(old.fingerprint), trustPeerAccount, again.fingerprint, chain, trustNow)
+		if outcome.Allowed || outcome.State != keychain.PeerKeyPinStateChanged || !strings.Contains(outcome.Reason, "twice") {
+			t.Errorf("%s: allowed=%t state=%q reason=%q", name, outcome.Allowed, outcome.State, outcome.Reason)
+		}
+	}
+	if outcome := evaluatePeerKeyTrust(verifiedPin(old.fingerprint), trustPeerAccount, middle.fingerprint,
+		[]proto.KeyRotationStatement{link(old, middle)}, trustNow); !outcome.Allowed {
+		t.Errorf("a real rotation was refused: %s", outcome.Reason)
 	}
 }
