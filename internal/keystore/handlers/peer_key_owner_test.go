@@ -10,6 +10,7 @@
 package handlers
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/dragpass/keeper/internal/keystore/errs"
@@ -185,7 +186,7 @@ func TestPeerKeyOwner_MismatchRefusesEveryAction(t *testing.T) {
 				t.Fatalf("refusal carried data: %+v", resp.Data)
 			}
 			// No pin moved, in either namespace.
-			if after := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer); after != before {
+			if after := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer); !reflect.DeepEqual(after, before) {
 				t.Fatalf("owner A's pin changed: %+v, want %+v", after, before)
 			}
 			if _, err := keychain.GetPeerKeyPin(fixture.deps.Store, pinOwnerB, pinPeer); err == nil {

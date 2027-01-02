@@ -125,6 +125,9 @@ func HandlePeerKeyChainEvaluate(d Deps, req proto.PeerKeyChainEvaluateRequest) p
 		if encryptionKeyFingerprint, err = recipient.encryptionKeyFingerprint(); err != nil {
 			return commitmentFailure(d, err, errs.CodeResponse(errs.ErrCodeInternal, "failed to render the encryption key"))
 		}
+		if resp, ok := settlePeerEncryptionKey(d, recipient, encryptionKeyFingerprint, &outcome.Pin); !ok {
+			return resp
+		}
 	}
 
 	// "Moved" means the record now points at a different key than it did:

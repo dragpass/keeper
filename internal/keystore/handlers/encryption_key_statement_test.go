@@ -41,6 +41,7 @@ func newPeerWraps(t *testing.T) (*archiveSelfFixture, []peerWrap) {
 				WrappedForMeB64: wrappedForMe, OwnerAccountID: archivePinOwner,
 				OtherAccountID: r.AccountID, OtherPublicKey: r.PublicKey,
 				OtherEncryptionPublicKey: r.EncryptionPublicKey, OtherEncryptionKeySignature: r.EncryptionKeySignature,
+				RotationStatements: r.RotationStatements, EnrollmentEvidence: r.EnrollmentEvidence,
 			})
 			if !response.Success {
 				return response, ""
@@ -63,6 +64,7 @@ func newPeerWraps(t *testing.T) (*archiveSelfFixture, []peerWrap) {
 				WrappedForArchiveB64: f.wrappedB64, OwnerAccountID: archivePinOwner,
 				RecipientAccountID: r.AccountID, RecipientPublicKey: r.PublicKey,
 				RecipientEncryptionPublicKey: r.EncryptionPublicKey, RecipientEncryptionKeySignature: r.EncryptionKeySignature,
+				RotationStatements: r.RotationStatements, EnrollmentEvidence: r.EnrollmentEvidence,
 			})
 			if !response.Success {
 				return response, ""

@@ -54,7 +54,9 @@ type peerKeyPinCheck struct {
 // same way, under `peer_key_unverified`.
 //
 // A recipient whose accepted signing key does not vouch for the encryption key
-// in the request refuses the call as well (accountRecipient.encryptionKey).
+// in the request refuses the call as well (accountRecipient.encryptionKey),
+// and so does one that vouched for another encryption key before
+// (settlePeerEncryptionKey).
 func enforcePeerKeyPins(
 	d Deps, ownerAccountID string, checks []peerKeyPinCheck,
 ) ([]string, proto.BaseResponse, bool) {
@@ -140,8 +142,12 @@ func enforcePeerKeyPins(
 		// The signing key is the accepted one; now it has to vouch for the key
 		// the wrap goes to. Before any pin is written: a refused wrap records
 		// nothing.
-		if _, err := check.recipient.encryptionKey(); err != nil {
-			return nil, encryptionKeyNotVouched(d), false
+		encryptionFingerprint, err := check.recipient.encryptionKeyFingerprint()
+		if err != nil {
+			return nil, commitmentFailure(d, err, errs.CodeResponse(errs.ErrCodeInternal, "failed to render the encryption key")), false
+		}
+		if resp, ok := settlePeerEncryptionKey(d, check.recipient, encryptionFingerprint, &outcome.Pin); !ok {
+			return nil, resp, false
 		}
 		states[i] = string(outcome.State)
 		updates = append(updates, pendingPin{accountID: check.accountID, pin: outcome.Pin})

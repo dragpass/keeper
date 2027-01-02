@@ -33,6 +33,23 @@ func vouchedRecipient(signing *crypto.KeyPair, accountID string) proto.DEKRewrap
 	}
 }
 
+// secondEncryptionKey is another encryption key the same signing key validly
+// vouches for, which no honest account makes: its PEM and the statement.
+func secondEncryptionKey(t *testing.T, signing *crypto.KeyPair, accountID string) (publicPEM, signature string) {
+	t.Helper()
+	pair, err := crypto.GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := cryptotest.ParsePrivateKey(signing.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair.PublicKey, signTrust(t, private, proto.AccountEncryptionKeyCanonical(accountID,
+		crypto.AccountKeyFingerprint([]byte(signing.PublicKey)),
+		crypto.AccountKeyFingerprint([]byte(pair.PublicKey)), string(crypto.AccountEncryptionKey.Algorithm())))
+}
+
 // encryptionKeyOf is what a grant for the account whose signing public key is
 // signingPEM is wrapped to.
 func encryptionKeyOf(t *testing.T, signingPEM string) *crypto.PublicKey {

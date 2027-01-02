@@ -12,6 +12,7 @@ package handlers
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -258,7 +259,7 @@ func TestHandlePeerKeyChainEvaluate_RefusesAndChangesNothing(t *testing.T) {
 				t.Fatalf("fingerprints = observed %q / pinned %q, want %q / %q",
 					data.Fingerprint, data.PinnedFingerprint, next.fingerprint, old.fingerprint)
 			}
-			if after := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer); after != before {
+			if after := mustGetPin(t, fixture.deps, pinOwnerA, pinPeer); !reflect.DeepEqual(after, before) {
 				t.Fatalf("pin moved on a refusal: %+v, want %+v", after, before)
 			}
 		})
@@ -296,10 +297,12 @@ func TestPeerKeyChainEvaluate_AgreesWithTheWrapPath(t *testing.T) {
 			pinPeerTOFU(t, wrapped, old)
 
 			evalData := evaluateData(t, HandlePeerKeyChainEvaluate(evaluated.deps, proto.PeerKeyChainEvaluateRequest{
-				OwnerAccountID:     pinOwnerA,
-				AccountID:          pinPeer,
-				PublicKey:          c.observed.pair.PublicKey,
-				RotationStatements: c.chain,
+				OwnerAccountID:         pinOwnerA,
+				AccountID:              pinPeer,
+				PublicKey:              c.observed.pair.PublicKey,
+				RotationStatements:     c.chain,
+				EncryptionPublicKey:    encryptionPublicOf(c.observed.pair),
+				EncryptionKeySignature: vouchFor(c.observed.pair, pinPeer),
 			}))
 			wrapResp := HandleDEKRewrapForMember(wrapped.deps, proto.DEKRewrapForMemberRequest{
 				WrappedForMeB64:             wrapped.wrapped,
@@ -342,7 +345,7 @@ func TestPeerKeyChainEvaluate_AgreesWithTheWrapPath(t *testing.T) {
 			fromWrap := mustGetPin(t, wrapped.deps, pinOwnerA, pinPeer)
 			fromEvaluate.FirstSeenAt, fromWrap.FirstSeenAt = 0, 0
 			fromEvaluate.LastSeenAt, fromWrap.LastSeenAt = 0, 0
-			if fromEvaluate != fromWrap {
+			if !reflect.DeepEqual(fromEvaluate, fromWrap) {
 				t.Fatalf("stored pins differ: evaluate %+v, wrap %+v", fromEvaluate, fromWrap)
 			}
 		})

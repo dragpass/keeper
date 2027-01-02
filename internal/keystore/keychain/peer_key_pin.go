@@ -87,6 +87,29 @@ type PeerKeyPin struct {
 	// means unverified, which is what every pin written before this field
 	// existed reads as.
 	KeyTransparency *PeerKeyTransparency `json:"key_transparency,omitempty"`
+	// EncryptionKey is the encryption key accepted for the peer. An account's
+	// two keys are only ever replaced together, so a second encryption key
+	// under the same signing key is refused (AcceptedEncryptionKey).
+	EncryptionKey *PeerEncryptionKey `json:"encryption_key,omitempty"`
+}
+
+// PeerEncryptionKey is an accepted encryption key and the signing key that
+// vouched for it, both as the account key fingerprint of the PEM as it
+// arrived.
+type PeerEncryptionKey struct {
+	SigningFingerprint string `json:"signing_fingerprint"`
+	Fingerprint        string `json:"fingerprint"`
+}
+
+// AcceptedEncryptionKey is the fingerprint of the encryption key accepted
+// under the signing key this pin holds now, and whether there is one. A record
+// made under an earlier signing key does not count, so a rotation of the peer
+// needs no step that drops it.
+func (p PeerKeyPin) AcceptedEncryptionKey() (fingerprint string, ok bool) {
+	if p.EncryptionKey == nil || p.EncryptionKey.SigningFingerprint != p.Fingerprint {
+		return "", false
+	}
+	return p.EncryptionKey.Fingerprint, true
 }
 
 // PeerKeyTransparency names exactly what a verified log proof covered: this
